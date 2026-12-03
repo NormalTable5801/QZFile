@@ -1,0 +1,19 @@
+# 只忽略构建产物与本机运行时状态；用户/测试的 .bin 不在这里盲目忽略，
+# 是否入库由 tests/vectors 的约定决定。
+/target/
+**/target/
+
+# Windows 调试符号与中间产物
+*.pdb
+*.ilk
+
+# 本机运行时状态（QZSFS §5.4 回滚记录、§6.5 会话目录），绝不入库
+.qzsfs/
+qzsfs-state/
+*.sock
+
+# 半成品（QZSBOX §5.2 的 .part，失败即删，但防手滑）
+*.part
+
+# 临时目录
+/tmp/

@@ -1,0 +1,6 @@
+# 工具链冻结：两个平台必须用同一版本，否则 cargo 解析结果与 lint 基线会分叉。
+# 目标三元组不写在这里（一个文件只能写一份 targets，Windows/Linux 不同），见 docs/依赖与环境清单.md 第 2 节。
+[toolchain]
+channel = "1.98.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

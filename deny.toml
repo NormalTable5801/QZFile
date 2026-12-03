@@ -1,0 +1,42 @@
+# cargo-deny 策略：供应链纪律（QZSFS §5.5 / QZSBOX §13「锁 Cargo.lock、固定版本、校验来源与许可证」）
+# 需要 cargo-deny >= 0.16（version = 2 的配置格式）。
+
+[graph]
+targets = [
+  { triple = "x86_64-unknown-linux-gnu" },
+  { triple = "x86_64-pc-windows-msvc" },
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+# 明确知悉并接受的漏洞需要逐条写在这里，附理由与到期复查日期
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# 白名单只增不改：新增一条许可必须走一次 review。
+# 注意 WinFsp 本身是 GPLv3 + FLOSS 例外（动态链接、随包分发），
+# 它不是 crate 依赖，因此不出现在这里，见 docs/依赖与环境清单.md §4。
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

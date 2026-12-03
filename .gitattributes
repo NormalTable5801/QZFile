@@ -1,0 +1,19 @@
+# 二进制纪律：全仓库禁止换行与编码转换。
+# 依据 QZSFS §12「不依赖任何平台特性的二进制 I/O（禁止文本模式、禁止换行转换）」
+# 以及 QZSBOX §12 同一约束。任何自动 CRLF 转换都会让跨平台 golden 向量逐字节比对失败。
+* -text
+
+# 源码与文档统一 LF，避免 Windows/Linux 两端 diff 噪声
+*.rs     text eol=lf
+*.toml   text eol=lf
+*.md     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+Makefile text eol=lf
+*.sh     text eol=lf
+
+# 载体与测试向量：永不转换、不参与文本 diff
+*.bin    binary
+*.img    binary
+*.key    binary
+*.pub    -text
