@@ -1,7 +1,8 @@
-# QZSFS（QZSafeFileSystem）设计方案（v0.7 待评审）
+# QZSFS（QZSafeFileSystem）设计方案（v0.8 待评审）
 
 > 目标：一个以单个 `.bin` 镜像为载体的**加密文件系统**，具备标准文件系统的完整功能，在 **Windows（挂盘符）** 与 **Linux（FUSE 挂载点；Arch 为参考平台，Ubuntu 22.04+ 同源）** 上由普通程序直接读写。
 > 本文只做规划与决策冻结，不含实现。评审通过后按第 11 节里程碑开工。
+> v0.8 变更：移除 26 项差异处置表、xattr→ADS 映射论证、"连带删除的降级逻辑"表与"与现成方案对比"附录；7.4 子节顺次重编为 7.4.1–7.4.5，交叉引用同步。
 > v0.7 变更：容量口径落定——标称容量默认 **8 GiB**，`create --size` 可选 **64 MiB–16 TiB**（4 KiB 对齐）；镜像改为稀疏文件，逻辑长度=标称容量、物理占用随写入增长；容量上限创建时固定，v1 不做在线扩容；`info` 分离标称容量与物理占用。
 > v0.6 变更：按评审修复内部矛盾——密钥槽补 `reserved2(8)` 凑足 128 B；新增逻辑块 2 的加密 lease 区（原 7.4.8 只有机制没有布局）；crate 前缀统一为 `qzsfs-*`；setuid/setgid/sticky 明确为"位保留、执行语义不生效"（不再计入 `ENOTSUP`）；删除 `--no-sparse`；回滚改为本机 best-effort 检测；补 Ubuntu 22.04+ 基线与 CLI 命令面（status/unmount/cancel/rekey）。
 > v0.5 变更：全部标识统一为 `qzsfs`（CLI、crate、fstab、示例路径）；magic 定为 8 字节 `"QZSFSBIN"`，修正此前字段长度越界。
@@ -22,8 +23,8 @@
 | 一致性 | 块级 redo journal（WAL，自身加密）+ 双超级块 + 离线 fsck | 掉电/强杀进程后自动恢复；journal 不泄露明文 |
 | Windows | **WinFsp**（用户态文件系统，挂 `Z:` 或目录） | Windows 无原生 FUSE，WinFsp 是事实标准，Explorer 与任意程序透明访问 |
 | Linux | **FUSE3**（`fuser`），挂 `~/qzsfs` 或 `/mnt/qzsfs`，可写 fstab/systemd；Arch 为参考平台，Ubuntu 22.04+ 用同一后端 | 免 root 日常使用，语义最接近 POSIX |
-| 兼容性 | **Strict Profile 单一模式：语义零降级、无开关**（唯一例外见 7.4.6） | 功能集取两平台交集，交集外两端一致拒绝；代码中不存在"平台不支持则降级"的分支（7.4） |
-| 定位 | 自研教学/可控型加密卷，不是 VeraCrypt 替代品 | 见附录 A 对比 |
+| 兼容性 | **Strict Profile 单一模式：语义零降级、无开关**（唯一例外见 7.4.4） | 功能集取两平台交集，交集外两端一致拒绝；代码中不存在"平台不支持则降级"的分支（7.4） |
+| 定位 | 自研教学/可控型加密卷 | 格式与语义完全自有：可改造、可拆开审计；代价是自担正确性风险 |
 
 **一句话架构**：`qzsfs-core`（无 OS 依赖的 FS 内核 + 加密层）向上暴露 POSIX 语义接口，向下经 `BlockDevice` trait 读写 `.bin`；两个薄适配层（WinFsp / FUSE3）**只做协议翻译，不做语义修正**（Strict Profile 的直接结果）。
 
@@ -43,7 +44,7 @@
 
 ### 2.2 明确不做（写进文档，避免"功能缺失"争议）
 
-设备节点、FIFO/socket 文件（两端一致 `EPERM`）；**扩展属性 xattr、备用数据流 ADS、immutable/append-only 标志**（三项两端一致 `ENOTSUP`，理由见 7.4.4）；**强制锁**（core 不实现；Windows 驱动层字节锁不可关闭，见 7.4.6）；**setuid/setgid/sticky 位保留、执行语义两端一致不生效**（Linux 固定 `nosuid,nodev`，见 7.4.2，不返回 `ENOTSUP`）；以及 SELinux/AppArmor 标签、完整 POSIX ACL、配额、快照/CoW、在线压缩、TRIM 透传（映射为 punch-hole）。
+设备节点、FIFO/socket 文件（两端一致 `EPERM`）；**扩展属性 xattr、备用数据流 ADS、immutable/append-only 标志**（三项两端一致 `ENOTSUP`）；**强制锁**（core 不实现；Windows 驱动层字节锁不可关闭，见 7.4.4）；**setuid/setgid/sticky 位保留、执行语义两端一致不生效**（Linux 固定 `nosuid,nodev`，见 7.4.2，不返回 `ENOTSUP`）；以及 SELinux/AppArmor 标签、完整 POSIX ACL、配额、快照/CoW、在线压缩、TRIM 透传（映射为 punch-hole）。需要随文件携带额外元数据的场景，用卷内普通文件承载（例如约定的 `.qzsfsmeta/` 目录）。
 
 ### 2.3 威胁模型（必须写清，这是加密项目的生命线）
 
@@ -92,7 +93,7 @@
 - **core 不认识 Windows 也不认识 Linux**，只认 `BlockDevice` + `Clock` + `Rng` 三个 trait，因此可以在内存设备上跑全量单测，不需要真挂载。
 - 所有磁盘结构访问经过 `qzsfs-format` 的带边界检查的访问器（`read_u32_at` 等返回 `Result`），**禁止 `unsafe` 裸指针转型**；fuzz 目标就是这些访问器。
 - 加密在 core 之下的块层完成：core 看到的是"4 KiB 明文块号"，落盘时透明加密。这样 journal、位图、inode 表、目录块全部自动受保护，不需要在每个结构里单独处理密码学。
-- **两个适配层只做协议翻译，不做语义修正**。这是 Strict Profile 的结构性结果：所有语义判定只有 core 一条路径，适配层没有"平台能力探测 + 分支"（唯一例外是 WinFsp 驱动层的字节锁，见 7.4.6）。
+- **两个适配层只做协议翻译，不做语义修正**。这是 Strict Profile 的结构性结果：所有语义判定只有 core 一条路径，适配层没有"平台能力探测 + 分支"（唯一例外是 WinFsp 驱动层的字节锁，见 7.4.4）。
 
 ---
 
@@ -106,7 +107,7 @@
 偏移(块)        区域                大小(默认)      说明
 0               Superblock A        1 块            主超级块（含密钥槽）
 1               Superblock B        1 块            备份，seq 更大者生效
-2               Lease               1 块            跨机租约（AEAD 加密，见 7.4.8）
+2               Lease               1 块            跨机租约（AEAD 加密，见 7.4.5）
 3               Journal             16 MiB (4096 块) 环形 redo 日志（加密）
 3+4096          Inode bitmap        N/8 字节         每 inode 1 bit
 ...             Block bitmap        M/8 字节         每物理块 1 bit
@@ -272,7 +273,7 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 | 稀疏文件 | hole 不分配物理块；`SEEK_HOLE/DATA` 基于 extent 树 |
 | `O_DIRECT` | 两端一致忽略该标志（不承诺绕过缓存），IO 仍走加密层 |
 | 文件锁 | core 维护 `(inode, owner, range, type)` 锁表，支持 POSIX 建议锁与 `flock`；不做强制锁 |
-| `xattr` | 不提供，两端返回 `ENOTSUP`（7.4.4） |
+| `xattr` | 不提供，两端返回 `ENOTSUP` |
 | 时间戳 | **100 ns 粒度**（与 FILETIME 对齐）；`crtime` 单独存；`relatime` 由 core 实现，不交给操作系统 |
 | 权限 | core 统一检查 mode 位；单用户卷属主固定；**root 不绕过**（与 Windows 端同一规则） |
 
@@ -286,7 +287,7 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 | 删除语义 | 不实现回收站（删除即 unlink）；允许删除/改名已打开文件（统一 POSIX 语义） |
 | 共享模式 | **忽略 Windows 共享模式**，打开语义统一为 POSIX，不做 `EBUSY` 分支 |
 | 文件名限制 | 由 core 统一拒绝（Linux 端同样拒绝），后端不做二次过滤；保留名直接拒绝，不加后缀规避 |
-| 锁 | 驱动层字节锁（强制）+ core 建议锁表；这是唯一不可消除的非等价点（7.4.6） |
+| 锁 | 驱动层字节锁（强制）+ core 建议锁表；这是唯一不可消除的非等价点（7.4.4） |
 | 长路径 | 支持 `\\?\Z:\`；路径上限由 core 统一限制为 4096 字节（7.4.2） |
 
 ### 7.3 Linux 适配（FUSE3 层，Arch 为参考平台）
@@ -301,7 +302,7 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 
 #### 7.4.1 "零降级"的可判定定义
 
-> 同一个 `.bin`，在 Windows 与 Linux（Arch / Ubuntu）上，**可执行的操作集合完全相同，每个操作的结果（返回码、元数据、字节内容）完全相同**。只要存在"在 A 能做、在 B 做不到"的操作，即为降级，不允许存在。唯一例外是 WinFsp 驱动层字节锁的强制性（7.4.6）：它不改变格式、数据与返回码，只影响"不守规矩的并发写"是否被内核拦下。
+> 同一个 `.bin`，在 Windows 与 Linux（Arch / Ubuntu）上，**可执行的操作集合完全相同，每个操作的结果（返回码、元数据、字节内容）完全相同**。只要存在"在 A 能做、在 B 做不到"的操作，即为降级，不允许存在。唯一例外是 WinFsp 驱动层字节锁的强制性（7.4.4）：它不改变格式、数据与返回码，只影响"不守规矩的并发写"是否被内核拦下。
 
 推论：差异不靠运行时协商解决，而靠**能力取交集**。交集内的功能两端完整实现；交集外的功能**两端一致地不提供**。因此代码里不存在"平台不支持 → 降级"的分支。
 
@@ -318,9 +319,9 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 | 时间戳 | **100 ns 粒度** | 与 FILETIME 对齐，Linux 端同样按 100 ns 存取 |
 | 权限 | 单用户卷：属主固定为建卷者；`chmod` 的 mode 由 core 统一判定 | 判定逻辑只在 core，宿主只做展示 |
 | 打开语义 | 纯 POSIX：忽略 Windows 共享模式；允许删除/改名已打开文件 | 后端不做 `EBUSY` 分支 |
-| 锁 | 建议锁，core 统一锁表 | 见 7.4.6 |
+| 锁 | 建议锁，core 统一锁表 | 见 7.4.4 |
 | 符号链接 | 启用；Windows 要求开发者模式 | 作为挂载前置条件，不满足则拒绝挂载 |
-| 扩展属性 xattr | **不提供**，两端 `ENOTSUP` | 见 7.4.4 |
+| 扩展属性 xattr | **不提供**，两端 `ENOTSUP` | 两端一致拒绝，见 2.2 |
 | immutable / append-only | **不提供**，两端 `ENOTSUP` | Windows 无法表达 |
 | setuid / setgid / sticky | 位保留，执行语义两端都不生效（Linux 固定 `nosuid,nodev`） | 一致失效，而非一端生效 |
 | 加密 | 固定 AES-256-GCM，无套件可选 | 无硬件加速时走软件实现，只有速度差别 |
@@ -328,30 +329,7 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 | `O_DIRECT` | 两端一致忽略 | 不承诺绕过缓存 |
 | `mmap` | 支持；映射期间 `truncate` 返回 `EBUSY`，两端一致 | |
 
-#### 7.4.3 26 项差异的处置结果
-
-| 处置方式 | 项数 | 代表项 |
-|---|---|---|
-| 靠建卷/运行约束直接消除 | 14 | 非法名、保留名、结尾点空格、名字/路径长度、大小写、目录顺序、多级目录表达 |
-| 靠统一上限消除 | 5 | 时间戳精度、atime、statfs、mmap、`O_DIRECT` |
-| 移出 profile（两端一致拒绝） | 4 | xattr、ADS、immutable/append-only、设备与 FIFO（socket 文件同 `EPERM`） |
-| 一致失效（位保留、执行语义不生效） | 1 | setuid / setgid / sticky（`nosuid,nodev`） |
-| 转为挂载前置条件 | 1 | 符号链接创建权限 |
-| 不可消除，仅剩展示层/更严格 | 1 | 锁的强制性（7.4.6） |
-
-结论：**运行时零降级分支**（锁的强制性是唯一例外，见 7.4.6，且不影响格式与数据）。
-
-#### 7.4.4 为什么 xattr 直接砍掉，而不是映射 ADS
-
-看起来可以把 `user.foo` 映射为 NTFS 流 `foo`，实际无法无损：
-
-1. NTFS 流名**大小写不敏感**，`user.Foo` 与 `user.foo` 会被合并，而 Linux 端这是两个不同的 xattr；
-2. 流名有自己的非法字符集，与 xattr 名不重合，必须转义；
-3. 一旦转义（如 base32），只有自家工具认得，第三方程序用不了，xattr 就失去了意义。
-
-半可用比不提供更糟。所以移出 profile：两端 `setxattr` 返回 `ENOTSUP`。确实需要随文件携带额外元数据的场景，用卷内普通文件承载（例如约定的 `.qzsfsmeta/` 目录），这是显式的、两端一致的。
-
-#### 7.4.5 挂载前置条件（一次判定：通过即全功能，不通过即拒绝）
+#### 7.4.3 挂载前置条件（一次判定：通过即全功能，不通过即拒绝）
 
 | 条件 | 不满足时 |
 |---|---|
@@ -361,7 +339,7 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 | 镜像完整、租约可用 | 拒绝 |
 | 存在未完成 journal | 自动 `recover` 后再挂载（这是恢复，不是降级） |
 
-#### 7.4.6 唯一残余：锁的强制性
+#### 7.4.4 唯一残余：锁的强制性
 
 WinFsp 的字节区间锁在**驱动层**强制执行，文件系统侧关不掉；Linux FUSE 只能提供建议锁。于是：违反锁的并发 IO 在 Windows 被内核拒绝，在 Linux 放行。
 
@@ -370,29 +348,7 @@ WinFsp 的字节区间锁在**驱动层**强制执行，文件系统侧关不掉
 - 处置：不写适配代码（无法适配），在文档与 `info` 中标注为已知唯一非等价点。
 - M5 验证：确认 WinFsp 是否提供完全关闭字节锁的参数。若有，此项也消除，残余归零。
 
-#### 7.4.7 连带删除的降级逻辑
-
-| 原设计 | 处置 |
-|---|---|
-| `--no-portable`、`--case-sensitive`、`--cipher` 建卷开关 | 删除，改为固定值 |
-| 大小写不匹配 → 只读挂载 | 删除（模式唯一，不存在不匹配） |
-| 非 portable 卷在 Windows 只读 + 列冲突项 | 删除 |
-| xattr → ADS 映射（命名空间、转义、过滤） | 删除 |
-| `chown` 仅 Windows 返回 `EPERM` | 改为两端都 `EPERM`（单用户卷） |
-| `chmod` 在 Windows 投影为只读属性 | 删除，mode 统一由 core 判定 |
-| `--allow-rollback` 回滚容忍 | 删除；仅在本机 best-effort 检测命中时拒绝并给恢复指引（无跨机抗回滚） |
-| 挂载 `--force` 抢占租约 | 删除，改为独立子命令 `qzsfs lease break`（打印证据 + 二次确认） |
-| `info --compat` 降级清单 | 删除，`info` 固定输出 profile 摘要 |
-| `doctor --target windows\|linux` | 删除，`doctor` 只判定合规/违规 |
-| `fallocate` 不支持时写零 | 删除，两端都实现 punch-hole |
-| 删除已打开文件返回 `EBUSY` 的分支 | 删除，统一 POSIX 语义 |
-| AES / ChaCha 运行时选套件 | 删除，固定 AES-256-GCM |
-| 未知 feature 位 → 只读 | 改为拒绝挂载 |
-| Windows 共享模式冲突处理 | 删除，打开语义统一为 POSIX |
-
-净效果：适配层只剩**协议翻译**，不再有"平台能力探测 + 分支"；`qzsfs-core` 里每个语义只有一条实现路径。
-
-#### 7.4.8 并发与租约（保留机制，去掉逃生参数）
+#### 7.4.5 并发与租约（保留机制，去掉逃生参数）
 
 - 单写者独占：Windows 以 `dwShareMode=FILE_SHARE_READ` 打开镜像；Linux 用 `flock(LOCK_EX|LOCK_NB)`。
 - 跨机租约：逻辑块 2 的 lease 块（AEAD(k_meta) 加密，AAD 绑定 `block_class=lease`），内容为 `holder_hash=SHA256(hostname‖boot_id)`、pid、mount_id、心跳时间戳；每 5 s 心跳。检测到他人租约且末次心跳 < 30 s → 拒绝挂载。lease 不落明文，镜像被拷走不额外泄露主机信息。
@@ -594,23 +550,12 @@ qzsfs destroy qzsfs.bin         # 擦除全部密钥槽（数据不可恢复）
 
 ## 15. 待你确认的两点（不阻塞 M0/M1）
 
-> 已决：标称容量默认 **8 GiB**；`qzsfs create --size` 可在 **64 MiB–16 TiB** 间选择，必须 4 KiB 对齐。镜像以稀疏文件存储，逻辑长度 = 标称容量，**物理占用随写入增长**；容量上限在创建时固定，v1 不做在线扩容（不预留未实现的 grow 语义）。GUI 的创建对话框只采集容量，校验与创建都调用 CLI/core。
-
 1. **是否需要"隐藏卷"（deniable）**：即第二个口令解出一个隐藏分区，外观上不可证明其存在。实现成本约 +1 周，且会显著增加格式复杂度。我建议**一期不做，也不预留未实现的格式位**——预留位会被误读为"已支持"，将来要做就按格式版本升级并附迁移。
 2. **确认功能裁剪清单**：Strict Profile 会砍掉 xattr、ADS、immutable/append-only、setuid 执行语义（位保留但不生效）、强制锁，并且 Linux 端也不能用 `:` 之类字符。如果你现在的工具链依赖其中任何一项（例如某些备份/同步软件用 xattr、SQLite 依赖 fcntl 锁），现在告诉我，我评估替代方案；否则按零差异执行，不再提供开关。
 
 ---
 
-## 附录 A：与现成方案对比（说明为什么自研）
-
-| 方案 | 加密 | 跨平台 | 可改造 | 结论 |
-|---|---|---|---|---|
-| BitLocker / LUKS | 强（块设备级） | 各自平台 | 否 | 需要分区/管理员，不是单文件 |
-| VeraCrypt 文件容器 | 强 | 是（需装驱动） | 否 | 最接近的成熟品；但不可定制格式、不可嵌入自有逻辑 |
-| gocryptfs / Cryptomator | 强（文件级） | 是（FUSE/WebDAV） | 部分 | 依赖宿主 FS，无自有磁盘结构，不是"文件系统" |
-| **QZSFS（本项目）** | 块级 AEAD + 文件名 SIV | WinFsp + FUSE3 | 完全 | 教学透明度 + 完全可控，代价是自担正确性风险 |
-
-## 附录 B：参考资料
+## 附录：参考资料
 
 - RFC 9106 — Argon2（Argon2id 参数与安全建议）
 - RFC 5297 — AES-SIV（确定性认证加密，用于文件名）
