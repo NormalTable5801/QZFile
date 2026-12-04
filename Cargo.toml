@@ -1,0 +1,69 @@
+# QZFile 单 workspace（docs/开工计划.md 阶段 0）
+#
+# 结构依据 docs/QZSFS-方案设计.md §9 与 docs/QZSBOX-方案设计.md §9：
+# core 不认识操作系统，两个后端只做协议翻译，QZSBOX 是不带挂载的单文件工具。
+#
+# 版本只有一个来源（docs/依赖与环境清单.md §0）：
+#   - 工具链：rust-toolchain.toml
+#   - crate：本文件写约束，Cargo.lock 冻结实际版本（不手写版本号）
+#   - 系统依赖：docs/依赖与环境清单.md
+
+[workspace]
+resolver = "3"
+members = [
+  # QZSFS（可挂载的加密卷）
+  "crates/qzsfs-format",
+  "crates/qzsfs-crypto",
+  "crates/qzsfs-device",
+  "crates/qzsfs-journal",
+  "crates/qzsfs-core",
+  "crates/qzsfs-fuse",
+  "crates/qzsfs-winfsp",
+  "crates/qzsfs-cli",
+  "crates/qzsfs-tests",
+  # QZSBOX（公钥信封）
+  "crates/qzsbox-format",
+  "crates/qzsbox-crypto",
+  "crates/qzsbox-core",
+  "crates/qzsbox-cli",
+  "crates/qzsbox-tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# 不写死具体补丁版本：升级走一次 review 并同步 rust-toolchain.toml（依赖清单 §1）
+rust-version = "1.98"
+publish = false
+
+# ── crate 依赖白名单 ───────────────────────────────────────────────
+# 目前为空：阶段 2 起按 docs/依赖与环境清单.md §3 逐条加入，且每条都必须
+# 同时出现在 deny.toml 的许可白名单里。新增一条 = 一次 review。
+#
+# 名单（只记"用不用"，版本由 cargo 解析）：
+#   qzsfs：aes-gcm aes-siv argon2 hkdf sha2 blake3 zeroize subtle rand_chacha
+#          rayon byteorder thiserror fuser(仅 linux) winfsp(仅 windows)
+#   qzsbox：chacha20poly1305 x25519-dalek bech32（v2 再加 ed25519-dalek）
+#   gui：eframe egui egui_extras egui_plot rfd single-instance tracing
+[workspace.dependencies]
+
+# ── lint 基线 ──────────────────────────────────────────────────────
+# 用 deny 而不是 forbid：forbid 不能被任何子 crate 覆盖，而两个挂载后端在
+# 接入 FFI 时可能需要一处带注释的例外（QZSFS §3 禁的是"unsafe 裸指针转型"，
+# 不是一切 unsafe）。真出现例外时，就地写 allow 并附理由。
+[workspace.lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# 加密项目的两条硬纪律：不许静默忽略错误，不许悄悄丢字节
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+# 二进制纪律：产物要能复现地比对，保留符号表便于 golden 测试定位差异
+debug = 1

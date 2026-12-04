@@ -16,6 +16,9 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.9
+# workspace 内的 crate 全部 publish = false（Cargo.toml），不对外分发，
+# 因此不参与许可白名单校验——对外发布的是格式 SPEC 与测试向量，不是 crate。
+private = { ignore = true }
 # 白名单只增不改：新增一条许可必须走一次 review。
 # 注意 WinFsp 本身是 GPLv3 + FLOSS 例外（动态链接、随包分发），
 # 它不是 crate 依赖，因此不出现在这里，见 docs/依赖与环境清单.md §4。

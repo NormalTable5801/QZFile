@@ -1,0 +1,11 @@
+# 格式基线：全仓库一份，两个平台必须产出相同结果。
+# newline_style 显式写 Unix —— .gitattributes 已禁止换行转换，
+# 若 rustfmt 自己写 CRLF，跨平台 golden 向量会在第一步就比对失败（QZSFS §12）。
+
+edition = "2024"
+newline_style = "Unix"
+max_width = 100
+
+# 与 workspace lint 的零降级精神一致：只做排版，不改变语义
+use_field_init_shorthand = true
+use_try_shorthand = true
