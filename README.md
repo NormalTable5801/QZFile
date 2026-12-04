@@ -15,8 +15,10 @@
 
 ## 状态
 
-**设计冻结阶段，尚无实现代码。** 下一步是 M0（规格冻结），之后按里程碑 M1–M7 推进。
+**设计冻结完成，实现刚起步。** 五份设计文档已定稿；先做什么、为什么是这个顺序，见 [开工计划](docs/开工计划.md)。
 
+- 已完成：workspace 骨架（14 个 crate）、两平台 CI 空跑、`Cargo.lock`、lint 基线
+- 进行中：M0 规格冻结——待关闭的 8 项格式决策见开工计划 §4
 - 语言与构建：Rust 单 workspace，双挂载后端（WinFsp / FUSE3），GUI 为 egui
 - 平台：Windows 11 22H2+、Arch（参考平台）、Ubuntu 22.04+
 - 纪律：单一 profile、语义零降级、未知即拒绝、不自行实现任何密码原语
@@ -30,19 +32,30 @@
 | [QZSBOX 方案设计](docs/QZSBOX-方案设计.md) | 胶囊格式、加密流程、v1 不做签名的能力边界 |
 | [UI 技术选型评估](docs/UI-技术选型评估.md) | 运行形态、安全不变量 I1–I6、控制协议 |
 | [依赖与环境清单](docs/依赖与环境清单.md) | 工具链、系统依赖、crate 白名单、双系统协作规则 |
+| [开工计划](docs/开工计划.md) | 阶段顺序与理由、M0 待决 8 项、环境现状、第一周日程、负向验收 |
+| [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
+| [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
+| [双系统开发手册](docs/双系统开发.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑、Linux 首次五步 |
 
 ## 开始
 
 环境准备见 [依赖与环境清单](docs/依赖与环境清单.md)。两处容易踩的：
 
 - Windows 侧 `winfsp-sys` 只接受 `msvc` / `gnullvm` 三元组，classic `windows-gnu` 会在 build 时 panic
+- 仓库不写死三元组（`rust-toolchain.toml` 只写 `channel`），所以 Windows 侧要执行 **两条**，少一条都会在仓库外炸：
+  ```powershell
+  rustup set default-host x86_64-pc-windows-msvc   # 影响将来安装的工具链
+  rustup default 1.98.0                            # 影响当前默认工具链（只做上一条不够）
+  ```
+  只做第一条时，`rustc -vV` 仍报 `host: x86_64-pc-windows-gnu`——因为默认工具链是 `stable-x86_64-pc-windows-gnu`，`set default-host` 不会改它。仓库内有 `rust-toolchain.toml` 所以 `cargo build` 正常，但任何仓库外的工程（含 CI 探针、剪贴板里的临时项目）都会 panic。
 - 换行与文本模式转换由 `.gitattributes` 全局禁止，勿改 `core.autocrlf`
 
 ## 目录
 
 ```
 docs/                     # 设计文档（字节级 SPEC、威胁模型待 M0 展开）
-crates/                   # 按 QZSFS §9 规划，M0 后建立
+crates/                   # 14 个 crate 骨架，按 QZSFS §9 / QZSBOX §9 划分
+.github/workflows/ci.yml  # 两平台空跑：ubuntu-22.04 + windows-2022
 ```
 
 ## 公开范围
