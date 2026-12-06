@@ -34,6 +34,8 @@
 | [依赖与环境清单](docs/依赖与环境清单.md) | 工具链、系统依赖、crate 白名单、双系统协作规则 |
 | [开工计划](docs/开工计划.md) | 阶段顺序与理由、M0 待决 8 项、环境现状、第一周日程、负向验收 |
 | [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
+| [QZSBOX 字节级 SPEC](docs/QZSBOX-SPEC.md) | 胶囊布局、头与槽、Meta/Body、密钥派生、私钥文件、解析顺序 |
+| [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、四张账、泄露面总表、威胁→落点→状态、QZSBOX 来源认证全文 |
 | [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
 | [双系统开发手册](docs/双系统开发.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑、Linux 首次五步 |
 
