@@ -382,9 +382,14 @@ impl Volume {
         let commit_seq = seq;
         buf.extend_from_slice(&Frame::commit(commit_seq).encode(&self.keys.k_mac));
 
-        // 1. journal
-        let start = frame_offset(self.body.journal_start, self.body.journal_frames, base);
-        self.write_at(start, &buf)?;
+        // 1. journal。**必须逐帧按 seq 定位**：journal 是环形的，一个事务跨过环尾时
+        //    连着往下写会越过 journal 区，直接覆盖后面的 inode 位图 / inode 表
+        //    （64 MiB 下第 33 个文件就会踩到，症状是 inode 表页读出来 Auth）。
+        for (i, frame) in buf.chunks(FRAME_LEN).enumerate() {
+            let seq = base + i as u64;
+            let at = frame_offset(self.body.journal_start, self.body.journal_frames, seq);
+            self.write_at(at, frame)?;
+        }
         self.file.sync_all()?;
 
         // 2. home
@@ -425,8 +430,11 @@ impl Volume {
         }
         let commit_seq = seq;
         buf.extend_from_slice(&Frame::commit(commit_seq).encode(&self.keys.k_mac));
-        let start = frame_offset(self.body.journal_start, self.body.journal_frames, base);
-        self.write_at(start, &buf)?;
+        for (i, frame) in buf.chunks(FRAME_LEN).enumerate() {
+            let seq = base + i as u64;
+            let at = frame_offset(self.body.journal_start, self.body.journal_frames, seq);
+            self.write_at(at, frame)?;
+        }
         self.file.sync_all()?;
         // 把 head 推到 commit 之后（tail 不动）——这正是崩溃现场的样子。
         self.body.journal_head = commit_seq + 1;
@@ -517,9 +525,13 @@ impl Volume {
     }
 
     /// 重装一个目录：装块、复用旧物理块、多退少补、更新目录 inode。
+    ///
+    /// 注意：目录块头与目录项 AAD 里的 `parent_inode` 其实是**这个目录自己的 inode 号**
+    /// （与 `Volume::read_dir` 的 `expect_parent` 一致），所以 `rename` 搬走一个目录时
+    /// 它的块不用重封，只有 `..` 这一条要改。
     fn apply_dir(
         &mut self,
-        parent: u64,
+        ino: u64,
         node: &Inode,
         generation: u32,
         rows: Vec<DirRow>,
@@ -527,50 +539,95 @@ impl Volume {
         pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
     ) -> Result<(), MountError> {
         let old_blocks = node.data_blocks();
-        if old_blocks > 4 {
-            return Err(MountError::Format("目录超过 4 块，M3 未支持"));
+        let blocks = self.pack_dir(ino, generation, rows)?;
+        let n = blocks.len() as u64;
+        // 目录 > 4 块时没有 inline 位置了，改用一个 extent 叶节点；叶节点 255 条封顶，
+        // 但每次重装都是"每块一条（连续合并）"，所以目录最多 255 块 ≈ 1 MiB 目录项。
+        let need_leaf = n > 4;
+        if n > 255 {
+            return Err(MountError::Format(
+                "目录超过 255 块，一个 extent 叶节点装不下",
+            ));
         }
-        let blocks = self.pack_dir(parent, generation, rows)?;
-        if blocks.len() > 4 {
-            return Err(MountError::Format("目录将超过 4 块，M3 未支持"));
-        }
-        let mut phys: Vec<u64> = Vec::new();
-        let keep = old_blocks.min(blocks.len() as u64);
-        for logic in 0..keep {
-            phys.push(
+        let mut old_phys = Vec::with_capacity(old_blocks as usize);
+        for logic in 0..old_blocks {
+            old_phys.push(
                 self.map_block(node, logic)?
                     .ok_or(MountError::Format("目录有空洞"))?,
             );
         }
-        if blocks.len() as u64 > keep {
-            phys.extend(self.alloc_run(blocks.len() as u64 - keep, pending)?);
-        }
-        // 目录变短：把尾部块还回去，否则 fsck 记"泄漏"。
-        let mut surplus = Vec::new();
-        for logic in keep..old_blocks {
-            if let Some(p) = self.map_block(node, logic)? {
-                surplus.push(p);
-            }
+        let keep = old_blocks.min(n);
+        let mut phys: Vec<u64> = old_phys[..keep as usize].to_vec();
+        let mut surplus: Vec<u64> = old_phys[keep as usize..].to_vec();
+        // 旧 extent 叶节点整块还掉；目录缩回 ≤ 4 块时它就彻底消失。
+        if node.extent_root != 0 {
+            surplus.push(node.extent_root);
         }
         if !surplus.is_empty() {
             self.free_blocks(&surplus, pending)?;
             self.body.free_blocks += surplus.len() as u64;
         }
+        let extra = (n - keep) + u64::from(need_leaf);
+        let mut leaf_index = None;
+        if extra > 0 {
+            self.body.free_blocks -= extra;
+            let run = self.alloc_run(extra, pending)?;
+            let take = (n - keep) as usize;
+            phys.extend_from_slice(&run[..take]);
+            if need_leaf {
+                leaf_index = Some(run[take]);
+            }
+        }
+
         for (i, plain) in blocks.iter().enumerate() {
             pending.push(self.pending_data(phys[i], plain)?);
         }
+
         let mut nm = node.clone();
-        nm.size = blocks.len() as u64 * BLOCK_SIZE;
-        nm.blocks = blocks.len() as u64;
-        nm.inline_extents = (0..blocks.len())
-            .map(|i| Extent {
-                logic: i as u32,
-                phys: u32::try_from(phys[i]).unwrap_or(0),
-                len: 1,
-            })
-            .collect();
+        nm.size = n * BLOCK_SIZE;
+        nm.blocks = n;
         nm.extent_root = 0;
-        self.stage_inode(pages, parent, &nm)
+        nm.inline_extents.clear();
+        if let Some(leaf_index) = leaf_index {
+            let mut leaf = [0u8; BS];
+            // 物理块连续的合并成一条 extent，省叶节点条目。
+            let mut entries: Vec<(u32, u32, u32)> = Vec::new();
+            let mut i = 0usize;
+            while i < phys.len() {
+                let start = i;
+                while i + 1 < phys.len() && phys[i + 1] == phys[i] + 1 {
+                    i += 1;
+                }
+                entries.push((
+                    u32::try_from(start).map_err(|_| MountError::NoSpace)?,
+                    u32::try_from(phys[start]).map_err(|_| MountError::NoSpace)?,
+                    u32::try_from(i + 1 - start).map_err(|_| MountError::NoSpace)?,
+                ));
+                i += 1;
+            }
+            leaf[2..4].copy_from_slice(
+                &u16::try_from(entries.len())
+                    .map_err(|_| MountError::Format("目录 extent 条目过多"))?
+                    .to_le_bytes(),
+            );
+            for (k, (logic, p, len)) in entries.iter().enumerate() {
+                let at = 16 + k * 16;
+                leaf[at..at + 4].copy_from_slice(&logic.to_le_bytes());
+                leaf[at + 4..at + 8].copy_from_slice(&p.to_le_bytes());
+                leaf[at + 8..at + 12].copy_from_slice(&len.to_le_bytes());
+            }
+            pending.push(self.pending_data(leaf_index, &leaf)?);
+            nm.extent_root = leaf_index;
+        } else {
+            nm.inline_extents = (0..n)
+                .map(|i| Extent {
+                    logic: i as u32,
+                    phys: u32::try_from(phys[i as usize]).unwrap_or(0),
+                    len: 1,
+                })
+                .collect();
+        }
+        self.stage_inode(pages, ino, &nm)
     }
 
     /// 清掉一批数据区块的位图位。
@@ -660,9 +717,8 @@ impl Volume {
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
         }
-        let dir_blocks = pnode.data_blocks();
-        if dir_blocks == 0 || dir_blocks > 4 {
-            return Err(MountError::Format("父目录块数超出 M3 支持范围（1..=4）"));
+        if pnode.data_blocks() == 0 {
+            return Err(MountError::Format("父目录没有块"));
         }
 
         // 目录块头里的 dir_generation 是目录项 AAD 的盐，必须沿用它。
@@ -898,7 +954,33 @@ impl Volume {
         self.commit(pending)
     }
 
-    /// 改名 / 移动（同卷、文件）。目标已存在 → 退出码 7；**目录暂不支持**。
+    /// `cur` 是不是 `ancestor` 自己或它的后代（沿 `..` 往上走）。
+    fn is_under(&mut self, ancestor: u64, cur: u64) -> Result<bool, MountError> {
+        let root = self.body.root_inode;
+        let mut at = cur;
+        for _ in 0..1024 {
+            if at == ancestor {
+                return Ok(true);
+            }
+            if at == root {
+                return Ok(false);
+            }
+            let parent = self
+                .read_dir(at)?
+                .into_iter()
+                .find(|e| e.name == b"..")
+                .map(|e| e.inode)
+                .ok_or(MountError::Format("目录缺少 .. 项"))?;
+            if parent == at {
+                return Ok(false);
+            }
+            at = parent;
+        }
+        Err(MountError::Format("目录 .. 链成环"))
+    }
+
+    /// 改名 / 移动（同卷；文件与目录）。目标已存在 → 退出码 7。
+    /// 目录只能在同一卷内移动，且不能移进自己的子树。
     pub fn rename(
         &mut self,
         parent: u64,
@@ -912,11 +994,11 @@ impl Volume {
             .lookup(parent, name.as_bytes())?
             .ok_or(MountError::NotFound)?;
         let node = self.read_inode(ino)?;
-        if node.is_dir() {
-            return Err(MountError::Format("M3 不支持重命名/移动目录"));
-        }
         if new_name.is_empty() || new_name.len() > 255 {
             return Err(MountError::Format("名字长度不合法"));
+        }
+        if parent == new_parent && name == new_name {
+            return Ok(());
         }
         let qnode = self.read_inode(new_parent)?;
         if !qnode.is_dir() {
@@ -928,6 +1010,36 @@ impl Volume {
         let mut pending = Vec::new();
         let mut pages = std::collections::BTreeMap::new();
         let gen_a = self.dir_gen(parent, &pnode)?;
+
+        if node.is_dir() {
+            // 目录块 AAD 绑的是**目录自己的 inode 号**，位置变了也不用重封；
+            // 跨父移动只需改 `..` 这一条，再更新两侧父目录的项与 nlink。
+            if parent == new_parent {
+                let mut rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
+                rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);
+                self.apply_dir(parent, &pnode, gen_a, rows, &mut pending, &mut pages)?;
+            } else {
+                if self.is_under(ino, new_parent)? {
+                    return Err(MountError::Format("不能把目录移到它自己的子树里"));
+                }
+                let gen_b = self.dir_gen(new_parent, &qnode)?;
+                let mut pnm = pnode.clone();
+                pnm.nlink = pnm.nlink.saturating_sub(1);
+                let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
+                self.apply_dir(parent, &pnm, gen_a, a_rows, &mut pending, &mut pages)?;
+                let mut qnm = qnode.clone();
+                qnm.nlink += 1;
+                let mut b_rows = self.rows_of(new_parent, gen_b)?;
+                b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
+                self.apply_dir(new_parent, &qnm, gen_b, b_rows, &mut pending, &mut pages)?;
+                let gen_dir = self.dir_gen(ino, &node)?;
+                let mut rows = self.rows_of_excluding(ino, gen_dir, &[b".."])?;
+                rows.push(self.dir_row(ino, gen_dir, b"..", new_parent)?);
+                self.apply_dir(ino, &node, gen_dir, rows, &mut pending, &mut pages)?;
+            }
+            self.flush_inode_pages(pages, &mut pending)?;
+            return self.commit(pending);
+        }
 
         if parent == new_parent {
             let mut rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
@@ -947,15 +1059,13 @@ impl Volume {
     }
 
     /// 按字节偏移写。M3 用"整文件重写"实现（读 → 拼接 → 换块），
-    /// 块级增量写留给 M4 的缓存层；语义先做对。
+    /// 文件大小不再受 4 块限制（> 4 块会自动建 extent 叶节点）；
+    /// 块级增量写留给 M4 的缓存层，语义先做对。
     pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
         self.require_rw()?;
         let node = self.read_inode(ino)?;
         if node.is_dir() {
             return Err(MountError::Format("是目录，不能写"));
-        }
-        if node.extent_root != 0 {
-            return Err(MountError::Format("文件走 extent 树，M3 不支持按偏移写"));
         }
         let mut cur = self.read_file(ino)?;
         let end = usize::try_from(offset)
@@ -970,23 +1080,84 @@ impl Volume {
         Ok(end as u64)
     }
 
+    /// 把 `phys`（按逻辑序）写成 extent 布局：≤ 4 块走 inline，> 4 块用一个叶节点。
+    ///
+    /// 旧叶节点能复用就复用（`old_leaf`），省一次分配 + 一次释放。
+    /// 返回 `(inline_extents, extent_root)`；调用方负责把不再需要的旧叶节点还回去。
+    fn fit_extents(
+        &mut self,
+        phys: &[u64],
+        old_leaf: u64,
+        pending: &mut Vec<Pending>,
+    ) -> Result<(Vec<Extent>, u64), MountError> {
+        // 连续物理块合并成一条 extent。
+        let mut runs: Vec<Extent> = Vec::new();
+        let mut i = 0usize;
+        while i < phys.len() {
+            let start = i;
+            while i + 1 < phys.len() && phys[i + 1] == phys[i] + 1 {
+                i += 1;
+            }
+            runs.push(Extent {
+                logic: u32::try_from(start).map_err(|_| MountError::NoSpace)?,
+                phys: u32::try_from(phys[start]).map_err(|_| MountError::NoSpace)?,
+                len: u32::try_from(i + 1 - start).map_err(|_| MountError::NoSpace)?,
+            });
+            i += 1;
+        }
+        if phys.len() <= 4 {
+            return Ok((runs, 0));
+        }
+        if runs.len() > 255 {
+            return Err(MountError::Format("extent 叶节点装不下这么多段"));
+        }
+        let leaf = if old_leaf != 0 {
+            old_leaf
+        } else {
+            let run = self.alloc_run(1, pending)?;
+            self.body.free_blocks -= 1;
+            run[0]
+        };
+        let mut plain = [0u8; BS];
+        plain[2..4].copy_from_slice(
+            &u16::try_from(runs.len())
+                .map_err(|_| MountError::Format("extent 条目过多"))?
+                .to_le_bytes(),
+        );
+        for (k, e) in runs.iter().enumerate() {
+            let at = 16 + k * 16;
+            plain[at..at + 4].copy_from_slice(&e.logic.to_le_bytes());
+            plain[at + 4..at + 8].copy_from_slice(&e.phys.to_le_bytes());
+            plain[at + 8..at + 12].copy_from_slice(&e.len.to_le_bytes());
+        }
+        pending.push(self.pending_data(leaf, &plain)?);
+        Ok((Vec::new(), leaf))
+    }
+
+    /// 按逻辑序取出一个文件当前占的全部数据块（有洞就是 `Format`，写路径不接受洞）。
+    fn phys_of(&mut self, node: &Inode) -> Result<Vec<u64>, MountError> {
+        let mut out = Vec::new();
+        for logic in 0..node.data_blocks() {
+            out.push(
+                self.map_block(node, logic)?
+                    .ok_or(MountError::Format("文件有空洞"))?,
+            );
+        }
+        Ok(out)
+    }
+
     /// 用新内容整体替换一个文件（释放旧块、分配新块、重写 inode）。
     fn replace_file(&mut self, ino: u64, data: &[u8]) -> Result<(), MountError> {
         let mut node = self.read_inode(ino)?;
         let mut pending = Vec::new();
         let mut pages = std::collections::BTreeMap::new();
 
-        // 先把旧块还回去
+        let old_leaf = node.extent_root;
         let old = self.owned_blocks(&node)?;
         self.free_blocks(&old, &mut pending)?;
         self.body.free_blocks += old.len() as u64;
 
         let nblocks = data.len().div_ceil(BS) as u64;
-        if nblocks > 4 {
-            return Err(MountError::Format(
-                "文件超过 4 块（需 extent 树），M3 不支持",
-            ));
-        }
         if nblocks == 0 {
             node.inline_extents.clear();
             node.extent_root = 0;
@@ -1000,12 +1171,10 @@ impl Volume {
                 pending.push(self.pending_data(run[b as usize], &plain)?);
             }
             self.body.free_blocks -= nblocks;
-            node.inline_extents = vec![Extent {
-                logic: 0,
-                phys: u32::try_from(run[0]).map_err(|_| MountError::NoSpace)?,
-                len: u32::try_from(nblocks).map_err(|_| MountError::NoSpace)?,
-            }];
-            node.extent_root = 0;
+            let (ext, leaf) = self.fit_extents(&run, 0, &mut pending)?;
+            node.inline_extents = ext;
+            node.extent_root = leaf;
+            let _ = old_leaf; // 旧叶节点已在 `owned_blocks` 里还回去了
         }
         node.size = data.len() as u64;
         node.blocks = nblocks;
@@ -1014,56 +1183,42 @@ impl Volume {
         self.commit(pending)
     }
 
-    /// 改文件大小（只支持 inline extent 的文件；> 4 块的文件先 `Format` 拒绝）。
+    /// 改文件大小。缩：还掉尾部块（含不再需要的 extent 叶节点）；扩：分配并**真的写**零块。
     pub fn truncate(&mut self, ino: u64, new_size: u64) -> Result<(), MountError> {
         self.require_rw()?;
         let mut node = self.read_inode(ino)?;
         if node.is_dir() {
             return Err(MountError::Format("是目录，不能 truncate"));
         }
-        if node.extent_root != 0 {
-            return Err(MountError::Format("文件走 extent 树，M3 不支持 truncate"));
-        }
         let old_blocks = node.data_blocks();
         let new_blocks = new_size.div_ceil(BLOCK_SIZE);
-        if new_blocks > 4 {
-            return Err(MountError::Format(
-                "结果超过 4 块（需 extent 树），M3 不支持",
-            ));
-        }
         let mut pending = Vec::new();
         let mut pages = std::collections::BTreeMap::new();
+        let old_leaf = node.extent_root;
+        let mut phys = self.phys_of(&node)?;
 
         if new_blocks < old_blocks {
-            let ext = node.inline_extents.first().copied();
-            if let Some(e) = ext {
-                let mut free = Vec::new();
-                for logic in new_blocks..old_blocks {
-                    free.push(e.map(logic));
-                }
-                self.free_blocks(&free, &mut pending)?;
-                self.body.free_blocks += free.len() as u64;
+            let mut free: Vec<u64> = phys.split_off(new_blocks as usize);
+            if old_leaf != 0 {
+                free.push(old_leaf);
             }
-            node.inline_extents = if new_blocks == 0 {
-                Vec::new()
-            } else {
-                vec![Extent {
-                    logic: 0,
-                    phys: node.inline_extents[0].phys,
-                    len: u32::try_from(new_blocks).map_err(|_| MountError::NoSpace)?,
-                }]
-            };
+            self.free_blocks(&free, &mut pending)?;
+            self.body.free_blocks += free.len() as u64;
+            // 剩下的块要重新描述：≤ 4 块回到 inline（旧叶节点已还），否则复用旧叶节点。
+            let reusable = if new_blocks > 4 { old_leaf } else { 0 };
+            let (ext, leaf) = self.fit_extents(&phys, reusable, &mut pending)?;
+            node.inline_extents = ext;
+            node.extent_root = leaf;
         } else if new_blocks > old_blocks {
-            // 先把旧尾块超过旧 size 的部分清零：新块本身是稀疏洞（读出来是 0）。
+            // 旧尾块超出旧 size 的部分清零：扩出来的部分必须是 0，不能带出旧尾巴。
             if old_blocks > 0
                 && node.size % BLOCK_SIZE != 0
-                && let Some(e) = node.inline_extents.first().copied()
+                && let Some(last) = phys.last().copied()
             {
-                let phys = e.map(old_blocks - 1);
-                let mut plain = self.read_data_block(phys)?;
+                let mut plain = self.read_data_block(last)?;
                 let tail = (node.size % BLOCK_SIZE) as usize;
                 plain[tail..].fill(0);
-                pending.push(self.pending_data(phys, &plain)?);
+                pending.push(self.pending_data(last, &plain)?);
             }
             let add = new_blocks - old_blocks;
             let run = self.alloc_run(add, &mut pending)?;
@@ -1072,25 +1227,10 @@ impl Volume {
                 pending.push(self.pending_data(*idx, &[0u8; BS])?);
             }
             self.body.free_blocks -= add;
-            if old_blocks == 0 {
-                node.inline_extents = vec![Extent {
-                    logic: 0,
-                    phys: u32::try_from(run[0]).map_err(|_| MountError::NoSpace)?,
-                    len: u32::try_from(add).map_err(|_| MountError::NoSpace)?,
-                }];
-            } else {
-                let mut ext = node.inline_extents.clone();
-                if ext.len() >= 4 {
-                    return Err(MountError::Format("inline extent 已满 4 条，M3 不支持"));
-                }
-                ext.push(Extent {
-                    logic: u32::try_from(old_blocks).map_err(|_| MountError::NoSpace)?,
-                    phys: u32::try_from(run[0]).map_err(|_| MountError::NoSpace)?,
-                    len: u32::try_from(add).map_err(|_| MountError::NoSpace)?,
-                });
-                ext.sort_by_key(|e| e.logic);
-                node.inline_extents = ext;
-            }
+            phys.extend_from_slice(&run);
+            let (ext, leaf) = self.fit_extents(&phys, old_leaf, &mut pending)?;
+            node.inline_extents = ext;
+            node.extent_root = leaf;
         }
         node.size = new_size;
         node.blocks = new_blocks;
@@ -1284,6 +1424,110 @@ mod tests {
     }
 
     #[test]
+    fn big_directory_uses_extent_leaf_and_shrinks_back() {
+        let (path, spec) = fixture("bigdir");
+        let names: Vec<String> = (0..300).map(|i| format!("f{i:03}")).collect();
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            let dir = vol.mkdir(0, "many").unwrap();
+            for name in &names {
+                vol.put_file(dir, name, b"x").unwrap();
+            }
+            let node = vol.read_inode(dir).unwrap();
+            assert!(node.data_blocks() > 4, "300 条目录项应超过 4 块");
+            assert_ne!(node.extent_root, 0, "超过 4 块必须建 extent 叶节点");
+        }
+        {
+            let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+            let dir = vol.resolve("/many").unwrap();
+            assert_eq!(vol.read_dir(dir).unwrap().len(), 302, "300 项 + . + ..");
+            assert_eq!(vol.resolve("/many/f299").unwrap(), 301);
+            assert_eq!(vol.read_file(301).unwrap(), b"x");
+            let report = vol.fsck().unwrap();
+            assert!(
+                report.issues.is_empty(),
+                "fsck 不该有问题：{:?}",
+                report.issues
+            );
+        }
+        {
+            // 全删掉：目录应缩回 inline（extent 叶节点要还回去，否则 fsck 记泄漏）
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            let dir = vol.resolve("/many").unwrap();
+            for name in &names {
+                vol.unlink(dir, name).unwrap();
+            }
+            let node = vol.read_inode(dir).unwrap();
+            assert!(node.data_blocks() <= 4, "只剩 . 和 .. 时应缩回 1 块");
+            assert_eq!(node.extent_root, 0, "缩回 inline 后叶节点必须清掉");
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        assert!(vol.fsck().unwrap().issues.is_empty());
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn rename_directory_across_parents_rewrites_aad() {
+        let (path, spec) = fixture("mvdir");
+        let moved;
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            let a = vol.mkdir(0, "a").unwrap();
+            let x = vol.mkdir(0, "x").unwrap();
+            let f_ino = vol.put_file(a, "f.txt", b"inside a").unwrap();
+            moved = a;
+            // 同目录改名
+            vol.rename(0, "a", 0, "b").unwrap();
+            assert_eq!(vol.resolve("/b/f.txt").unwrap(), f_ino);
+            // 跨目录移动：目录块 AAD 绑的是它自己的 inode，所以只有 `..` 要改
+            vol.rename(0, "b", x, "moved").unwrap();
+            assert!(matches!(vol.resolve("/b"), Err(MountError::NotFound)));
+            let f = vol.resolve("/x/moved/f.txt").unwrap();
+            assert_eq!(vol.read_file(f).unwrap(), b"inside a");
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        let dir = vol.resolve("/x/moved").unwrap();
+        assert_eq!(dir, moved);
+        let node = vol.read_inode(dir).unwrap();
+        assert_eq!(node.nlink, 2);
+        assert_eq!(vol.read_dir(dir).unwrap().len(), 3);
+        let dotdot = vol
+            .read_dir(dir)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name == b"..")
+            .unwrap();
+        assert_eq!(dotdot.inode, vol.resolve("/x").unwrap(), ".. 要指向新父");
+        // 根目录原本 nlink=2，mk a / mk x 各 +1，搬走 a 之后剩 3
+        assert_eq!(vol.read_inode(0).unwrap().nlink, 3, "旧父的 nlink 要减回去");
+        let report = vol.fsck().unwrap();
+        assert!(
+            report.issues.is_empty(),
+            "fsck 不该有问题：{:?}",
+            report.issues
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn rename_directory_into_itself_is_refused() {
+        let (path, spec) = fixture("mvdir-loop");
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            let a = vol.mkdir(0, "a").unwrap();
+            let inner = vol.mkdir(a, "in").unwrap();
+            assert!(matches!(
+                vol.rename(0, "a", inner, "loop"),
+                Err(MountError::Format(_))
+            ));
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        assert!(vol.resolve("/a/in").is_ok());
+        assert!(vol.fsck().unwrap().issues.is_empty());
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
     fn unlink_gives_blocks_back() {
         let (path, spec) = fixture("unlink");
         let free_before;
@@ -1382,6 +1626,53 @@ mod tests {
         }
         let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
         assert_eq!(vol.read_file(1).unwrap().len(), 9);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn truncate_and_write_at_survive_extent_tree_files() {
+        let (path, spec) = fixture("bigtrunc");
+        // 20 块 = 81920 B，先走 extent 叶节点
+        let data: Vec<u8> = (0..20 * 4096u32).map(|i| (i % 253) as u8).collect();
+        let ino;
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            ino = vol.put_file(0, "big.bin", &data).unwrap();
+            assert_ne!(vol.read_inode(ino).unwrap().extent_root, 0);
+            // 缩到 3 块：叶节点要还回去，回到 inline
+            vol.truncate(ino, 3 * 4096).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!(node.data_blocks(), 3);
+            assert_eq!(node.extent_root, 0, "缩回 4 块以内必须清掉叶节点");
+            assert_eq!(vol.read_file(ino).unwrap(), data[..3 * 4096]);
+            // 再扩到 9 块：重新建叶节点，新块是 0
+            vol.truncate(ino, 9 * 4096).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!(node.data_blocks(), 9);
+            assert_ne!(node.extent_root, 0);
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(&got[..3 * 4096], &data[..3 * 4096]);
+            assert!(got[3 * 4096..].iter().all(|b| *b == 0), "扩出来的必须是 0");
+            // 偏移写到第 7 块（走 extent 树也要能写）
+            let tail = vol.write_file_at(ino, 7 * 4096, b"tail").unwrap();
+            assert_eq!(tail, 7 * 4096 + 4);
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(&got[7 * 4096..7 * 4096 + 4], b"tail");
+            // 缩到 0：块全还，inode 不留 extent
+            vol.truncate(ino, 0).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!(node.data_blocks(), 0);
+            assert_eq!(node.extent_root, 0);
+            assert!(node.inline_extents.is_empty());
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        assert_eq!(vol.read_file(ino).unwrap(), Vec::<u8>::new());
+        let report = vol.fsck().unwrap();
+        assert!(
+            report.issues.is_empty(),
+            "fsck 不该有问题：{:?}",
+            report.issues
+        );
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 

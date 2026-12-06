@@ -251,17 +251,17 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     )?;
     img.put(layout.lease_block, &lease)?;
 
-    // 2. inode 位图：0..=n 置位
-    let mut inode_bitmap = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+    // 2. inode 位图：0..=n 置位。**整张位图都要封**——只封"第一页"的话，
+    //    写到后面几页时读回来是 Auth（这是 M3 扩到 15 个 inode 以上才暴露的真 bug）。
+    let mut inode_bitmap =
+        vec![0u8; layout.inode_bitmap_blocks as usize * qzsfs_crypto::META_PLAIN_LEN];
     for i in 0..inodes_used {
         inode_bitmap[(i / 8) as usize] |= 1 << (i % 8);
     }
-    for page in 0..inode_bitmap_pages {
+    for page in 0..layout.inode_bitmap_blocks {
         let block = layout.inode_bitmap_start + page;
-        let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
-        if page == 0 {
-            payload = inode_bitmap;
-        }
+        let payload = &inode_bitmap[(page as usize) * qzsfs_crypto::META_PLAIN_LEN
+            ..(page as usize + 1) * qzsfs_crypto::META_PLAIN_LEN];
         let sealed = seal_meta(
             &keys.k_meta,
             &derive_nonce(&spec.seed, &format!("nonce:inode-bitmap:{page}")),
@@ -269,22 +269,21 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
                 block_id: block,
                 class: BlockClass::Meta,
             },
-            &payload,
+            payload,
         )?;
         img.put(block, &sealed)?;
     }
 
-    // 3. 块位图：0..used_data_blocks 置位
-    let mut block_bitmap = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+    // 3. 块位图：0..used_data_blocks 置位，同样整张封满
+    let mut block_bitmap =
+        vec![0u8; layout.block_bitmap_blocks as usize * qzsfs_crypto::META_PLAIN_LEN];
     for i in 0..used_data_blocks {
         block_bitmap[(i / 8) as usize] |= 1 << (i % 8);
     }
-    for page in 0..block_bitmap_pages {
+    for page in 0..layout.block_bitmap_blocks {
         let block = layout.block_bitmap_start + page;
-        let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
-        if page == 0 {
-            payload = block_bitmap;
-        }
+        let payload = &block_bitmap[(page as usize) * qzsfs_crypto::META_PLAIN_LEN
+            ..(page as usize + 1) * qzsfs_crypto::META_PLAIN_LEN];
         let sealed = seal_meta(
             &keys.k_meta,
             &derive_nonce(&spec.seed, &format!("nonce:block-bitmap:{page}")),
@@ -292,7 +291,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
                 block_id: block,
                 class: BlockClass::Meta,
             },
-            &payload,
+            payload,
         )?;
         img.put(block, &sealed)?;
     }
@@ -304,7 +303,8 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         extents.push((cursor, *len));
         cursor += *len;
     }
-    for page in 0..inode_table_pages {
+    // 整张 inode 表都要封：半封的话，第 16 个 inode 就写不进去（读旧页 Auth）。
+    for page in 0..layout.inode_table_blocks {
         let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
         for slot in 0..15u64 {
             let ino = page * 15 + slot;
@@ -987,13 +987,13 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
     for (start, pages, used, tag) in [
         (
             layout.inode_bitmap_start,
-            inode_bitmap_pages,
+            layout.inode_bitmap_blocks,
             inodes_used,
             "inode-bitmap",
         ),
         (
             layout.block_bitmap_start,
-            block_bitmap_pages,
+            layout.block_bitmap_blocks,
             used_data_blocks,
             "block-bitmap",
         ),
@@ -1075,7 +1075,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
     }
     debug_assert_eq!(raw_inodes.len() as u64, inodes_used);
 
-    for page in 0..inode_table_pages {
+    for page in 0..layout.inode_table_blocks {
         let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
         for slot in 0..15u64 {
             let ino = page * 15 + slot;

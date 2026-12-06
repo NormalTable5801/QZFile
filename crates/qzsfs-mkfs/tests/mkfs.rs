@@ -46,7 +46,8 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(report.image_bytes, std::fs::metadata(&path).unwrap().len());
     assert_eq!(report.image_bytes, report.layout.image_bytes());
     assert_eq!(report.layout.total_blocks, 16_384);
-    assert_eq!(report.blocks_written, 8);
+    // 1 租约 + 1 inode 位图 + 1 块位图 + 274 张 inode 表页（**整表都封**）+ 1 数据 + 1 备份 + 2 超级块
+    assert_eq!(report.blocks_written, 281);
     assert_eq!(report.write_ops, 8);
 
     // 明文头：不用口令也能读

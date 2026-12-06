@@ -291,6 +291,40 @@ fn mkdir_put_mv_rm_rmdir_and_fsck_stay_clean() {
 }
 
 #[test]
+fn mv_moves_a_whole_directory() {
+    let fx = Fixture::new("mvdir");
+    let img = fx.image.to_str().unwrap();
+    let env = Some("qzsfs-test");
+    let local = fx.dir.join("in.txt");
+    std::fs::write(&local, b"inner\n").unwrap();
+
+    assert_eq!(fx.run_env(&["mkdir", img, "/src"], env).0, 0);
+    assert_eq!(fx.run_env(&["mkdir", img, "/dst"], env).0, 0);
+    assert_eq!(
+        fx.run_env(&["put", img, "/src/in.txt", local.to_str().unwrap()], env)
+            .0,
+        0
+    );
+    assert_eq!(fx.run_env(&["mv", img, "/src", "/dst/moved"], env).0, 0);
+    // 老路径没了，新路径整棵都在
+    assert_eq!(fx.run_env(&["cat", img, "/src/in.txt"], env).0, 1);
+    let (code, out, _) = fx.run_env(&["cat", img, "/dst/moved/in.txt"], env);
+    assert_eq!(code, 0);
+    assert_eq!(out, b"inner\n");
+    // 不能把目录挪进自己的子树（不能静默成功，也不能把树弄坏）
+    assert_eq!(fx.run_env(&["mkdir", img, "/dst/moved/sub"], env).0, 0);
+    assert_ne!(
+        fx.run_env(&["mv", img, "/dst/moved", "/dst/moved/sub/loop"], env)
+            .0,
+        0
+    );
+    assert_eq!(fx.run_env(&["cat", img, "/dst/moved/in.txt"], env).0, 0);
+
+    let (code, _, err) = fx.run_env(&["fsck", img], env);
+    assert_eq!(code, 0, "fsck 应零问题：{err}");
+}
+
+#[test]
 fn truncate_through_cli_changes_size() {
     let fx = Fixture::new("trunc");
     let img = fx.image.to_str().unwrap();
