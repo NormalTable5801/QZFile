@@ -70,7 +70,7 @@ impl Volume {
         if self.writable {
             Ok(())
         } else {
-            Err(MountError::Format("以只读方式打开，不能写"))
+            Err(MountError::ReadOnly)
         }
     }
 
@@ -137,22 +137,59 @@ impl Volume {
         Ok(out)
     }
 
-    /// 把改动过的位图页写成一串 `Pending`。`before` 是改动前的快照。
-    fn bitmap_pending(
-        &self,
-        start: u64,
-        before: &[u8],
-        after: &[u8],
-        pending: &mut Vec<Pending>,
-    ) -> Result<(), MountError> {
-        for (p, (b, a)) in before
-            .chunks(META_PLAIN_LEN)
-            .zip(after.chunks(META_PLAIN_LEN))
-            .enumerate()
-        {
-            if b != a {
-                pending.push(self.pending_meta(start + p as u64, a)?);
-            }
+    /// 取块位图的工作副本（第一次用时从盘上读一次）。
+    fn blk_bits(&mut self) -> Result<&mut Vec<u8>, MountError> {
+        if self.blk_bits.is_none() {
+            let v = self.read_bitmap_pages(
+                self.body.block_bitmap_start,
+                self.body.block_bitmap_blocks,
+                BlockClass::Meta,
+            )?;
+            self.blk_bits = Some(v);
+        }
+        self.blk_bits
+            .as_mut()
+            .ok_or(MountError::Format("块位图缺失"))
+    }
+
+    fn ino_bits(&mut self) -> Result<&mut Vec<u8>, MountError> {
+        if self.ino_bits.is_none() {
+            let v = self.read_bitmap_pages(
+                self.body.inode_bitmap_start,
+                self.body.inode_bitmap_blocks,
+                BlockClass::Meta,
+            )?;
+            self.ino_bits = Some(v);
+        }
+        self.ino_bits
+            .as_mut()
+            .ok_or(MountError::Format("inode 位图缺失"))
+    }
+
+    /// 把工作副本整片重封到 `pending`。**同一页只能有一份待写**：
+    /// 先删掉旧的那份，再按当前副本重铺——否则"先释放再分配"会互相覆盖。
+    fn sync_blk_bits(&self, pending: &mut Vec<Pending>) -> Result<(), MountError> {
+        let Some(bits) = &self.blk_bits else {
+            return Ok(());
+        };
+        let start = self.body.block_bitmap_start;
+        pending
+            .retain(|p| !(p.target >= start && p.target < start + self.body.block_bitmap_blocks));
+        for (i, chunk) in bits.chunks(META_PLAIN_LEN).enumerate() {
+            pending.push(self.pending_meta(start + i as u64, chunk)?);
+        }
+        Ok(())
+    }
+
+    fn sync_ino_bits(&self, pending: &mut Vec<Pending>) -> Result<(), MountError> {
+        let Some(bits) = &self.ino_bits else {
+            return Ok(());
+        };
+        let start = self.body.inode_bitmap_start;
+        pending
+            .retain(|p| !(p.target >= start && p.target < start + self.body.inode_bitmap_blocks));
+        for (i, chunk) in bits.chunks(META_PLAIN_LEN).enumerate() {
+            pending.push(self.pending_meta(start + i as u64, chunk)?);
         }
         Ok(())
     }
@@ -168,16 +205,12 @@ impl Volume {
         if n > total {
             return Err(MountError::NoSpace);
         }
-        let start = self.body.block_bitmap_start;
-        let pages = self.body.block_bitmap_blocks;
-        let before = self.read_bitmap_pages(start, pages, BlockClass::Meta)?;
-        let mut after = before.clone();
-
+        let bits = self.blk_bits()?;
         let mut best: Option<u64> = None;
         let mut run = 0u64;
         let mut run_start = 0u64;
         for i in 0..total {
-            if bit_get(&before, i) {
+            if bit_get(bits, i) {
                 run = 0;
                 continue;
             }
@@ -193,27 +226,32 @@ impl Volume {
         let Some(first) = best else {
             return Err(MountError::NoSpace);
         };
+        let bits = self.blk_bits()?;
         for i in first..first + n {
-            bit_set(&mut after, i);
+            bit_set(bits, i);
         }
-        self.bitmap_pending(start, &before, &after, pending)?;
+        self.sync_blk_bits(pending)?;
         Ok((first..first + n).collect())
     }
 
     /// 占一个 inode 号。
     fn alloc_inode(&mut self, pending: &mut Vec<Pending>) -> Result<u64, MountError> {
-        let start = self.body.inode_bitmap_start;
-        let pages = self.body.inode_bitmap_blocks;
-        let before = self.read_bitmap_pages(start, pages, BlockClass::Meta)?;
-        let mut after = before.clone();
-        for i in 0..self.body.inode_count {
-            if !bit_get(&before, i) {
-                bit_set(&mut after, i);
-                self.bitmap_pending(start, &before, &after, pending)?;
-                return Ok(i);
+        let count = self.body.inode_count;
+        let bits = self.ino_bits()?;
+        let mut found = None;
+        for i in 0..count {
+            if !bit_get(bits, i) {
+                found = Some(i);
+                break;
             }
         }
-        Err(MountError::NoSpace)
+        let Some(i) = found else {
+            return Err(MountError::NoSpace);
+        };
+        let bits = self.ino_bits()?;
+        bit_set(bits, i);
+        self.sync_ino_bits(pending)?;
+        Ok(i)
     }
 
     /// 把 inode 暂存进"页 → 明文"缓冲。**同一页上的两个 inode 必须合并成一次写**，
@@ -360,7 +398,11 @@ impl Volume {
         self.body.journal_head = commit_seq + 1;
         self.body.journal_tail = commit_seq + 1;
         self.body.write_ops += pending.len() as u64;
-        self.write_superblock()
+        let out = self.write_superblock();
+        // 事务落盘后位图副本作废，下次重新读盘，避免"内存里的旧值"覆盖新事务。
+        self.blk_bits = None;
+        self.ino_bits = None;
+        out
     }
 
     /// 崩溃测试用：只把 journal 帧写下去（连 fsync），不碰 home 与超级块。
@@ -531,22 +573,19 @@ impl Volume {
         self.stage_inode(pages, parent, &nm)
     }
 
-    /// 清掉一批数据区块的位图位（不回收已释放的块号二次）。
+    /// 清掉一批数据区块的位图位。
     fn free_blocks(&mut self, idxs: &[u64], pending: &mut Vec<Pending>) -> Result<(), MountError> {
         if idxs.is_empty() {
             return Ok(());
         }
-        let start = self.body.block_bitmap_start;
-        let pages = self.body.block_bitmap_blocks;
-        let before = self.read_bitmap_pages(start, pages, BlockClass::Meta)?;
-        let mut after = before.clone();
+        let bits = self.blk_bits()?;
         for i in idxs {
             let byte = (*i / 8) as usize;
-            if byte < after.len() {
-                after[byte] &= !(1 << (*i % 8));
+            if byte < bits.len() {
+                bits[byte] &= !(1 << (*i % 8));
             }
         }
-        self.bitmap_pending(start, &before, &after, pending)
+        self.sync_blk_bits(pending)
     }
 
     /// 释放一个 inode：清位图位、把表里的 256 B 抹成 0。
@@ -556,15 +595,14 @@ impl Volume {
         pending: &mut Vec<Pending>,
         pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
     ) -> Result<(), MountError> {
-        let start = self.body.inode_bitmap_start;
-        let blocks = self.body.inode_bitmap_blocks;
-        let before = self.read_bitmap_pages(start, blocks, BlockClass::Meta)?;
-        let mut after = before.clone();
-        let byte = (ino / 8) as usize;
-        if byte < after.len() {
-            after[byte] &= !(1 << (ino % 8));
+        {
+            let bits = self.ino_bits()?;
+            let byte = (ino / 8) as usize;
+            if byte < bits.len() {
+                bits[byte] &= !(1 << (ino % 8));
+            }
         }
-        self.bitmap_pending(start, &before, &after, pending)?;
+        self.sync_ino_bits(pending)?;
         let page = self.body.inode_table_start + ino / INODES_PER_PAGE;
         let slot = (ino % INODES_PER_PAGE) as usize;
         if let std::collections::btree_map::Entry::Vacant(v) = pages.entry(page) {
@@ -904,6 +942,74 @@ impl Volume {
             b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
             self.apply_dir(new_parent, &qnode, gen_b, b_rows, &mut pending, &mut pages)?;
         }
+        self.flush_inode_pages(pages, &mut pending)?;
+        self.commit(pending)
+    }
+
+    /// 按字节偏移写。M3 用"整文件重写"实现（读 → 拼接 → 换块），
+    /// 块级增量写留给 M4 的缓存层；语义先做对。
+    pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
+        self.require_rw()?;
+        let node = self.read_inode(ino)?;
+        if node.is_dir() {
+            return Err(MountError::Format("是目录，不能写"));
+        }
+        if node.extent_root != 0 {
+            return Err(MountError::Format("文件走 extent 树，M3 不支持按偏移写"));
+        }
+        let mut cur = self.read_file(ino)?;
+        let end = usize::try_from(offset)
+            .ok()
+            .and_then(|o| o.checked_add(data.len()))
+            .ok_or(MountError::Format("偏移过大"))?;
+        if cur.len() < end {
+            cur.resize(end, 0);
+        }
+        cur[offset as usize..end].copy_from_slice(data);
+        self.replace_file(ino, &cur)?;
+        Ok(end as u64)
+    }
+
+    /// 用新内容整体替换一个文件（释放旧块、分配新块、重写 inode）。
+    fn replace_file(&mut self, ino: u64, data: &[u8]) -> Result<(), MountError> {
+        let mut node = self.read_inode(ino)?;
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+
+        // 先把旧块还回去
+        let old = self.owned_blocks(&node)?;
+        self.free_blocks(&old, &mut pending)?;
+        self.body.free_blocks += old.len() as u64;
+
+        let nblocks = data.len().div_ceil(BS) as u64;
+        if nblocks > 4 {
+            return Err(MountError::Format(
+                "文件超过 4 块（需 extent 树），M3 不支持",
+            ));
+        }
+        if nblocks == 0 {
+            node.inline_extents.clear();
+            node.extent_root = 0;
+        } else {
+            let run = self.alloc_run(nblocks, &mut pending)?;
+            for b in 0..nblocks {
+                let from = (b as usize) * BS;
+                let to = (from + BS).min(data.len());
+                let mut plain = [0u8; BS];
+                plain[..to - from].copy_from_slice(&data[from..to]);
+                pending.push(self.pending_data(run[b as usize], &plain)?);
+            }
+            self.body.free_blocks -= nblocks;
+            node.inline_extents = vec![Extent {
+                logic: 0,
+                phys: u32::try_from(run[0]).map_err(|_| MountError::NoSpace)?,
+                len: u32::try_from(nblocks).map_err(|_| MountError::NoSpace)?,
+            }];
+            node.extent_root = 0;
+        }
+        node.size = data.len() as u64;
+        node.blocks = nblocks;
+        self.stage_inode(&mut pages, ino, &node)?;
         self.flush_inode_pages(pages, &mut pending)?;
         self.commit(pending)
     }
@@ -1253,6 +1359,29 @@ mod tests {
         }
         let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
         assert_eq!(vol.read_file(1).unwrap(), b"abcd");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn write_at_offset_overwrites_and_extends() {
+        let (path, spec) = fixture("offset");
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            let ino = vol.put_file(0, "w.txt", b"abcdef").unwrap();
+            let end = vol.write_file_at(ino, 3, b"XY").unwrap();
+            assert_eq!(end, 5);
+            assert_eq!(vol.read_file(ino).unwrap(), b"abcXYf");
+            let end = vol.write_file_at(ino, 8, b"Z").unwrap();
+            assert_eq!(end, 9);
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(&got[..6], b"abcXYf");
+            assert_eq!(&got[6..8], &[0, 0]);
+            assert_eq!(got[8], b'Z');
+            let r = vol.fsck().unwrap();
+            assert!(r.issues.is_empty(), "{:?}", r.issues);
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        assert_eq!(vol.read_file(1).unwrap().len(), 9);
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 

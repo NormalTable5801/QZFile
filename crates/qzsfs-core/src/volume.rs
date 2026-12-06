@@ -55,6 +55,8 @@ pub enum MountError {
     Exists,
     /// 目录非空（码 7，`ENOTEMPTY`）。
     NotEmpty,
+    /// 只读卷上要求写（码 7；后端映射 `EROFS`）。
+    ReadOnly,
 }
 
 impl MountError {
@@ -68,7 +70,7 @@ impl MountError {
             Self::Auth => 3,
             Self::NotFound => 1,
             Self::NoSpace => 2,
-            Self::Exists | Self::NotEmpty => 7,
+            Self::Exists | Self::NotEmpty | Self::ReadOnly => 7,
         }
     }
 }
@@ -85,6 +87,7 @@ impl core::fmt::Display for MountError {
             Self::NoSpace => write!(f, "容量用尽：卷内可用空间不足"),
             Self::Exists => write!(f, "目标已存在"),
             Self::NotEmpty => write!(f, "目录非空"),
+            Self::ReadOnly => write!(f, "只读打开，不能写"),
         }
     }
 }
@@ -116,6 +119,10 @@ pub struct Volume {
     pub(crate) sb_raw: [u8; BLOCK_SIZE as usize],
     /// 是否以读写方式打开。
     pub(crate) writable: bool,
+    /// 块位图的工作副本（一次事务内多次分配/释放都改它，最后只写一次页）。
+    pub(crate) blk_bits: Option<Vec<u8>>,
+    /// inode 位图的工作副本。
+    pub(crate) ino_bits: Option<Vec<u8>>,
     /// 布局（由明文头的 `total_blocks` 反推，已与体逐字段比对过）。
     pub layout: Layout,
     /// 胜出超级块的体。
@@ -244,6 +251,8 @@ impl Volume {
             file,
             sb_raw,
             writable,
+            blk_bits: None,
+            ino_bits: None,
             layout,
             body,
             seq,
@@ -391,6 +400,12 @@ impl Volume {
     /// `statfs` 口径：容量与可用空间都只算**数据区**（元数据区是固定开销）。
     ///
     /// 与 `free_blocks` 同一口径，M3 的分配器也按这个数判"还能不能写"。
+    /// 是否以读写方式打开。
+    #[must_use]
+    pub fn is_writable(&self) -> bool {
+        self.writable
+    }
+
     pub fn statfs(&self) -> StatFs {
         let data_blocks = self.body.total_blocks - self.body.data_start;
         StatFs {

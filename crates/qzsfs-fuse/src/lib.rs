@@ -1,5 +1,6 @@
-//! QZSFS 的只读 FUSE 前端：把 `qzsfs-core` 的 inode / 目录 / 文件读接口摊成
-//! 内核要的那几个回调。
+//! QZSFS 的 FUSE 前端：把 `qzsfs-core` 的 inode / 目录 / 文件接口摊成内核要的回调。
+//! 只读打开时写意图一律 `EROFS`；`open_rw` 打开后 `create/mkdir/unlink/rmdir/rename/
+//! write/setattr(size)` 落到 core 的写路径。
 //!
 //! **这里没有缓存、没有预读、没有并发**：`Tree` 自己拿一把锁，一次一个请求。
 //! M2 的目标是"能看到、能读对"，性能留给缓存层（M4）再说。
@@ -13,8 +14,8 @@ use std::ffi::OsStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::{
-    FileAttr, FileType, Filesystem, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry,
-    ReplyOpen, ReplyStatfs, Request,
+    FileAttr, FileType, Filesystem, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
+    ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow,
 };
 use qzsfs_core::{Inode, MountError, StatFs, Volume};
 
@@ -69,6 +70,21 @@ impl Tree {
         Ok(Self {
             vol: Volume::open(image, passphrase)?,
         })
+    }
+
+    /// 读写打开：写操作落到 core 的 M3 写路径；脏卷仍要 `recover`。
+    pub fn open_rw(
+        image: impl AsRef<std::path::Path>,
+        passphrase: &[u8],
+    ) -> Result<Self, MountError> {
+        Ok(Self {
+            vol: Volume::open_rw(image, passphrase)?,
+        })
+    }
+
+    #[must_use]
+    pub fn is_writable(&self) -> bool {
+        self.vol.is_writable()
     }
 
     pub fn statfs_info(&self) -> StatFs {
@@ -136,6 +152,57 @@ impl Tree {
         Ok(data[start..end].to_vec())
     }
 
+    /// 建文件（内容为空；写内容走 `write`）。返回新属性。
+    pub fn create(&mut self, parent: u64, name: &str) -> Result<FileAttr, MountError> {
+        let parent = Self::qz_ino(parent)?;
+        let ino = self.vol.put_file(parent, name, &[])?;
+        let node = self.vol.read_inode(ino)?;
+        Ok(to_attr(Self::fuse_ino(ino), &node))
+    }
+
+    pub fn mkdir(&mut self, parent: u64, name: &str) -> Result<FileAttr, MountError> {
+        let parent = Self::qz_ino(parent)?;
+        let ino = self.vol.mkdir(parent, name)?;
+        let node = self.vol.read_inode(ino)?;
+        Ok(to_attr(Self::fuse_ino(ino), &node))
+    }
+
+    pub fn unlink(&mut self, parent: u64, name: &str) -> Result<(), MountError> {
+        let parent = Self::qz_ino(parent)?;
+        self.vol.unlink(parent, name)
+    }
+
+    pub fn rmdir(&mut self, parent: u64, name: &str) -> Result<(), MountError> {
+        let parent = Self::qz_ino(parent)?;
+        self.vol.rmdir(parent, name)
+    }
+
+    pub fn rename(
+        &mut self,
+        parent: u64,
+        name: &str,
+        new_parent: u64,
+        new_name: &str,
+    ) -> Result<(), MountError> {
+        let a = Self::qz_ino(parent)?;
+        let b = Self::qz_ino(new_parent)?;
+        self.vol.rename(a, name, b, new_name)
+    }
+
+    /// 按偏移写，返回写入字节数。
+    pub fn write(&mut self, fuse_ino: u64, offset: u64, data: &[u8]) -> Result<u32, MountError> {
+        let ino = Self::qz_ino(fuse_ino)?;
+        self.vol.write_file_at(ino, offset, data)?;
+        u32::try_from(data.len()).map_err(|_| MountError::Format("单次写入过长"))
+    }
+
+    /// `setattr` 里的 size 分支 → truncate。
+    pub fn set_size(&mut self, fuse_ino: u64, size: u64) -> Result<FileAttr, MountError> {
+        let ino = Self::qz_ino(fuse_ino)?;
+        self.vol.truncate(ino, size)?;
+        self.attr(fuse_ino)
+    }
+
     pub fn readlink(&mut self, fuse_ino: u64) -> Result<Vec<u8>, MountError> {
         let ino = Self::qz_ino(fuse_ino)?;
         let node = self.vol.read_inode(ino)?;
@@ -181,8 +248,14 @@ fn filetime(raw: u64) -> SystemTime {
 fn errno(e: &MountError) -> i32 {
     match e {
         MountError::NotFound => libc::ENOENT,
+        MountError::Exists => libc::EEXIST,
+        MountError::NotEmpty => libc::ENOTEMPTY,
+        MountError::NoSpace => libc::ENOSPC,
+        MountError::ReadOnly => libc::EROFS,
+        MountError::Auth => libc::EIO,
+        MountError::Unlock => libc::EACCES,
         MountError::Io(_) => libc::EIO,
-        _ => libc::EIO,
+        MountError::Format(_) | MountError::Layout(_) => libc::EINVAL,
     }
 }
 
@@ -213,9 +286,9 @@ impl Filesystem for Tree {
     }
 
     fn open(&mut self, _req: &Request<'_>, _ino: u64, flags: i32, reply: ReplyOpen) {
-        // 只读卷：任何带写意图的 open 都直接 EROFS，不要放进来再在 write 上失败。
+        // 只读卷：带写意图的 open 直接 EROFS，不要放进来再在 write 上失败。
         let write = libc::O_WRONLY | libc::O_RDWR | libc::O_APPEND | libc::O_TRUNC | libc::O_CREAT;
-        if flags & write != 0 {
+        if flags & write != 0 && !self.is_writable() {
             reply.error(libc::EROFS);
             return;
         }
@@ -285,8 +358,149 @@ impl Filesystem for Tree {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn setattr(
+        &mut self,
+        _req: &Request<'_>,
+        ino: u64,
+        mode: Option<u32>,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        size: Option<u64>,
+        _atime: Option<TimeOrNow>,
+        _mtime: Option<TimeOrNow>,
+        _ctime: Option<SystemTime>,
+        _fh: Option<u64>,
+        _crtime: Option<SystemTime>,
+        _chgtime: Option<SystemTime>,
+        _bkuptime: Option<SystemTime>,
+        _flags: Option<u32>,
+        reply: ReplyAttr,
+    ) {
+        // 只支持改 size；chmod/chown 一律 ENOTSUP，不做"静默忽略"。
+        if mode.is_some() || uid.is_some() || gid.is_some() {
+            reply.error(libc::ENOTSUP);
+            return;
+        }
+        let Some(size) = size else {
+            match self.attr(ino) {
+                Ok(attr) => reply.attr(&TTL, &attr),
+                Err(e) => reply.error(errno(&e)),
+            }
+            return;
+        };
+        match self.set_size(ino, size) {
+            Ok(attr) => reply.attr(&TTL, &attr),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn create(
+        &mut self,
+        _req: &Request<'_>,
+        parent: u64,
+        name: &OsStr,
+        _mode: u32,
+        _umask: u32,
+        _flags: i32,
+        reply: ReplyCreate,
+    ) {
+        let Some(name) = name.to_str() else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.create(parent, name) {
+            Ok(attr) => reply.created(&TTL, &attr, 0, 0, 0),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn mkdir(
+        &mut self,
+        _req: &Request<'_>,
+        parent: u64,
+        name: &OsStr,
+        _mode: u32,
+        _umask: u32,
+        reply: ReplyEntry,
+    ) {
+        let Some(name) = name.to_str() else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.mkdir(parent, name) {
+            Ok(attr) => reply.entry(&TTL, &attr, 0),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn unlink(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEmpty) {
+        let Some(name) = name.to_str() else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.unlink(parent, name) {
+            Ok(()) => reply.ok(),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn rmdir(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEmpty) {
+        let Some(name) = name.to_str() else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.rmdir(parent, name) {
+            Ok(()) => reply.ok(),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn rename(
+        &mut self,
+        _req: &Request<'_>,
+        parent: u64,
+        name: &OsStr,
+        newparent: u64,
+        newname: &OsStr,
+        _flags: u32,
+        reply: ReplyEmpty,
+    ) {
+        let (Some(name), Some(newname)) = (name.to_str(), newname.to_str()) else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.rename(parent, name, newparent, newname) {
+            Ok(()) => reply.ok(),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write(
+        &mut self,
+        _req: &Request<'_>,
+        ino: u64,
+        _fh: u64,
+        offset: i64,
+        data: &[u8],
+        _write_flags: u32,
+        _flags: i32,
+        _lock_owner: Option<u64>,
+        reply: ReplyWrite,
+    ) {
+        if offset < 0 {
+            reply.error(libc::EINVAL);
+            return;
+        }
+        match self.write(ino, offset as u64, data) {
+            Ok(n) => reply.written(n),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
     fn access(&mut self, _req: &Request<'_>, _ino: u64, mask: i32, reply: ReplyEmpty) {
-        if mask & libc::W_OK != 0 {
+        if mask & libc::W_OK != 0 && !self.is_writable() {
             reply.error(libc::EROFS);
         } else {
             reply.ok();

@@ -32,6 +32,10 @@ impl Fixture {
     fn tree(&self) -> Tree {
         Tree::open(self.dir.join("vol.img"), b"qzsfs-test").unwrap()
     }
+
+    fn tree_rw(&self) -> Tree {
+        Tree::open_rw(self.dir.join("vol.img"), b"qzsfs-test").unwrap()
+    }
 }
 
 impl Drop for Fixture {
@@ -143,4 +147,56 @@ fn wrong_passphrase_is_refused_before_any_mount() {
         Err(e) => panic!("错口令不该建出树：{e}"),
         Ok(_) => panic!("错口令居然建出了树"),
     }
+}
+
+#[test]
+fn writable_tree_creates_writes_and_unlinks() {
+    let fx = Fixture::new("rw");
+    {
+        let mut tree = fx.tree_rw();
+        assert!(tree.is_writable());
+        let dir = tree.mkdir(1, "newdir").unwrap();
+        let file = tree.create(dir.ino, "made.txt").unwrap();
+        assert_eq!(tree.write(file.ino, 0, b"hello via fuse").unwrap(), 14);
+        let got = tree.read(file.ino, 0, 100).unwrap();
+        assert_eq!(got, b"hello via fuse");
+        // 偏移写扩展
+        assert_eq!(tree.write(file.ino, 14, b"!").unwrap(), 1);
+        assert_eq!(tree.read(file.ino, 0, 100).unwrap(), b"hello via fuse!");
+
+        let renamed = tree.rename(dir.ino, "made.txt", 1, "moved.txt");
+        assert!(renamed.is_ok());
+        tree.unlink(1, "moved.txt").unwrap();
+        tree.rmdir(1, "newdir").unwrap();
+    }
+    // 只读打开看到的是写后的样子
+    let mut tree = fx.tree();
+    assert!(!tree.is_writable());
+    let root = tree.readdir(1, 0).unwrap();
+    assert!(!root.iter().any(|e| e.name == "moved.txt"));
+    assert!(!root.iter().any(|e| e.name == "newdir"));
+}
+
+#[test]
+fn read_only_tree_refuses_writes() {
+    let fx = Fixture::new("ro");
+    let mut tree = fx.tree();
+    assert!(matches!(
+        tree.create(1, "nope.txt"),
+        Err(qzsfs_core::MountError::ReadOnly)
+    ));
+    assert!(matches!(
+        tree.mkdir(1, "nope"),
+        Err(qzsfs_core::MountError::ReadOnly)
+    ));
+}
+
+#[test]
+fn set_size_truncates_through_tree() {
+    let fx = Fixture::new("trunc");
+    let mut tree = fx.tree_rw();
+    let hello = tree.lookup(1, "hello.txt").unwrap();
+    let attr = tree.set_size(hello.ino, 5).unwrap();
+    assert_eq!(attr.size, 5);
+    assert_eq!(tree.read(hello.ino, 0, 100).unwrap(), b"hello");
 }

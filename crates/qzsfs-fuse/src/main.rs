@@ -1,4 +1,5 @@
-//! `qzsfs-fuse`：把镜像只读挂到一个目录上。
+//! `qzsfs-fuse`：把镜像挂到一个目录上。默认只读；加 `--rw` 走 M3 写路径
+//! （`create/mkdir/unlink/rmdir/rename/write/setattr(size)`）。
 //!
 //! 需要 `/dev/fuse` 与 `fusermount3`（Ubuntu: `apt install fuse3`）。没有这两样时，
 //! 命令会在挂载这一步报错，而 `qzsfs info/ls/cat` 仍然可用。
@@ -15,11 +16,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut image: Option<PathBuf> = None;
     let mut mountpoint: Option<PathBuf> = None;
+    let mut rw = false;
     let mut pass: Option<Vec<u8>> =
         std::env::var_os("QZSFS_PASSPHRASE").map(|v| v.to_string_lossy().into_owned().into_bytes());
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--rw" | "--read-write" => {
+                rw = true;
+                i += 1;
+            }
             "--passphrase-file" => {
                 let Some(f) = args.get(i + 1) else {
                     eprintln!("--passphrase-file 缺值");
@@ -54,7 +60,7 @@ fn main() -> ExitCode {
         }
     }
     let (Some(image), Some(mountpoint)) = (image, mountpoint) else {
-        eprintln!("用法：qzsfs-fuse <镜像> <挂载点> [--passphrase-file 文件]");
+        eprintln!("用法：qzsfs-fuse <镜像> <挂载点> [--rw] [--passphrase-file 文件]");
         return ExitCode::from(1);
     };
     let Some(pass) = pass else {
@@ -62,21 +68,29 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     };
 
-    let tree = match Tree::open(&image, &pass) {
+    let tree = match if rw {
+        Tree::open_rw(&image, &pass)
+    } else {
+        Tree::open(&image, &pass)
+    } {
         Ok(t) => t,
         Err(e) => {
             eprintln!("开卷失败：{e}");
             return ExitCode::from(e.exit_code());
         }
     };
-    let options = [
-        MountOption::RO,
+    let mut options = vec![
         MountOption::FSName("qzsfs".to_string()),
         MountOption::Subtype("qzsfs".to_string()),
         MountOption::NoDev,
         MountOption::NoSuid,
         MountOption::NoExec,
     ];
+    if rw {
+        options.push(MountOption::RW);
+    } else {
+        options.push(MountOption::RO);
+    }
     match fuser::mount2(tree, &mountpoint, &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
