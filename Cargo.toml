@@ -20,6 +20,7 @@ members = [
   "crates/qzsfs-fuse",
   "crates/qzsfs-winfsp",
   "crates/qzsfs-cli",
+  "crates/qzsfs-mkfs",
   "crates/qzsfs-tests",
   # QZSBOX（公钥信封）
   "crates/qzsbox-format",
@@ -59,6 +60,11 @@ argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 ed25519-dalek = "3"
 bech32 = "0.11"
 getrandom = "0.3"
+
+# QZSFS 加密层（阶段 4）。aes-gcm / aes-siv 在 §3 白名单内；hmac 是第一次新增，见依赖清单。
+aes-gcm = "0.10"
+aes-siv = { version = "0.7", features = ["std"] }
+hmac = "0.12"
 
 # 测试专用
 hex = "0.4"

@@ -17,9 +17,10 @@
 
 **设计冻结完成；QZSBOX 一侧已经能用了。** 五份设计文档已定稿；先做什么、为什么是这个顺序，见 [开工计划](docs/开工计划.md)。
 
-- 已完成：阶段 0–2——workspace 骨架（14 个 crate）、两平台 CI、lint 基线；QZSFS 与 QZSBOX 两份字节级 SPEC、威胁模型、测试计划；格式层三条 golden 向量
+- 已完成：阶段 0–2——workspace 骨架（15 个 crate）、两平台 CI、lint 基线；QZSFS 与 QZSBOX 两份字节级 SPEC、威胁模型、测试计划；格式层三条 golden 向量
 - 已完成：阶段 3 QZSBOX（M1–M3）——密码层（X25519 / HKDF / XChaCha20-Poly1305 / Argon2id）、流式 `seal/open/inspect`、`qzsbox` 命令行（keygen / export-pub / seal / open / inspect）；7 条 RFC 向量 + 192 B 整段 golden
-- 进行中：阶段 4 QZSFS（格式层已在阶段 2 完成，接下来是块层与密钥槽的密码学）
+- 已完成：阶段 4 M1——QZSFS 加密层（Argon2id 密钥槽、AES-256-GCM 块层、AES-SIV 文件名、超级块封装）与 `mini-mkfs` 确定性建卷；空卷 8 GiB 整镜像 golden 落地，四条 golden 齐了；`cargo test --workspace` 117 条全绿
+- 进行中：阶段 4 之后（QZSFS M2 只读挂载）
 - 语言与构建：Rust 单 workspace，双挂载后端（WinFsp / FUSE3），GUI 为 egui
 - 平台：Windows 11 22H2+ / Ubuntu Desktop 22.04+ / KDE Plasma 6（Arch），三条平等实现
 - 纪律：单一 profile、语义零降级、未知即拒绝、不自行实现任何密码原语
@@ -58,7 +59,7 @@
 
 ```
 docs/                     # 设计文档（两份字节级 SPEC、威胁模型、测试计划）
-crates/                   # 14 个 crate 骨架，按 QZSFS §9 / QZSBOX §9 划分
+crates/                   # 15 个 crate，按 QZSFS §9 / QZSBOX §9 划分（含测试专用 qzsfs-mkfs）
 .github/workflows/ci.yml  # 两平台空跑：ubuntu-22.04 + windows-2022
 ```
 

@@ -49,7 +49,7 @@
 
 ## 4. golden 登记表（L2）
 
-三份文件都在 `tests/data/` 下，**文件自带输入参数**，重生成即比对。
+四份文件都在 `tests/data/` 下，**文件自带输入参数**，重生成即比对。
 
 | 文件 | 内容 | 长度 | SHA-256 | 判据 |
 |---|---|---|---|---|
@@ -57,8 +57,11 @@
 | `qzsfs-format/tests/data/empty-64mib.header.hex` | 同上，最小卷 | 1096 B | `300a2c8a646ca21076789a186831e740641dd86ee9533d26303a5b62bee85664` | 同上 |
 | `qzsbox-format/tests/data/empty-capsule.prefix.hex` | 空胶囊 Header+Slot | 176 B | `3e7c720216798dfd78702b766117d948c45d58387270f98c412b63f56a586148` | 同上 |
 | `qzsbox-core/tests/data/empty-capsule.192.hex` | **整段**空胶囊（含 16 B tag） | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | 固定 `file_key`/ephemeral/`wrap_nonce` 重生成，文件不变 |
+| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **空卷 8 GiB 整镜像**（BLAKE3 全量哈希） | 8 809 504 768 B | BLAKE3 `d63ad2e590029739ceee3da6308de3e034ec462eda7a5aa38ca10498f79fc791` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
 
-**还缺一条 golden**：QZSFS 整镜像（空卷 8 GiB）→ 需要 `mini-mkfs` 的确定性密钥派生（阶段 4）。
+**QZSFS 整镜像 golden 已落地（阶段 4）**：`mini-mkfs` 用 `ImageSpec::empty_8gib()`（seed = 32 × `0x5a`、口令 `qzsfs-test`、卷标 `qzsfs-empty-8gib`）建 8 GiB 稀疏镜像，再对 8 GiB 全量求 BLAKE3。整条链路只写 8 块（两份超级块、租约、两张位图各一、inode 表首块、根目录数据块、备份布局），其余是全零洞——所以"同一 seed 同一字节"在 4 秒内可复核，而不是要拷 8 GiB。
+
+**它钉住了什么**：布局算术（§2 的每一行）、超级块 AAD 与块内双 tag 写法、密钥槽的 Argon2id→HKDF→AES-GCM 包裹、根 inode 与根目录两条 SIV 名字、以及块层分离区的 nonce/tag 落位。任何一处偏移或派生串改动，这 64 位十六进制就变。
 
 QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、ephemeral 私钥、`wrap_nonce`）写在 golden 文件的参数行里，重生成即比对；它同时钉住了 `k_wrap` 的 salt 构造与"空文件 = 一条 0 长度记录"这两条只靠文档说不清的事。
 
@@ -194,7 +197,7 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 
 1. **流式层有单测、没有跨实现证据**：分块顺序、末块标记、长度对账、截断/追加/翻位都有用例（`qzsbox-core` 31 条），但"另一端的实现也这么算"目前只有 192 B 空胶囊这一条 golden 作证——多块 + meta 的跨端比对要等 Windows 侧跑同一条。
 2. **Windows 侧三个 golden 哈希未核**：L6 的"两端一致"目前只有 Linux 一侧的证据。
-3. **QZSFS 整卷 golden 未生成**：等 `mini-mkfs` 的确定性密钥派生（阶段 4）。
+3. **QZSFS 整卷 golden 已生成，但只有 Linux 一侧**：`empty-8gib.blake3` 是本机 8 亿字节算出来的；Windows 侧尚未复核（与第 2 条同一个欠账）。
 4. **fuzz 未建**：阶段 3 起建 harness，M0 不阻塞。
 5. **性能与崩溃一次都没跑**：不能因为"文档写了 200 次"就当已完成。
 

@@ -8,4 +8,17 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# 每条都在 docs/依赖与环境清单.md §3 的白名单内（hmac 为阶段 4 新增，已记 review）。
 [dependencies]
+aes-gcm.workspace = true
+aes-siv.workspace = true
+hmac.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+argon2.workspace = true
+blake3.workspace = true
+zeroize.workspace = true
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+
+[dev-dependencies]
+hex.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "qzsfs-mkfs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# 测试专用工具：只经 `qzsfs-format` + `qzsfs-crypto` 写块，绕开 core 的写路径。
+[[bin]]
+name = "mini-mkfs"
+path = "src/main.rs"
+
+[dependencies]
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+blake3.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
