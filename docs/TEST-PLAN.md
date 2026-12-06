@@ -19,7 +19,7 @@
 | 层 | 内容 | 在哪跑 | 触发 | 现在 |
 |---|---|---|---|---|
 | **L0** | 编译期偏移/尺寸自检（`const assert`） | 两端 | `cargo build` | ✅ 两类 crate 均已布 |
-| **L1** | 单元测试（访问器、拒绝路径、长度算术） | 两端 + CI | `cargo test` | ✅ 34 条（qzsfs 16 + qzsbox 18） |
+| **L1** | 单元测试（访问器、拒绝路径、长度算术） | 两端 + CI | `cargo test` | ✅ 46 条（qzsfs 16 + qzsbox 18 + qzsbox-crypto 12） |
 | **L2** | golden 向量（逐字节） | 两端 + CI | `cargo test` | ✅ 3 条（qzsfs 2 + qzsbox 1） |
 | **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 抽检 | 手动脚本 | ⬜ 阶段 5–7 |
 | **L4** | 崩溃与故障注入（`kill -9`、断电） | Linux 主 / Windows 仅进程内 | 手动 | ⬜ 阶段 8 |
@@ -34,14 +34,14 @@
 
 | 组 | 来源 | 覆盖 | 状态 |
 |---|---|---|---|
-| X25519 | RFC 7748 §5.2 / §6.1 | 标量乘、低阶点（全零共享秘密必须拒绝） | ⬜ 阶段 3 |
-| ChaCha20-Poly1305 | RFC 8439 §2.8.2 / 附录 A | tag 与密文 | ⬜ 阶段 3 |
-| XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha 附录 A | 24 B nonce 扩展 | ⬜ 阶段 3 |
-| HKDF-SHA256 | RFC 5869 附录 A | 三轮 extract/expand | ⬜ 阶段 3 |
+| X25519 | RFC 7748 §5.2 / §6.1 | 标量乘、低阶点（全零共享秘密必须拒绝） | ✅ §6.1 全对 + 低阶点拒绝单测（`kdf::tests`） |
+| ChaCha20-Poly1305 | RFC 8439 §2.8.2 / 附录 A | tag 与密文 | ✅ §2.8.2（114 B 报文 + tag） |
+| XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha 附录 A | 24 B nonce 扩展 | ✅ A.3.1 全量密文 + tag |
+| HKDF-SHA256 | RFC 5869 附录 A | 三轮 extract/expand | ✅ A.1（带盐）+ A.3（空盐，对应 `k_chunk`/`k_meta`） |
 | Argon2id | RFC 9106 §5 | 固定参数（256 MiB / t=3 / p=4） | ⬜ 阶段 4 |
 | AES-256-GCM | NIST SP 800-38D 用例 | 含 96-bit IV、空 AAD | ⬜ 阶段 4 |
 | AES-256-SIV | RFC 5297 附录 A | 文件名双 SIV | ⬜ 阶段 4 |
-| BLAKE3 | 官方 test vectors | 摘要、AAD 前缀 | ⬜ 阶段 3 |
+| BLAKE3 | 官方 test vectors | 摘要、AAD 前缀 | ✅ 空输入摘要（`test_vectors.json` 第一条） |
 
 **纪律**：向量由 `qzsbox-tests` / `qzsfs-tests` 引用实现跑，**不复制常量到实现里**；任何一条向量改动都要能回答"从哪一版规范来的"。
 
@@ -191,7 +191,7 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 
 ## 13. 当前欠账（按优先级）
 
-1. **零密码学用例**：上面所有 ⬜ 的密码学项都卡在阶段 3 的向量落地。
+1. **密码学只覆盖到 AEAD 原语**：M1 的 6 组向量已过（X25519 / HKDF ×2 / ChaCha20 / XChaCha / BLAKE3），但"流式 seal/open"这一层（分块顺序、末块标记、长度对账）还没有用例——它属于 M2。
 2. **Windows 侧三个 golden 哈希未核**：L6 的"两端一致"目前只有 Linux 一侧的证据。
 3. **两条整卷 golden 未生成**：等 `mini-mkfs`（阶段 4）与固定密钥（阶段 3）。
 4. **fuzz 未建**：阶段 3 起建 harness，M0 不阻塞。

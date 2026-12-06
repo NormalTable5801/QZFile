@@ -46,6 +46,18 @@ publish = false
 #   qzsbox：chacha20poly1305 x25519-dalek bech32（v2 再加 ed25519-dalek）
 #   gui：eframe egui egui_extras egui_plot rfd single-instance tracing
 [workspace.dependencies]
+# QZSBOX 密码层（阶段 3）。只写主版本约束，实际版本由 Cargo.lock 冻结。
+# 每一条都已在 deny.toml 的许可白名单内（MIT / Apache-2.0 / BSD-3-Clause / CC0-1.0）。
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+blake3 = { version = "1", default-features = false }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = { version = "1", features = ["derive"] }
+rand_chacha = "0.3"
+
+# 测试专用
+hex = "0.4"
 
 # ── lint 基线 ──────────────────────────────────────────────────────
 # 用 deny 而不是 forbid：forbid 不能被任何子 crate 覆盖，而两个挂载后端在

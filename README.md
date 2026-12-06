@@ -18,7 +18,7 @@
 **设计冻结完成，实现刚起步。** 五份设计文档已定稿；先做什么、为什么是这个顺序，见 [开工计划](docs/开工计划.md)。
 
 - 已完成：阶段 0–2——workspace 骨架（14 个 crate）、两平台 CI、lint 基线；QZSFS 与 QZSBOX 两份字节级 SPEC、威胁模型、测试计划；格式层三条 golden 向量
-- 进行中：阶段 3 QZSBOX（crypto → 流式 seal/open → CLI）
+- 进行中：阶段 3 QZSBOX——**M1 密码层已过**（X25519 / HKDF / XChaCha20-Poly1305，12 单测 + 7 条 RFC 向量，`cargo deny` 四类全绿），接下来是流式 seal/open 与 CLI
 - 语言与构建：Rust 单 workspace，双挂载后端（WinFsp / FUSE3），GUI 为 egui
 - 平台：Windows 11 22H2+ / Ubuntu Desktop 22.04+ / KDE Plasma 6（Arch），三条平等实现
 - 纪律：单一 profile、语义零降级、未知即拒绝、不自行实现任何密码原语
