@@ -63,6 +63,50 @@ fn run(args: &[String]) -> Result<(), u8> {
             };
             stat(&a.image, require_pass(a.pass)?, path)
         }
+        "mkdir" => {
+            let a = parse_common(&args[1..])?;
+            let Some(path) = a.positional.first() else {
+                eprintln!("qzsfs mkdir 需要路径");
+                return Err(1);
+            };
+            mkdir(&a.image, require_pass(a.pass)?, path)
+        }
+        "rm" | "unlink" => {
+            let a = parse_common(&args[1..])?;
+            let Some(path) = a.positional.first() else {
+                eprintln!("qzsfs rm 需要路径");
+                return Err(1);
+            };
+            remove(&a.image, require_pass(a.pass)?, path, false)
+        }
+        "rmdir" => {
+            let a = parse_common(&args[1..])?;
+            let Some(path) = a.positional.first() else {
+                eprintln!("qzsfs rmdir 需要路径");
+                return Err(1);
+            };
+            remove(&a.image, require_pass(a.pass)?, path, true)
+        }
+        "mv" => {
+            let a = parse_common(&args[1..])?;
+            let (Some(from), Some(to)) = (a.positional.first(), a.positional.get(1)) else {
+                eprintln!("qzsfs mv 需要 <源> <目标>");
+                return Err(1);
+            };
+            rename(&a.image, require_pass(a.pass)?, from, to)
+        }
+        "truncate" => {
+            let a = parse_common(&args[1..])?;
+            let (Some(path), Some(size)) = (a.positional.first(), a.positional.get(1)) else {
+                eprintln!("qzsfs truncate 需要 <路径> <字节数>");
+                return Err(1);
+            };
+            let Ok(size) = size.parse::<u64>() else {
+                eprintln!("字节数不合法：{size}");
+                return Err(1);
+            };
+            truncate(&a.image, require_pass(a.pass)?, path, size)
+        }
         "put" => {
             let a = parse_common(&args[1..])?;
             let (Some(path), Some(local)) = (a.positional.first(), a.positional.get(1)) else {
@@ -96,6 +140,11 @@ fn usage() {
   qzsfs stat <镜像> <路径> [--passphrase-file 文件]
   qzsfs fsck <镜像> [--passphrase-file 文件]     只读扫描，有问题退出码 6
   qzsfs put  <镜像> <卷内路径> <本地文件> [--passphrase-file 文件]   建新文件（不覆盖）
+  qzsfs mkdir    <镜像> <路径> [--passphrase-file 文件]
+  qzsfs rm       <镜像> <路径> [--passphrase-file 文件]             删文件
+  qzsfs rmdir    <镜像> <路径> [--passphrase-file 文件]             删空目录
+  qzsfs mv       <镜像> <源> <目标> [--passphrase-file 文件]         改名/移动文件
+  qzsfs truncate <镜像> <路径> <字节数> [--passphrase-file 文件]
   qzsfs version | help
 
 口令也可以放环境变量 QZSFS_PASSPHRASE（不设口令参数，免得进 ps 与历史）。"
@@ -333,6 +382,73 @@ fn stat(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
     for e in extents {
         println!("  logic {} → phys {} × {}", e.logic, e.phys, e.len);
     }
+    Ok(())
+}
+
+/// 把卷内路径拆成 (父路径, 名字)。
+fn split_path(path: &str) -> (&str, &str) {
+    match path.rsplit_once('/') {
+        Some((dir, name)) => (if dir.is_empty() { "/" } else { dir }, name),
+        None => ("/", path),
+    }
+}
+
+fn fail(e: MountError) -> u8 {
+    eprintln!("{e}");
+    e.exit_code()
+}
+
+fn mkdir(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
+    let mut vol = Volume::open_rw(image, &pass).map_err(map_err)?;
+    let (parent_path, name) = split_path(path);
+    if name.is_empty() {
+        eprintln!("卷内路径缺少目录名");
+        return Err(1);
+    }
+    let parent = vol.resolve(parent_path).map_err(map_err)?;
+    let ino = vol.mkdir(parent, name).map_err(fail)?;
+    println!("已建目录 {path}（inode {ino}）");
+    Ok(())
+}
+
+fn remove(image: &Path, pass: Vec<u8>, path: &str, dir: bool) -> Result<(), u8> {
+    let mut vol = Volume::open_rw(image, &pass).map_err(map_err)?;
+    let (parent_path, name) = split_path(path);
+    if name.is_empty() {
+        eprintln!("不能删除根目录");
+        return Err(1);
+    }
+    let parent = vol.resolve(parent_path).map_err(map_err)?;
+    if dir {
+        vol.rmdir(parent, name).map_err(fail)?;
+        println!("已删目录 {path}");
+    } else {
+        vol.unlink(parent, name).map_err(fail)?;
+        println!("已删文件 {path}");
+    }
+    Ok(())
+}
+
+fn rename(image: &Path, pass: Vec<u8>, from: &str, to: &str) -> Result<(), u8> {
+    let mut vol = Volume::open_rw(image, &pass).map_err(map_err)?;
+    let (from_dir, from_name) = split_path(from);
+    let (to_dir, to_name) = split_path(to);
+    if from_name.is_empty() || to_name.is_empty() {
+        eprintln!("源或目标缺少名字");
+        return Err(1);
+    }
+    let a = vol.resolve(from_dir).map_err(map_err)?;
+    let b = vol.resolve(to_dir).map_err(map_err)?;
+    vol.rename(a, from_name, b, to_name).map_err(fail)?;
+    println!("已移动 {from} → {to}");
+    Ok(())
+}
+
+fn truncate(image: &Path, pass: Vec<u8>, path: &str, size: u64) -> Result<(), u8> {
+    let mut vol = Volume::open_rw(image, &pass).map_err(map_err)?;
+    let ino = vol.resolve(path).map_err(map_err)?;
+    vol.truncate(ino, size).map_err(fail)?;
+    println!("已把 {path} 设为 {size} 字节");
     Ok(())
 }
 

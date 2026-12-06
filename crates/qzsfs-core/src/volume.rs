@@ -53,6 +53,8 @@ pub enum MountError {
     NoSpace,
     /// 目标已存在（码 7，`EEXIST`）。
     Exists,
+    /// 目录非空（码 7，`ENOTEMPTY`）。
+    NotEmpty,
 }
 
 impl MountError {
@@ -66,7 +68,7 @@ impl MountError {
             Self::Auth => 3,
             Self::NotFound => 1,
             Self::NoSpace => 2,
-            Self::Exists => 7,
+            Self::Exists | Self::NotEmpty => 7,
         }
     }
 }
@@ -82,6 +84,7 @@ impl core::fmt::Display for MountError {
             Self::NotFound => write!(f, "路径不存在"),
             Self::NoSpace => write!(f, "容量用尽：卷内可用空间不足"),
             Self::Exists => write!(f, "目标已存在"),
+            Self::NotEmpty => write!(f, "目录非空"),
         }
     }
 }

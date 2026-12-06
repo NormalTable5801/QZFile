@@ -20,10 +20,10 @@
 - 已完成：阶段 0–2——workspace 骨架（15 个 crate）、两平台 CI、lint 基线；QZSFS 与 QZSBOX 两份字节级 SPEC、威胁模型、测试计划；格式层三条 golden 向量
 - 已完成：阶段 3 QZSBOX（M1–M3）——密码层（X25519 / HKDF / XChaCha20-Poly1305 / Argon2id）、流式 `seal/open/inspect`、`qzsbox` 命令行（keygen / export-pub / seal / open / inspect）；7 条 RFC 向量 + 192 B 整段 golden
 - 已完成：阶段 4 M1——QZSFS 加密层（Argon2id 密钥槽、AES-256-GCM 块层、AES-SIV 文件名、超级块封装）与 `mini-mkfs` 确定性建卷；空卷 8 GiB 整镜像 golden 落地，四条 golden 齐了；`cargo test --workspace` 117 条全绿
-- 已完成：阶段 5 M2 只读路径——`qzsfs-core` 开卷（A/B 超级块选择、8 槽解锁、布局比对、脏卷拒挂）、inode / 目录 / extent / 文件读取、`fsck -n` 只读一致性扫描、`statfs`；`qzsfs` 命令行 `info/ls/cat/stat/fsck`（`ls -l` 长格式：类型+权限/大小/inode/名字）；`qzsfs-fuse` 只读前端（`Tree` 翻译层已测，真实挂载需 Linux 主机的 `/dev/fuse`）；10 万文件卷建卷/列目录/读文件/`fsck` 全绿；`cargo test --workspace` 167 条全绿
+- 已完成：阶段 5 M2 只读路径——`qzsfs-core` 开卷（A/B 超级块选择、8 槽解锁、布局比对、脏卷拒挂）、inode / 目录 / extent / 文件读取、`fsck -n` 只读一致性扫描、`statfs`；`qzsfs` 命令行 `info/ls/cat/stat/fsck`（`ls -l` 长格式：类型+权限/大小/inode/名字）、写命令 `put/mkdir/rm/rmdir/mv/truncate`；`qzsfs-fuse` 只读前端（`Tree` 翻译层已测，真实挂载需 Linux 主机的 `/dev/fuse`）；10 万文件卷建卷/列目录/读文件/`fsck` 全绿；`cargo test --workspace` 173 条全绿
 - 已完成：M3 第一步 `qzsfs-journal` 帧层（4224 B 编解码、HMAC 先验、只重放已提交事务）
 - 已完成：**M3 写路径**——连续块分配器 + 写事务（journal → home → 超级块，三段各自 fsync）、`put_file`（inline / extent 叶两种布局）、`recover` 重放已提交事务、脏卷拒挂；`qzsfs put`；`epoch` 定为"不进块 AAD"（SPEC §5.1 已改），8 GiB golden 重算
-- 进行中：真实只读挂载验收（需有 `/dev/fuse` 的 Linux 主机跑 `scripts/mount-readonly-smoke.sh`）；M3 的其余写操作（`unlink` / `mkdir` / `truncate` / `rename`）与可写挂载
+- 进行中：真实只读挂载验收（需有 `/dev/fuse` 的 Linux 主机跑 `scripts/mount-readonly-smoke.sh`）；可写挂载（FUSE 回调接写路径）、目录 extent 树、目录 rename
 - 语言与构建：Rust 单 workspace，双挂载后端（WinFsp / FUSE3），GUI 为 egui
 - 平台：Windows 11 22H2+ / Ubuntu Desktop 22.04+ / KDE Plasma 6（Arch），三条平等实现
 - 纪律：单一 profile、语义零降级、未知即拒绝、不自行实现任何密码原语

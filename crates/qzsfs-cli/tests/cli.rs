@@ -258,3 +258,45 @@ fn put_into_missing_dir_is_not_found() {
     );
     assert_eq!(code, 1);
 }
+
+#[test]
+fn mkdir_put_mv_rm_rmdir_and_fsck_stay_clean() {
+    let fx = Fixture::new("tree");
+    let local = fx.dir.join("payload.txt");
+    std::fs::write(&local, b"payload\n").unwrap();
+    let env = Some("qzsfs-test");
+    let img = fx.image.to_str().unwrap();
+
+    assert_eq!(fx.run_env(&["mkdir", img, "/d"], env).0, 0);
+    assert_eq!(
+        fx.run_env(&["put", img, "/d/p.txt", local.to_str().unwrap()], env)
+            .0,
+        0
+    );
+    assert_eq!(fx.run_env(&["mv", img, "/d/p.txt", "/d/q.txt"], env).0, 0);
+    let (code, out, _) = fx.run_env(&["cat", img, "/d/q.txt"], env);
+    assert_eq!(code, 0);
+    assert_eq!(out, b"payload\n");
+
+    // 非空目录不能删
+    assert_eq!(fx.run_env(&["rmdir", img, "/d"], env).0, 7);
+    assert_eq!(fx.run_env(&["rm", img, "/d/q.txt"], env).0, 0);
+    assert_eq!(fx.run_env(&["rmdir", img, "/d"], env).0, 0);
+    // 删不存在的
+    assert_eq!(fx.run_env(&["rm", img, "/d/q.txt"], env).0, 1);
+
+    let (code, out, err) = fx.run_env(&["fsck", img], env);
+    assert_eq!(code, 0, "fsck 应零问题：{err}");
+    assert!(String::from_utf8_lossy(&out).contains("问题"));
+}
+
+#[test]
+fn truncate_through_cli_changes_size() {
+    let fx = Fixture::new("trunc");
+    let img = fx.image.to_str().unwrap();
+    let env = Some("qzsfs-test");
+    assert_eq!(fx.run_env(&["truncate", img, "/hello.txt", "4"], env).0, 0);
+    let (code, out, _) = fx.run_env(&["cat", img, "/hello.txt"], env);
+    assert_eq!(code, 0);
+    assert_eq!(out, b"hell");
+}
