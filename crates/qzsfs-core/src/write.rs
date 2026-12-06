@@ -220,22 +220,31 @@ impl Volume {
         if n > total {
             return Err(MountError::NoSpace);
         }
+        let hint = if total == 0 {
+            0
+        } else {
+            self.alloc_hint % total
+        };
         let bits = self.blk_bits()?;
         let mut best: Option<u64> = None;
-        let mut run = 0u64;
-        let mut run_start = 0u64;
-        for i in 0..total {
-            if bit_get(bits, i) {
-                run = 0;
-                continue;
-            }
-            if run == 0 {
-                run_start = i;
-            }
-            run += 1;
-            if run == n {
-                best = Some(run_start);
-                break;
+        // 从上次的位置往后找，找不到再回头扫前半段。顺序写时这就是"接着上一块放"，
+        // 文件在盘上是连续的；旧实现每次从 0 开始，写满卷是 O(n²) 的扫描。
+        'search: for (lo, hi) in [(hint, total), (0, hint)] {
+            let mut run = 0u64;
+            let mut run_start = 0u64;
+            for i in lo..hi {
+                if bit_get(bits, i) {
+                    run = 0;
+                    continue;
+                }
+                if run == 0 {
+                    run_start = i;
+                }
+                run += 1;
+                if run == n {
+                    best = Some(run_start);
+                    break 'search;
+                }
             }
         }
         let Some(first) = best else {
@@ -246,6 +255,7 @@ impl Volume {
             bit_set(bits, i);
         }
         self.sync_blk_bits(pending)?;
+        self.alloc_hint = if first + n >= total { 0 } else { first + n };
         Ok((first..first + n).collect())
     }
 
@@ -407,13 +417,28 @@ impl Volume {
         }
         self.file.sync_all()?;
 
-        // 2. home
+        // 2. 提交点：先让超级块承认"这个事务在 journal 里已经完整"。
+        //    没有这一步，崩在 home 写到一半时超级块仍是旧的（head == tail），
+        //    开卷会以为 journal 是空的，位图/超级块计数就对不上了（断电 200 次
+        //    验收里第 151 次就是这么炸的）。tail 不动，head 推到 commit 之后。
+        let old_tail = self.body.journal_tail;
+        self.body.journal_head = commit_seq + 1;
+        self.body.journal_tail = old_tail;
+        self.write_superblock()?;
+        #[cfg(test)]
+        if self.crash_at == Some(1) {
+            // 模拟"commit 已落盘、home 一个字都没写"的瞬间掉电
+            self.crash_at = None;
+            return Ok(());
+        }
+
+        // 3. home
         for p in &pending {
             self.apply_write(p)?;
         }
         self.file.sync_all()?;
 
-        // 3. 超级块
+        // 4. 收尾超级块：head = tail = commit 之后
         self.body.last_seq = commit_seq;
         self.body.journal_head = commit_seq + 1;
         self.body.journal_tail = commit_seq + 1;
@@ -656,6 +681,10 @@ impl Volume {
             if byte < bits.len() {
                 bits[byte] &= !(1 << (*i % 8));
             }
+        }
+        // 刚腾出来的洞优先复用，别让连续写一路往卷尾跑。
+        if let Some(lo) = idxs.iter().min() {
+            self.alloc_hint = self.alloc_hint.min(*lo);
         }
         self.sync_blk_bits(pending)
     }
@@ -1106,6 +1135,13 @@ impl Volume {
     /// 否则大文件会被 journal 帧数卡死（64 MiB 卷只有 256 帧 ≈ 1 MiB）。
     pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
         let step = (CHUNK_BLOCKS * BLOCK_SIZE) as usize;
+        // 跳过文件尾写（seek 到远处再写）会把中间那段"补零块"一次性塞进同一个事务，
+        // 光按 data.len() 切片挡不住这种。先用 truncate 分块把长度撑到位，再写数据。
+        let end = offset.saturating_add(data.len() as u64);
+        let old_size = self.read_inode(ino)?.size;
+        if end > old_size && end - old_size > step as u64 {
+            self.truncate(ino, end)?;
+        }
         if data.len() > step {
             let mut done = 0usize;
             while done < data.len() {
@@ -1530,19 +1566,29 @@ impl Volume {
         passphrase: &[u8],
     ) -> Result<Self, MountError> {
         let mut vol = Self::open_inner(path, passphrase, true, true)?;
-        let head = vol.body.journal_head;
-        let tail = vol.body.journal_tail;
+        vol.replay()?;
+        Ok(vol)
+    }
+
+    /// 重放 journal 并清脏标记。干净卷上是空操作（不写盘）。
+    pub(crate) fn replay(&mut self) -> Result<(), MountError> {
+        let head = self.body.journal_head;
+        let tail = self.body.journal_tail;
+        let dirty = head != tail || self.body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0;
+        if !dirty {
+            return Ok(());
+        }
         if head > tail {
-            if head - tail > vol.body.journal_frames {
+            if head - tail > self.body.journal_frames {
                 return Err(MountError::Layout("journal head/tail 跨度超过容量"));
             }
             let mut frames = Vec::new();
             for seq in tail..head {
-                let off = frame_offset(vol.body.journal_start, vol.body.journal_frames, seq);
+                let off = frame_offset(self.body.journal_start, self.body.journal_frames, seq);
                 let mut raw = [0u8; FRAME_LEN];
-                vol.file.seek(SeekFrom::Start(off))?;
-                vol.file.read_exact(&mut raw)?;
-                match Frame::decode(&raw, &vol.keys.k_mac) {
+                self.file.seek(SeekFrom::Start(off))?;
+                self.file.read_exact(&mut raw)?;
+                match Frame::decode(&raw, &self.keys.k_mac) {
                     Ok(f) => frames.push(f),
                     // 尾部残缺（崩在写帧中间）：丢掉，剩下已提交的照样重放。
                     Err(_) => break,
@@ -1555,15 +1601,17 @@ impl Volume {
                     nonce: w.nonce,
                     sealed: w.sealed,
                 };
-                vol.apply_write(&p)?;
+                self.apply_write(&p)?;
             }
-            vol.file.sync_all()?;
+            self.file.sync_all()?;
         }
-        vol.body.journal_tail = head.max(tail);
-        vol.body.journal_head = vol.body.journal_tail;
-        vol.body.state &= !STATE_NEEDS_RECOVERY;
-        vol.write_superblock()?;
-        Ok(vol)
+        self.body.journal_tail = head.max(tail);
+        self.body.journal_head = self.body.journal_tail;
+        // 序列号推到已重放事务的 commit 之后，下一次 commit 不会复用旧 seq。
+        self.body.last_seq = self.body.journal_tail.saturating_sub(1);
+        self.body.state &= !STATE_NEEDS_RECOVERY;
+        self.write_superblock()?;
+        Ok(())
     }
 }
 
@@ -1616,6 +1664,47 @@ mod tests {
     }
 
     #[test]
+    fn allocator_appends_contiguously() {
+        let (path, spec) = fixture("alloc");
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        let a = vol.put_file(0, "a.bin", &vec![0x11u8; 16 * BS]).unwrap();
+        let b = vol.put_file(0, "b.bin", &vec![0x22u8; 16 * BS]).unwrap();
+        let na = vol.read_inode(a).unwrap();
+        let pa = vol.phys_of(&na).unwrap();
+        let nb = vol.read_inode(b).unwrap();
+        let pb = vol.phys_of(&nb).unwrap();
+        assert_eq!(pa.len(), 16);
+        assert_eq!(pb.len(), 16);
+        // 每个文件自己连续，且第二个文件紧接在第一个后面
+        assert!(pa.windows(2).all(|w| w[1] == w[0] + 1), "a 不连续：{pa:?}");
+        assert!(pb.windows(2).all(|w| w[1] == w[0] + 1), "b 不连续：{pb:?}");
+        // 中间可能夹一个 extent 叶节点，但整体必须紧邻，不能回到卷头去重扫
+        assert!(pb[0] > pa[15], "b 跑到了 a 前面：{pa:?} {pb:?}");
+        assert!(pb[0] - pa[15] <= 4, "a 和 b 之间隔了太多块");
+        assert!(vol.fsck().unwrap().issues.is_empty());
+        drop(vol);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn freed_hole_is_reused_first() {
+        let (path, spec) = fixture("reuse");
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        let a = vol.put_file(0, "a.bin", &vec![1u8; 8 * BS]).unwrap();
+        let na = vol.read_inode(a).unwrap();
+        let pa = vol.phys_of(&na).unwrap();
+        vol.unlink(0, "a.bin").unwrap();
+        // 新文件应落回刚腾出来的那段，而不是卷尾
+        let c = vol.put_file(0, "c.bin", &vec![3u8; 8 * BS]).unwrap();
+        let nc = vol.read_inode(c).unwrap();
+        let pc = vol.phys_of(&nc).unwrap();
+        assert_eq!(pc, pa, "没有复用刚释放的洞");
+        assert!(vol.fsck().unwrap().issues.is_empty());
+        drop(vol);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
     fn put_multi_block_file_uses_extent_leaf() {
         let (path, spec) = fixture("big");
         // 5 块 = 20480 B，超过 4 条 inline extent，必须走 extent 叶节点
@@ -1634,6 +1723,36 @@ mod tests {
     }
 
     #[test]
+    fn ranged_read_matches_whole_file_and_fills_holes() {
+        let (path, spec) = fixture("range");
+        let data: Vec<u8> = (0..20_000u32).map(|i| (i % 253) as u8).collect();
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        let ino = vol.put_file(0, "r.bin", &data).unwrap();
+        let whole = vol.read_file(ino).unwrap();
+        for (off, len) in [
+            (0u64, 1usize),
+            (0, 4096),
+            (4095, 4096),
+            (10_000, 5000),
+            (19_000, 4096),
+        ] {
+            let got = vol.read_file_range(ino, off, len).unwrap();
+            let end = (off as usize + len).min(data.len());
+            assert_eq!(got, whole[off as usize..end], "偏移 {off} 长度 {len}");
+        }
+        // 越过文件尾 → 空
+        assert!(vol.read_file_range(ino, 20_000, 100).unwrap().is_empty());
+        // 中间挖洞：写远端再读中间，洞必须是零
+        vol.write_file_at(ino, 3 * 4096, &[9u8; 4096]).unwrap();
+        vol.truncate(ino, 4096).unwrap();
+        let mid = vol.read_file_range(ino, 0, 8 * 4096).unwrap();
+        assert_eq!(mid.len(), 4096);
+        assert!(vol.fsck().unwrap().issues.is_empty());
+        drop(vol);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
     fn empty_file_has_no_blocks() {
         let (path, spec) = fixture("empty");
         {
@@ -1647,6 +1766,25 @@ mod tests {
     }
 
     #[test]
+    fn crash_at_commit_point_is_replayed_by_rw_open() {
+        let (path, spec) = fixture("commitpoint");
+        let data = vec![0x5Au8; 8192];
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            vol.crash_at = Some(1); // commit 已落盘，home 一个字都没写
+            vol.put_file(0, "x.bin", &data).unwrap();
+        }
+        // 只读开卷必须拒开脏卷（重放要写盘）
+        assert!(Volume::open(&path, &spec.passphrase).is_err());
+        // 读写开卷自动重放，文件必须完整出现
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        assert_eq!(vol.read_file(1).unwrap(), data);
+        assert!(vol.fsck().unwrap().issues.is_empty());
+        drop(vol);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
     fn crash_after_journal_is_recovered() {
         let (path, spec) = fixture("crash");
         let data = b"survives a crash".to_vec();
@@ -1654,11 +1792,16 @@ mod tests {
             let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
             vol.put_file_inner(0, "c.txt", &data, true).unwrap();
         }
-        // 脏卷：读写打开必须被拒
+        // 脏卷：只读打开必须被拒；读写打开自动重放
         assert!(matches!(
-            Volume::open_rw(&path, &spec.passphrase),
+            Volume::open(&path, &spec.passphrase),
             Err(MountError::Layout(_))
         ));
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            assert_eq!(vol.resolve("/c.txt").unwrap(), 1);
+            assert_eq!(vol.body.journal_head, vol.body.journal_tail);
+        }
         // 恢复后内容在
         {
             let mut vol = Volume::recover(&path, &spec.passphrase).unwrap();

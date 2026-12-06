@@ -2,7 +2,6 @@
 //! inode 号映射、属性换算、目录列举、按偏移读。逻辑对了，回调只是搬运。
 
 #![cfg(unix)]
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use fuser::FileType;
@@ -233,4 +232,84 @@ fn set_size_truncates_through_tree() {
     let attr = tree.set_size(hello.ino, 5).unwrap();
     assert_eq!(attr.size, 5);
     assert_eq!(tree.read(hello.ino, 0, 100).unwrap(), b"hello");
+}
+
+#[test]
+fn write_back_cache_batches_small_writes_and_shows_size_before_flush() {
+    let fx = Fixture::new("wbatch");
+    let mut tree = fx.tree_rw();
+    let dir = tree.mkdir(1, "d").unwrap();
+    let file = tree.create(dir.ino, "f.bin").unwrap();
+
+    // 四次相邻的 4 KiB 写：应当只攒在缓存里
+    for i in 0..4u64 {
+        let byte = (i + 1) as u8;
+        tree.write(file.ino, i * 4096, &vec![byte; 4096]).unwrap();
+    }
+    // 没落盘时 stat 也要看到新长度，否则内核按旧 size 截断
+    assert_eq!(tree.attr(file.ino).unwrap().size, 16384);
+
+    // read 会先把缓存刷下去，再按偏移切
+    let got = tree.read(file.ino, 0, 16384).unwrap();
+    assert_eq!(got.len(), 16384);
+    for i in 0..4usize {
+        assert!(
+            got[i * 4096..(i + 1) * 4096]
+                .iter()
+                .all(|b| *b == (i + 1) as u8),
+            "第 {i} 块内容不对"
+        );
+    }
+}
+
+#[test]
+fn write_back_cache_splits_distant_writes_and_flushes_on_truncate() {
+    let fx = Fixture::new("wsplit");
+    let mut tree = fx.tree_rw();
+    let dir = tree.mkdir(1, "d").unwrap();
+    let file = tree.create(dir.ino, "f.bin").unwrap();
+
+    // 第一段 0..4096
+    tree.write(file.ino, 0, &[0xAA; 4096]).unwrap();
+    // 隔得很远的一段：必须先把第一段落盘，再换一段缓存
+    tree.write(file.ino, 1 << 20, &[0xBB; 4096]).unwrap();
+    // 中间是洞，读的时候补零
+    let got = tree.read(file.ino, 0, (1 << 20) + 4096).unwrap();
+    assert_eq!(got.len(), (1 << 20) + 4096);
+    assert!(got[..4096].iter().all(|b| *b == 0xAA));
+    assert!(got[4096..1 << 20].iter().all(|b| *b == 0));
+    assert!(got[1 << 20..].iter().all(|b| *b == 0xBB));
+
+    // 再写一点缓存，然后 truncate：必须先落盘再改长度
+    tree.write(file.ino, 0, &[0xCC; 100]).unwrap();
+    let attr = tree.set_size(file.ino, 200).unwrap();
+    assert_eq!(attr.size, 200);
+    // 前 100 字节是刚写下去的，后面是原来那块 0xAA（截断不擦内容）
+    let got = tree.read(file.ino, 0, 200).unwrap();
+    assert!(got[..100].iter().all(|b| *b == 0xCC));
+    assert!(got[100..].iter().all(|b| *b == 0xAA));
+}
+
+#[test]
+fn readahead_serves_sequential_small_reads() {
+    let fx = Fixture::new("ahead");
+    let mut tree = fx.tree_rw();
+    let dir = tree.mkdir(1, "d").unwrap();
+    let file = tree.create(dir.ino, "f.bin").unwrap();
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    tree.write(file.ino, 0, &data).unwrap();
+
+    // 一页一页读：第一次取一窗，后面都命中窗口，内容必须一致
+    for off in (0..data.len()).step_by(4096) {
+        let got = tree.read(file.ino, off as u64, 4096).unwrap();
+        let end = (off + 4096).min(data.len());
+        assert_eq!(got, data[off..end], "偏移 {off}");
+    }
+    // 写一笔之后窗口必须失效，否则会读到旧字节
+    tree.write(file.ino, 100, &[0xFF; 10]).unwrap();
+    assert_eq!(tree.read(file.ino, 96, 20).unwrap(), {
+        let mut want = data[96..116].to_vec();
+        want[4..14].fill(0xFF);
+        want
+    });
 }

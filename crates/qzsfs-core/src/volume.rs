@@ -123,6 +123,12 @@ pub struct Volume {
     pub(crate) blk_bits: Option<Vec<u8>>,
     /// inode 位图的工作副本。
     pub(crate) ino_bits: Option<Vec<u8>>,
+    /// 仅测试：在指定阶段模拟掉电（1 = commit 已落盘、home 还没写）。
+    #[cfg(test)]
+    pub(crate) crash_at: Option<u8>,
+    /// 上一次分配到的位置（数据区序号）。纯内存提示，不进盘、不影响 fsck：
+    /// 顺序写时从这里接着找，块自然连成段，也免了每次都从 0 扫一遍。
+    pub(crate) alloc_hint: u64,
     /// 布局（由明文头的 `total_blocks` 反推，已与体逐字段比对过）。
     pub layout: Layout,
     /// 胜出超级块的体。
@@ -142,10 +148,12 @@ impl Volume {
         Self::open_inner(path, passphrase, false, false)
     }
 
-    /// 读写打开。脏卷（`state` 有 `needs_recovery` 或 `journal_head != journal_tail`）拒开，
-    /// 必须先 `Volume::recover`。
+    /// 读写打开：脏卷先重放 journal 再回来（内核挂载就是这条路）。
+    /// 纯只读的 [`Volume::open`] 仍然拒开脏卷，因为重放要写盘。
     pub fn open_rw(path: impl AsRef<Path>, passphrase: &[u8]) -> Result<Self, MountError> {
-        Self::open_inner(path, passphrase, true, false)
+        let mut vol = Self::open_inner(path, passphrase, true, true)?;
+        vol.replay()?;
+        Ok(vol)
     }
 
     pub(crate) fn open_inner(
@@ -253,6 +261,9 @@ impl Volume {
             writable,
             blk_bits: None,
             ino_bits: None,
+            #[cfg(test)]
+            crash_at: None,
+            alloc_hint: 0,
             layout,
             body,
             seq,
@@ -441,6 +452,50 @@ impl Volume {
                 let n = (end - start) as usize;
                 out[start as usize..start as usize + n].copy_from_slice(&block[..n]);
             }
+        }
+        Ok(out)
+    }
+
+    /// 读文件的任意一段（不整文件读）。没有 extent 覆盖的地方给零，超出 size 的截掉。
+    ///
+    /// FUSE 的 `read` 走这里：内核一次只要 4–128 KiB，没必要为了它把整个文件解一遍。
+    pub fn read_file_range(
+        &mut self,
+        ino: u64,
+        offset: u64,
+        len: usize,
+    ) -> Result<Vec<u8>, MountError> {
+        let node = self.read_inode(ino)?;
+        if node.is_dir() {
+            return Err(MountError::Format("是目录，不是文件"));
+        }
+        if offset >= node.size || len == 0 {
+            return Ok(Vec::new());
+        }
+        let end = offset.saturating_add(len as u64).min(node.size);
+        if node.is_symlink() && node.size <= 60 {
+            return Ok(node.symlink_inline[offset as usize..end as usize].to_vec());
+        }
+        let mut out = vec![0u8; (end - offset) as usize];
+        let first = offset / BLOCK_SIZE;
+        let last = (end - 1) / BLOCK_SIZE;
+        // extent 只收一次：一页一次 map_block 会把整棵 extent 树重读几十遍。
+        let extents = self.collect_extents(&node)?;
+        for logic in first..=last {
+            let Some(phys) = extents
+                .iter()
+                .find(|e| e.covers(logic))
+                .map(|e| e.map(logic))
+            else {
+                continue; // 洞：保持零
+            };
+            let block = self.read_data_block(phys)?;
+            let block_start = logic * BLOCK_SIZE;
+            let copy_start = offset.max(block_start);
+            let copy_end = end.min(block_start + BLOCK_SIZE);
+            out[(copy_start - offset) as usize..(copy_end - offset) as usize].copy_from_slice(
+                &block[(copy_start - block_start) as usize..(copy_end - block_start) as usize],
+            );
         }
         Ok(out)
     }

@@ -51,6 +51,10 @@ fn run(args: &[String]) -> Result<(), u8> {
             };
             cat(&a.image, require_pass(a.pass)?, path)
         }
+        "recover" => {
+            let a = parse_common(&args[1..])?;
+            recover(&a.image, require_pass(a.pass)?)
+        }
         "fsck" => {
             let a = parse_common(&args[1..])?;
             fsck(&a.image, require_pass(a.pass)?)
@@ -138,6 +142,7 @@ fn usage() {
   qzsfs ls   <镜像> [路径] [-l] [--passphrase-file 文件]
   qzsfs cat  <镜像> <路径> [--passphrase-file 文件]
   qzsfs stat <镜像> <路径> [--passphrase-file 文件]
+  qzsfs recover <镜像> [--passphrase-file 文件]  重放 journal（脏卷先跑这个）
   qzsfs fsck <镜像> [--passphrase-file 文件]     只读扫描，有问题退出码 6
   qzsfs put  <镜像> <卷内路径> <本地文件> [--passphrase-file 文件]   建新文件（不覆盖）
   qzsfs mkdir    <镜像> <路径> [--passphrase-file 文件]
@@ -342,6 +347,15 @@ fn cat(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
         2
     })?;
     out.flush().ok();
+    Ok(())
+}
+
+fn recover(image: &Path, pass: Vec<u8>) -> Result<(), u8> {
+    let vol = Volume::recover(image, &pass).map_err(map_err)?;
+    println!(
+        "journal 已重放：head = tail = {}，位图 inode {} 个 / 块 {} 个",
+        vol.body.journal_head, vol.body.inode_count, vol.body.total_blocks
+    );
     Ok(())
 }
 
