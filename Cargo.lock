@@ -835,6 +835,8 @@ version = "0.1.0"
 dependencies = [
  "qzsfs-core",
  "qzsfs-format",
+ "qzsfs-mkfs",
+ "windows",
  "winfsp",
  "winfsp-sys",
 ]

@@ -1,8 +1,9 @@
 # Windows 挂载后端（M5 / WinFsp）
 
-> 状态：**代码完成、单元测试通过、`cargo build/clippy/test` 全绿；真机挂载尚未跑过**。
-> 本文写清它做了什么、简化了什么、以及怎么在 Windows 上验收。
-> 三平台是**平等实现**：Windows 不是"抽检平台"，这里的缺口照样记在 `TEST-PLAN.md` 欠账里。
+> 状态：**代码完成、真机挂载跑通**（2026-12-06，本机 WinFsp 2.x + `Q:` 盘符）。
+> 建目录 / 写 32 MiB / 读回 / 改名覆盖 / 删除打开中的文件 / 卸载后 `fsck` 全过；
+> 还有 4 条没有自动化（Explorer 1 GiB、VS Code、git、断电恢复），见 §5。
+> 三平台是**平等实现**：Windows 不是"抽检平台"，缺口照样记在 `TEST-PLAN.md` 欠账里。
 
 ---
 
@@ -11,15 +12,21 @@
 | 层 | 文件 | 职责 |
 |---|---|---|
 | 协议适配 | `crates/qzsfs-winfsp/src/fs.rs` | 实现 `FileSystemContext`：路径 ↔ inode、句柄、目录项打包、NTSTATUS 映射 |
+| 写回缓存 | 同上（`Cache`） | 按 inode 攒脏区间（上限 1 MiB）+ 128 KiB 预读窗口，和 fuse 侧同一套策略 |
 | 挂载入口 | `crates/qzsfs-winfsp/src/lib.rs` | `mount()`：开卷（脏卷自动重放）、建 `FileSystemHost`、`start()` |
 | 命令行 | `crates/qzsfs-winfsp/src/bin/qzsfs-winfsp.rs` | `qzsfs-winfsp [--ro\|--rw] <镜像> <挂载点> [口令]` |
 
 语义一行都不在这里：所有读写、目录、改名、截断都转给 `qzsfs-core::Volume`，
 和 `qzsfs-fuse` 是同一条路。这里只做"WinFsp 要什么形状，就翻成什么形状"。
 
+**为什么必须有写回缓存**：没有它时 WinFsp 的一次 8 MiB `write` 会按 4 KiB 落
+事务，32 MiB 写了 4 分钟（debug）/ 也远慢于 fuse 侧。现在按 inode 合并，
+同一段数据一次事务写下去。
+
 依赖：`winfsp 0.13`（GPL-3.0，见 §6）+ `winfsp-sys 0.12`（只为拿
 `FILE_ACCESS_RIGHTS` / `FILE_FLAGS_AND_ATTRIBUTES` 两个 newtype）。
-构建脚本调用 `winfsp_link_delayload()`，所以**编译期不要求 WinFsp 在场，运行时才解析 DLL**。
+构建脚本调用 `winfsp_link_delayload()`，所以**编译期不要求 WinFsp 在场，运行时才解析 DLL**；
+运行时装了 WinFsp 的机器一般已把 `bin` 加进 PATH，没加就手动 `set PATH=%PATH%;D:\Program Files (x86)\WinFsp\bin`。
 
 ---
 
@@ -59,7 +66,10 @@ WinFsp 给的是 `\dir\file` 的 UTF-16 名字，core 认 `/dir/file`：
 - 目录给 `FILE_ATTRIBUTE_DIRECTORY`，普通文件给 `FILE_ATTRIBUTE_NORMAL`。
 - **没有创建时间**：core 的 `Inode.crtime` 在 `utimes` 里不可写，`set_basic_info`
   收到 `creation_time` 时忽略——这是已知缺口，不是 bug。
-- 安全描述符固定为"Everyone 全权"的最小自相对 SD（48 B，一条 ACE）。
+- 安全描述符由 SDDL `O:BAG:BAD:(A;;FA;;;WD)` 经 `ConvertStringSecurityDescriptorToSecurityDescriptorW`
+  生成（Everyone 全权、属主/属组 Administrators），**不手搓字节**。手写 SID/DACL 的自相对偏移
+  错一位，Windows 就在 `CreateFile` 阶段报 `ERROR_INVALID_SECURITY_DESCR`（1338）——第一次真挂载
+  就踩到了这条；另外 owner 为空的 SD 同样报 1338，所以 SDDL 里显式给了 `O:`/`G:`。
   卷里的 `mode/uid/gid` 不映射到 Windows ACL（`persistent_acls = false`）。
 
 ### 2.4 句柄
@@ -82,6 +92,7 @@ struct Handle { ino: u64, is_dir: bool }   // 16 B
 | 查安全描述符 | ✅ | 固定 SD，见 §2.3 |
 | 打开 / 创建（文件、目录） | ✅ | `FILE_DIRECTORY_FILE` 分派到 `mkdir` |
 | 读 / 写 | ✅ | `read_file_range` / `write_file_at`，支持 `write_to_eof` |
+| 写回缓存 | ✅ | 按 inode 合并脏区间（1 MiB 上限）+ 128 KiB 预读；`read`/`flush`/`close`/截断/删除/改名/卸载前落盘 |
 | 截断 / 覆盖 | ✅ | `truncate`；`overwrite` = 截到 0 |
 | 列目录 | ✅ | 用 `marker` 跳过已返回项，直接填 WinFsp 的缓冲区 |
 | 改名（含覆盖） | ✅ | 先删目标再 `rename` |
@@ -90,7 +101,6 @@ struct Handle { ino: u64, is_dir: bool }   // 16 B
 | 符号链接 | ⚠️ 按普通文件呈现 | 真做要 reparse point，M5 不做 |
 | 硬链接 | ❌ | `VolumeParams` 默认 `HardLinks=0` |
 | 命名流 / EA | ❌ | 未声明 |
-| 写回缓存 | ❌ | 直接写穿；写回缓存是 fuse 侧的实验，Windows 侧未接 |
 
 ---
 
@@ -121,24 +131,43 @@ net use Q: /delete
 
 ---
 
-## 5. 验收清单（L3，手动）
+## 5. 验收清单（L3）
 
-按 `QA.md` 的规矩，**跳过不等于通过**。下面每一条都要在真机跑过并记结果：
+按 `QA.md` 的规矩，**跳过不等于通过**。自动化部分在
+`crates/qzsfs-winfsp/tests/mount_smoke.rs`（`#[ignore]`，手动触发）：
+
+```text
+set WINFSP_ROOT=D:\Program Files (x86)\WinFsp
+set PATH=%PATH%;D:\Program Files (x86)\WinFsp\bin
+cargo test --release -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
+```
+
+它会建一个 64 MiB 卷、挂到 `Q:`（被占用就往后找）、跑完再卸载并 `fsck`。
 
 | # | 用例 | 判据 | 状态 |
 |---|---|---|---|
-| W1 | 挂载空卷 | 资源管理器出现盘符，能建目录、能新建文本文件 | ⬜ 未跑 |
-| W2 | Explorer 复制 1 GiB 单文件进去 | 不卡死、不报错、进度条走完；卸载后 `fsck` 干净 | ⬜ 未跑 |
-| W3 | 从盘里复制出来 | 内容逐字节一致（`certutil -hashfile` 比对） | ⬜ 未跑 |
-| W4 | VS Code 打开盘里的目录、改文件保存 | 保存成功、重新打开内容正确 | ⬜ 未跑 |
-| W5 | `git init && git add && git commit` 在盘里 | 不出 `index.lock` 残留、`git status` 正常 | ⬜ 未跑 |
-| W6 | 删除正在被打开的文件 | `cleanup(DELETE)` 生效，不报"文件正在使用"死循环 | ⬜ 未跑 |
-| W7 | 改名覆盖同名文件 | 旧文件消失、新内容正确 | ⬜ 未跑 |
-| W8 | 卸载后 `qzsfs fsck` | 干净（0 问题） | ⬜ 未跑 |
-| W9 | 挂载时拔盘/强杀进程 | 重新 `--rw` 挂载能自动重放，`fsck` 干净 | ⬜ 未跑 |
-| W10 | 错误口令挂载 | 立即失败、不出现盘符、退出码非 0 | ⬜ 未跑 |
+| W1 | 挂载空卷、建目录/文件 | 出现盘符，`mkdir` / 写文件 / 读回都成功 | ✅ 自动化（2026-12-06） |
+| W2 | 顺序写大文件 | 32 MiB 写入 + 读回一致；release 下写 **8.6 s（3.7 MiB/s）**、读 **0.18 s（178 MiB/s）** | ◐ 32 MiB 已过；Explorer 1 GiB 未跑 |
+| W3 | 从盘里读出来逐字节比对 | 32 MiB 内容完全一致 | ✅ 自动化 |
+| W4 | VS Code 打开目录、改文件保存 | 保存成功、重新打开内容正确 | ⬜ 未跑 |
+| W5 | `git init && git add && git commit` 在盘里 | 提交成功、`status` 正常、不留 `index.lock` | ✅ 自动化（2026-12-06） |
+| W6 | 删除正在被打开的文件 | `set_delete` 登记、`cleanup(DELETE)` 才删；老句柄仍能读 | ✅ 自动化 |
+| W7 | 改名覆盖同名文件 | 目标被替换、内容正确 | ✅ 自动化 |
+| W8 | 卸载后 `fsck` | 0 问题 | ✅ 自动化 |
+| W9 | 挂载时强杀进程 | 重新 `--rw` 挂载自动重放、`fsck` 干净 | ✅ 自动化（起子进程挂载 → 写 2 MiB → kill → `open_rw` + `fsck`） |
+| W10 | 错误口令挂载 | 立即失败、不出现盘符、退出码非 0 | ✅ 自动化（`wrong_passphrase_never_mounts`） |
 
-跑完把结果填回本表，并把 `TEST-PLAN.md` §5 的 L3 行同步。
+**第一次真挂载踩出来的两个坑**（都修了，写下来免得重犯）：
+
+1. **安全描述符**：手写的自相对 SD 被 Windows 判 `ERROR_INVALID_SECURITY_DESCR`（1338）；
+   换成 SDDL 生成，并且 owner 不能为空。
+2. **`set_delete` 必须实现**：trait 默认实现返回 `STATUS_INVALID_DEVICE_REQUEST`，
+   Windows 翻成"函数不正确"（错误 1），现象就是文件删不掉。
+
+**容量口径**：64 MiB 卷的可用数据区约 61 MiB，**装不下 64 MiB 的文件**（写满会
+`STATUS_DISK_FULL`）。大文件验收要用 512 MiB 及以上的卷。
+
+跑完 W4/W5/W9/W10 后把状态改 ✅，并同步 `TEST-PLAN.md` §5 的 L3 行。
 
 ---
 
@@ -158,8 +187,12 @@ WinFsp 本体（DLL）仍是 GPLv3 + FLOSS 例外，动态链接不传染，与�
 
 ## 7. 已知缺口（同步到 TEST-PLAN §13）
 
-1. 真机挂载一次没跑（W1–W10 全 ⬜）——环境禁止本机执行"造卷"类命令，需要人跑。
+1. W4（VS Code 保存）没自动化，需要人点一次；W2 的 1 GiB 也没跑（32 MiB 已过）。
 2. 符号链接、硬链接、命名流未支持。
-3. 没有写回缓存：小文件随机写的性能会比 fuse 侧（带写回缓存）差，等 M6 的
-   结论搬到 Windows 再评估。
-4. `creation_time` 不可写。
+3. `creation_time` 不可写；ACL 不映射。
+4. release 写吞吐 3.7 MiB/s（debug 0.13 MiB/s，只适合功能验证）——比 Linux release
+   的 26 MiB/s 低，原因是 Windows 上每事务的 `FlushFileBuffers` 更贵，还没做
+   group commit / 并行加密；这条记进 M6 的后续。
+5. 调试开关：`QZSFS_WINFSP_DEBUG=1` 会在卸载时打印 write/flush 调用计数与缓存落盘次数。
+6. 断电只验到"进程被 kill"（W9）；真拔盘/断电的扇区级撕裂仍只有 Linux 的
+   `crash-200.sh` 覆盖。

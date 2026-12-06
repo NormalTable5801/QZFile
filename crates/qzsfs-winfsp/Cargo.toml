@@ -22,6 +22,11 @@ winfsp = "0.13"
 # 直接用 sys crate 里的 FILE_ACCESS_RIGHTS / FILE_FLAGS_AND_ATTRIBUTES 类型，
 # 免得为了两个 newtype 把 windows crate 也拉进来。
 winfsp-sys = { version = "0.12", default-features = false }
+# 安全描述符不手搓：用 SDDL 让 Windows 自己生成，手写 SID/DACL 的偏移很容易错。
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
 
 [build-dependencies]
 winfsp = "0.13"
+
+[dev-dependencies]
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }

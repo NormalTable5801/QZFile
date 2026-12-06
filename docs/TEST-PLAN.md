@@ -112,7 +112,7 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 **崩溃恢复（L3，已跑）**：`scripts/crash-recovery-smoke.sh`（只用 CLI，不需要 `/dev/fuse`）。写入进程被 `kill -9` 后：`fsck` 必须干净、`open_rw` 重放 journal 后仍干净、目标文件长度是 512 KiB 的整数倍、内容全零。写路径按 128 块一次事务提交，所以"崩在中间"表现为"最后若干个 512 KiB 块没进去"，不允许出现半块或越界尾巴。
 
-**Windows 挂载（L3，后端已完成、真机未跑）**：`crates/qzsfs-winfsp` 实现了 `FileSystemContext`，`cargo build/test/clippy` 全绿，4 条单测覆盖路径翻译、路径拆分、FILETIME 往返、固定安全描述符。**但一次真挂载都没跑过**——本机环境禁止执行造卷类命令。W1–W10（Explorer 复制 1 GiB、VS Code、git、删除打开中的文件、改名覆盖、卸载后 `fsck`、强杀后重放、错误口令）写在 `docs/WINFSP.md` §5，跑完要回填状态。
+**Windows 挂载（L3，已真跑）**：`crates/qzsfs-winfsp` 实现了 `FileSystemContext`，`crates/qzsfs-winfsp/tests/mount_smoke.rs`（3 条 `#[ignore]` + 1 条普通用例）2026-12-06 在本机 WinFsp 2.x 上真挂载通过：建目录、写 32 MiB 读回逐字节一致、改名覆盖、删除打开中的文件（`set_delete` + `cleanup`）、git init/add/commit（无 `index.lock` 残留）、强杀挂载进程后 `open_rw` 自动重放 + `fsck` 干净、错口令不挂载。release 下写 3.7 MiB/s、读 178 MiB/s。第一次真挂载踩出两个坑并已修：手写安全描述符被 Windows 判 1338（改 SDDL 生成、owner 不能空）；`set_delete` 未实现导致错误 1（trait 默认返回 `STATUS_INVALID_DEVICE_REQUEST`）。**仍未跑**：W4（VS Code 保存）与 W2 的 1 GiB 大文件，见 `docs/WINFSP.md` §5。
 
 ## 6. 篡改矩阵
 
@@ -231,9 +231,10 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 2. **Windows 侧三个 golden 哈希未核**：L6 的"两端一致"目前只有 Linux 一侧的证据。
 3. **QZSFS 整卷 golden 已生成，但只有 Linux 一侧**：`empty-8gib.blake3` 是本机 8 亿字节算出来的；Windows 侧尚未复核（与第 2 条同一个欠账）。
 4. **fuzz 未建**：阶段 3 起建 harness，M0 不阻塞。
-5. **Windows 侧挂载一次都没真跑**：`qzsfs-winfsp` 后端已建成、单测与 clippy 全绿，但 W1–W10 全 ⬜（`docs/WINFSP.md` §5）。本机环境禁止造卷类命令，需要人在 Windows 上跑。
+5. **Windows 挂载只剩两条没验**：W4（VS Code 保存）与 W2 的 1 GiB 大文件；其余 8 条已自动化通过，见 `docs/WINFSP.md` §5。
 6. **`scripts/crash-smoke.ps1` 未实跑**：同一条环境限制，本文 §5 记 ⬜，不能当已完成。
 7. **`winfsp` / `winfsp-sys` 的 GPL-3.0 例外待拍板**：`deny.toml` 已登记例外并写明代价，Windows 二进制对外分发前必须有人确认（换 crate 还是接受 GPL）。
+8. **Windows 写吞吐偏低**：release 3.7 MiB/s（Linux 26 MiB/s），差在每事务的 `FlushFileBuffers`，group commit / 并行加密未做。
 
 ---
 

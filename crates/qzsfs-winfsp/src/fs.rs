@@ -1,5 +1,10 @@
 //! `FileSystemContext` 的 WinFsp 实现：路径 → inode，句柄 → inode，目录项 → `DirInfo`。
+//!
+//! 写路径和 fuse 侧对齐：小写先攒在内存（按 inode 合并成一段连续脏区间），
+//! 攒满 1 MiB 或遇到 `flush`/`read`/截断/删除/改名/卸载才真正落一次事务。
+//! 没有这一层，WinFsp 每个 4 KiB 写都会变成"journal + 两次 fsync"，复制大文件慢到不可用。
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -15,7 +20,6 @@ use winfsp::{FspError, Result, U16CStr};
 use winfsp_sys::{FILE_ACCESS_RIGHTS, FILE_FLAGS_AND_ATTRIBUTES};
 
 // ── NTSTATUS（只列真正会用到的，避免把 windows crate 拖进来）────────────────
-const STATUS_SUCCESS: u32 = 0x0000_0000;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
 const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
 const STATUS_OBJECT_NAME_COLLISION: u32 = 0xC000_0035;
@@ -35,6 +39,12 @@ const FSP_CLEANUP_DELETE: u32 = 0x0000_0001;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
 
+/// 一个 inode 最多攒 1 MiB 脏数据（正好是写路径一次事务能装的量）。
+const WRITE_BACK_CAP: usize = 1 << 20;
+/// 预读窗口 128 KiB，后面连续的读直接切；最多缓存 32 个文件，超了整表清空。
+const READ_AHEAD: usize = 32 * BLOCK_SIZE as usize;
+const READ_AHEAD_FILES: usize = 32;
+
 /// 打开句柄：只要 inode 号和"是不是目录"。16 B，正好塞进 WinFsp 的 FileContext2。
 #[derive(Clone, Copy, Debug)]
 pub struct Handle {
@@ -42,10 +52,35 @@ pub struct Handle {
     is_dir: bool,
 }
 
+/// 还没落盘的一段连续脏数据。
+struct Dirty {
+    start: u64,
+    data: Vec<u8>,
+}
+
+impl Dirty {
+    fn end(&self) -> u64 {
+        self.start + self.data.len() as u64
+    }
+}
+
+/// 写回缓存 + 预读窗口。
+#[derive(Default)]
+struct Cache {
+    dirty: BTreeMap<u64, Dirty>,
+    ahead: BTreeMap<u64, (u64, Vec<u8>)>,
+}
+
 /// 挂载点背后的文件系统实例。语义全部转给 `Volume`。
-#[derive(Debug)]
 pub struct QzWinFs {
     vol: Mutex<Volume>,
+    cache: Mutex<Cache>,
+}
+
+impl std::fmt::Debug for QzWinFs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("QzWinFs")
+    }
 }
 
 impl QzWinFs {
@@ -55,6 +90,120 @@ impl QzWinFs {
             Err(p) => p.into_inner(),
         }
     }
+
+    fn cache(&self) -> MutexGuard<'_, Cache> {
+        match self.cache.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// 把一个 inode 攒着的脏数据落盘（调用方已持有 `vol` 的锁）。
+    fn flush_with(&self, vol: &mut Volume, ino: u64) -> std::result::Result<(), MountError> {
+        self.cache().ahead.remove(&ino);
+        let pending = self.cache().dirty.remove(&ino);
+        if let Some(d) = pending {
+            debug::CACHE_FLUSHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vol.write_file_at(ino, d.start, &d.data)?;
+        }
+        Ok(())
+    }
+
+    /// 全部落盘：删除、改名、卸载前兜底。
+    fn flush_all_with(&self, vol: &mut Volume) -> std::result::Result<(), MountError> {
+        let inos: Vec<u64> = self.cache().dirty.keys().copied().collect();
+        for ino in inos {
+            self.flush_with(vol, ino)?;
+        }
+        Ok(())
+    }
+
+    /// 脏区间末端（`stat` 要按它报 size，否则内核按旧长度截断）。
+    fn dirty_end(&self, ino: u64) -> Option<u64> {
+        self.cache().dirty.get(&ino).map(Dirty::end)
+    }
+
+    /// 把一次写合进脏区间：重叠或首尾相接就合并，离得远就先落盘再换一段。
+    fn buffer_write(
+        &self,
+        vol: &mut Volume,
+        ino: u64,
+        offset: u64,
+        data: &[u8],
+    ) -> std::result::Result<(), MountError> {
+        let mut pending: Vec<Dirty> = Vec::new();
+        {
+            let mut c = self.cache();
+            let merged = match c.dirty.get_mut(&ino) {
+                Some(d) => {
+                    let end = d.end();
+                    let stop = offset.saturating_add(data.len() as u64);
+                    if offset <= end && stop >= d.start {
+                        let start = d.start.min(offset);
+                        let finish = end.max(stop);
+                        let mut buf = vec![0u8; (finish - start) as usize];
+                        let old_at = (d.start - start) as usize;
+                        buf[old_at..old_at + d.data.len()].copy_from_slice(&d.data);
+                        let new_at = (offset - start) as usize;
+                        buf[new_at..new_at + data.len()].copy_from_slice(data);
+                        d.start = start;
+                        d.data = buf;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            };
+            if !merged
+                && let Some(old) = c.dirty.insert(
+                    ino,
+                    Dirty {
+                        start: offset,
+                        data: data.to_vec(),
+                    },
+                )
+            {
+                pending.push(old);
+            }
+            if c.dirty
+                .get(&ino)
+                .is_some_and(|d| d.data.len() >= WRITE_BACK_CAP)
+                && let Some(d) = c.dirty.remove(&ino)
+            {
+                pending.push(d);
+            }
+        }
+        for d in pending {
+            vol.write_file_at(ino, d.start, &d.data)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for QzWinFs {
+    fn drop(&mut self) {
+        // 卸载兜底：尽力把脏数据写回去，错误没法报给谁，只能忽略。
+        let mut vol = self.lock();
+        let _ = self.flush_all_with(&mut vol);
+        if std::env::var_os("QZSFS_WINFSP_DEBUG").is_some() {
+            eprintln!(
+                "winfsp: write_calls={} write_bytes={} flush_calls={} cache_flushes={}",
+                debug::WRITE_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+                debug::WRITE_BYTES.load(std::sync::atomic::Ordering::Relaxed),
+                debug::FLUSH_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+                debug::CACHE_FLUSHES.load(std::sync::atomic::Ordering::Relaxed),
+            );
+        }
+    }
+}
+
+mod debug {
+    use std::sync::atomic::AtomicU64;
+    pub(super) static WRITE_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(super) static WRITE_BYTES: AtomicU64 = AtomicU64::new(0);
+    pub(super) static FLUSH_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(super) static CACHE_FLUSHES: AtomicU64 = AtomicU64::new(0);
 }
 
 fn err(code: u32) -> FspError {
@@ -143,29 +292,46 @@ fn fill_file_info(info: &mut FileInfo, node: &Inode, ino: u64) {
 ///
 /// WinFsp 要一个可用的 SD 才会放行访问；QZSFS 的权限位在卷里，
 /// Windows 侧不做 ACL 映射（`persistent_acls=false`），所以统一给全权。
+///
+/// 不手搓字节：SID/DACL 的自相对偏移错一位就是 `ERROR_INVALID_SECURITY_DESCR`
+/// （第一次真挂载时踩到的正是这条），交给 Windows 按 SDDL 生成。
+/// owner/group 也显式给：自相对 SD 里 owner 为空时 CreateFile 同样报 1338。
+#[allow(unsafe_code)]
 fn security_descriptor() -> Vec<u8> {
-    // SECURITY_DESCRIPTOR: rev=1, sbz1=0, control=SE_SELF_RELATIVE|SE_DACL_PRESENT,
-    // owner/group/sacl 偏移 0，dacl 偏移 = 20。
-    let mut sd = vec![0u8; 20];
-    sd[0] = 1;
-    sd[2..4].copy_from_slice(&0x8004u16.to_le_bytes());
-    sd[16..20].copy_from_slice(&20u32.to_le_bytes());
-    // ACL: rev=2, size=8+20, ace_count=1
-    let mut acl = vec![0u8; 8];
-    acl[0] = 2;
-    acl[2..4].copy_from_slice(&28u16.to_le_bytes());
-    acl[4..6].copy_from_slice(&1u16.to_le_bytes());
-    // ACCESS_ALLOWED_ACE: type=0, size=20, mask=FILE_ALL_ACCESS(0x1F01FF), SID=S-1-1-0
-    let mut ace = vec![0u8; 20];
-    ace[0] = 0;
-    ace[2..4].copy_from_slice(&20u16.to_le_bytes());
-    ace[4..8].copy_from_slice(&0x001F_01FFu32.to_le_bytes());
-    ace[8] = 1; // SID revision
-    ace[9] = 1; // sub-authority count
-    ace[12..17].copy_from_slice(&[0, 0, 0, 0, 1]);
-    acl.extend_from_slice(&ace);
-    sd.extend_from_slice(&acl);
-    sd
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::LocalFree;
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+    use windows::core::w;
+
+    static SD: OnceLock<Vec<u8>> = OnceLock::new();
+    SD.get_or_init(|| {
+        let mut raw = PSECURITY_DESCRIPTOR::default();
+        let mut len = 0u32;
+        // SAFETY: 纯 Win32 调用，成功后 raw 指向块内自相对 SD，长度为 len。
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("O:BAG:BAD:(A;;FA;;;WD)"),
+                SDDL_REVISION_1,
+                &mut raw,
+                Some(&mut len),
+            )
+        };
+        if ok.is_err() || raw.0.is_null() || len == 0 {
+            return Vec::new();
+        }
+        // SAFETY: 上面保证 raw 非空且 len 字节可读。
+        let bytes =
+            unsafe { std::slice::from_raw_parts(raw.0.cast::<u8>(), len as usize) }.to_vec();
+        // SAFETY: LocalAlloc 配的，用 LocalFree 还。
+        unsafe {
+            LocalFree(Some(windows::Win32::Foundation::HLOCAL(raw.0)));
+        }
+        bytes
+    })
+    .clone()
 }
 
 impl FileSystemContext for QzWinFs {
@@ -218,7 +384,10 @@ impl FileSystemContext for QzWinFs {
         })
     }
 
-    fn close(&self, _context: Self::FileContext) {}
+    fn close(&self, context: Self::FileContext) {
+        let mut vol = self.lock();
+        let _ = self.flush_with(&mut vol, context.ino);
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn create(
@@ -253,6 +422,9 @@ impl FileSystemContext for QzWinFs {
     }
 
     fn cleanup(&self, context: &Self::FileContext, file_name: Option<&U16CStr>, flags: u32) {
+        let mut vol = self.lock();
+        // 关句柄先把这个 inode 的脏数据落掉。
+        let _ = self.flush_with(&mut vol, context.ino);
         if flags & FSP_CLEANUP_DELETE == 0 {
             return;
         }
@@ -261,7 +433,8 @@ impl FileSystemContext for QzWinFs {
         let Some((parent_path, leaf)) = split_path(&path) else {
             return;
         };
-        let mut vol = self.lock();
+        // 删除/改名要让所有目录项看到最新状态。
+        let _ = self.flush_all_with(&mut vol);
         let Ok(parent) = vol.resolve(&parent_path) else {
             return;
         };
@@ -275,11 +448,14 @@ impl FileSystemContext for QzWinFs {
     }
 
     fn flush(&self, context: Option<&Self::FileContext>, file_info: &mut FileInfo) -> Result<()> {
+        debug::FLUSH_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut vol = self.lock();
         let Some(handle) = context else {
-            // 整卷 flush：每个事务本来就同步落盘，这里没事可做
+            // 整卷 flush：把缓存里所有 inode 都落盘。
+            self.flush_all_with(&mut vol).map_err(map_err)?;
             return Ok(());
         };
-        let mut vol = self.lock();
+        self.flush_with(&mut vol, handle.ino).map_err(map_err)?;
         let node = vol.read_inode(handle.ino).map_err(map_err)?;
         fill_file_info(file_info, &node, handle.ino);
         Ok(())
@@ -289,6 +465,12 @@ impl FileSystemContext for QzWinFs {
         let mut vol = self.lock();
         let node = vol.read_inode(context.ino).map_err(map_err)?;
         fill_file_info(file_info, &node, context.ino);
+        if let Some(end) = self.dirty_end(context.ino)
+            && end > file_info.file_size
+        {
+            file_info.file_size = end;
+            file_info.allocation_size = end.div_ceil(4096) * 4096;
+        }
         Ok(())
     }
 
@@ -340,6 +522,7 @@ impl FileSystemContext for QzWinFs {
             return Err(err(STATUS_INVALID_PARAMETER));
         };
         let mut vol = self.lock();
+        self.flush_all_with(&mut vol).map_err(map_err)?;
         let a = vol.resolve(&old_parent).map_err(map_err)?;
         let b = vol.resolve(&new_parent).map_err(map_err)?;
         if replace_if_exists {
@@ -388,6 +571,7 @@ impl FileSystemContext for QzWinFs {
         file_info: &mut FileInfo,
     ) -> Result<()> {
         let mut vol = self.lock();
+        self.flush_with(&mut vol, context.ino).map_err(map_err)?;
         vol.truncate(context.ino, new_size).map_err(map_err)?;
         let node = vol.read_inode(context.ino).map_err(map_err)?;
         fill_file_info(file_info, &node, context.ino);
@@ -404,6 +588,7 @@ impl FileSystemContext for QzWinFs {
         file_info: &mut FileInfo,
     ) -> Result<()> {
         let mut vol = self.lock();
+        self.flush_with(&mut vol, context.ino).map_err(map_err)?;
         vol.truncate(context.ino, 0).map_err(map_err)?;
         let node = vol.read_inode(context.ino).map_err(map_err)?;
         fill_file_info(file_info, &node, context.ino);
@@ -411,12 +596,45 @@ impl FileSystemContext for QzWinFs {
     }
 
     fn read(&self, context: &Self::FileContext, buffer: &mut [u8], offset: u64) -> Result<u32> {
+        let want = buffer.len();
+        if want == 0 {
+            return Ok(0);
+        }
         let mut vol = self.lock();
-        let data = vol
-            .read_file_range(context.ino, offset, buffer.len())
+        self.flush_with(&mut vol, context.ino).map_err(map_err)?;
+
+        let hit = {
+            let cache = self.cache();
+            cache
+                .ahead
+                .get(&context.ino)
+                .filter(|(start, buf)| {
+                    offset >= *start && offset + want as u64 <= start + buf.len() as u64
+                })
+                .map(|(start, buf)| {
+                    let at = (offset - start) as usize;
+                    buf[at..at + want].to_vec()
+                })
+        };
+        if let Some(data) = hit {
+            buffer.copy_from_slice(&data);
+            return Ok(want as u32);
+        }
+        // 一次多读一窗：顺序读时后 31 次都命中，不用每次都去解 extent、解密。
+        let len = want.max(READ_AHEAD);
+        let buf = vol
+            .read_file_range(context.ino, offset, len)
             .map_err(map_err)?;
-        buffer[..data.len()].copy_from_slice(&data);
-        Ok(data.len() as u32)
+        let got = buf.len().min(want);
+        buffer[..got].copy_from_slice(&buf[..got]);
+        {
+            let mut cache = self.cache();
+            if cache.ahead.len() >= READ_AHEAD_FILES {
+                cache.ahead.clear();
+            }
+            cache.ahead.insert(context.ino, (offset, buf));
+        }
+        Ok(got as u32)
     }
 
     fn write(
@@ -428,14 +646,36 @@ impl FileSystemContext for QzWinFs {
         _constrained_io: bool,
         file_info: &mut FileInfo,
     ) -> Result<u32> {
+        debug::WRITE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        debug::WRITE_BYTES.fetch_add(buffer.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let mut vol = self.lock();
         let node = vol.read_inode(context.ino).map_err(map_err)?;
         let at = if write_to_eof { node.size } else { offset };
-        vol.write_file_at(context.ino, at, buffer)
+        self.buffer_write(&mut vol, context.ino, at, buffer)
             .map_err(map_err)?;
         let node = vol.read_inode(context.ino).map_err(map_err)?;
         fill_file_info(file_info, &node, context.ino);
+        if let Some(end) = self.dirty_end(context.ino)
+            && end > file_info.file_size
+        {
+            file_info.file_size = end;
+            file_info.allocation_size = end.div_ceil(4096) * 4096;
+        }
         Ok(buffer.len() as u32)
+    }
+
+    /// 删除意向登记。真正的删除在 `cleanup`（带 `FSP_CLEANUP_DELETE`）里做，
+    /// 这样"打开中的文件被删"不会立刻断掉别人手里的句柄。
+    ///
+    /// 必须实现：trait 默认实现返回 `STATUS_INVALID_DEVICE_REQUEST`，
+    /// Windows 会把它翻成"函数不正确"（错误 1），表现就是删不掉文件。
+    fn set_delete(
+        &self,
+        _context: &Self::FileContext,
+        _file_name: &U16CStr,
+        _delete_file: bool,
+    ) -> Result<()> {
+        Ok(())
     }
 
     fn get_volume_info(&self, out_volume_info: &mut VolumeInfo) -> Result<()> {
@@ -474,12 +714,11 @@ pub fn mount(
     } else {
         Volume::open_rw(image, passphrase).map_err(map_err)?
     };
-    // 只在编译期占个位：`STATUS_SUCCESS` 在 WinFsp 的 Result 里不出现
-    let _ = STATUS_SUCCESS;
     let mut params = volume_params();
     params.read_only_volume(read_only);
     let context = QzWinFs {
         vol: Mutex::new(vol),
+        cache: Mutex::new(Cache::default()),
     };
     let mut host = FileSystemHost::<QzWinFs, CoarseGuard>::new(params, context)?;
     host.mount(mount_point)?;
@@ -525,17 +764,18 @@ mod tests {
     #[test]
     fn security_descriptor_is_self_relative_with_one_ace() {
         let sd = security_descriptor();
-        assert_eq!(sd.len(), 48);
+        assert!(!sd.is_empty(), "SDDL 生成失败");
         assert_eq!(sd[0], 1, "revision");
         let control = u16::from_le_bytes([sd[2], sd[3]]);
         assert_eq!(control & 0x8000, 0x8000, "SE_SELF_RELATIVE");
+        assert_eq!(control & 0x0004, 0x0004, "SE_DACL_PRESENT");
         let dacl_off = u32::from_le_bytes([sd[16], sd[17], sd[18], sd[19]]) as usize;
-        assert_eq!(dacl_off, 20);
+        assert!(dacl_off >= 20 && dacl_off + 8 <= sd.len(), "DACL 偏移越界");
         assert_eq!(sd[dacl_off], 2, "ACL revision");
         assert_eq!(
-            u16::from_le_bytes([sd[dacl_off + 2], sd[dacl_off + 3]]),
-            28,
-            "ACL 只装一条 ACE"
+            u16::from_le_bytes([sd[dacl_off + 4], sd[dacl_off + 5]]),
+            1,
+            "只放一条 ACE"
         );
     }
 }
