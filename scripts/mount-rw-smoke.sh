@@ -5,6 +5,18 @@
 # 用法：scripts/mount-rw-smoke.sh [工作目录]
 set -eu
 
+# 给了 QZSFS_BIN_DIR 就直接用编好的二进制（VM / CI 里跑，不用装 cargo），
+# 否则退回 cargo run（开发机上最省事）。
+if [ -n "${QZSFS_BIN_DIR:-}" ]; then
+  RUN_MKFS="$QZSFS_BIN_DIR/mini-mkfs"
+  RUN_FUSE="$QZSFS_BIN_DIR/qzsfs-fuse"
+  RUN_CLI="$QZSFS_BIN_DIR/qzsfs"
+else
+  RUN_MKFS="cargo run -q -p qzsfs-mkfs --bin mini-mkfs --"
+  RUN_FUSE="cargo run -q -p qzsfs-fuse --bin qzsfs-fuse --"
+  RUN_CLI="cargo run -q -p qzsfs-cli --bin qzsfs --"
+fi
+
 WORK=${1:-$(mktemp -d)}
 IMG="$WORK/rw.img"
 MNT="$WORK/mnt"
@@ -20,11 +32,11 @@ if ! command -v fusermount3 >/dev/null 2>&1; then
 fi
 
 echo "== 建卷 64 MiB → $IMG"
-cargo run -q -p qzsfs-mkfs --bin mini-mkfs -- --size 64MiB --out "$IMG"
+$RUN_MKFS --size 64MiB --out "$IMG"
 mkdir -p "$MNT"
 
 echo "== 可写挂载"
-QZSFS_PASSPHRASE=$PASS cargo run -q -p qzsfs-fuse --bin qzsfs-fuse -- --rw "$IMG" "$MNT" &
+QZSFS_PASSPHRASE=$PASS $RUN_FUSE --rw "$IMG" "$MNT" &
 PID=$!
 trap 'kill $PID 2>/dev/null || true; fusermount3 -u "$MNT" 2>/dev/null || true' EXIT INT TERM
 
@@ -46,6 +58,6 @@ test ! -e "$MNT/dir"
 
 echo "== 卸载后 fsck"
 fusermount3 -u "$MNT"
-QZSFS_PASSPHRASE=$PASS cargo run -q -p qzsfs-cli --bin qzsfs -- fsck "$IMG"
+QZSFS_PASSPHRASE=$PASS $RUN_CLI fsck "$IMG"
 
 echo "可写挂载冒烟通过"

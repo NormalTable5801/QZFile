@@ -97,6 +97,8 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 **挂载冒烟（L3，需真 Linux + `/dev/fuse`）**：`scripts/mount-readonly-smoke.sh`（挂上去列目录、读文件、卸载后 `fsck`）、`scripts/mount-rw-smoke.sh`（`mkdir` / 重定向写 / `mv` / `rm` / `rmdir`，卸载后 `fsck`）。沙箱里两者都会主动跳过并退出 0，**跳过不等于通过**。
 
+已在 QEMU 客户机里真跑通过（Ubuntu 22.04 cloud image、内核 5.15.0-203、`/dev/fuse` + `fuse3` 3.10.5）：两个脚本都是 `exit 0`，卸载后 `fsck` 干净。给脚本加 `QZSFS_BIN_DIR=<目录>` 就用编好的 `mini-mkfs` / `qzsfs` / `qzsfs-fuse`，客户机里不用装 cargo；完整复现步骤见 `docs/双系统开发.md` §8。
+
 ## 6. 篡改矩阵
 
 **QZSFS**（阶段 4）：对 8 GiB 空卷逐字段翻转——超级块明文头、密钥槽、Meta、Body 各块、位图、inode 表、目录块、journal 帧。每处 1 bit，期望"认证失败"，不允许任何一次"看起来成功"。

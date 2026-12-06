@@ -779,6 +779,7 @@ impl Volume {
         }
 
         // 2. 文件 inode
+        let now = self.now_ft();
         let ino = self.alloc_inode(&mut pending)?;
         let mut node = Inode {
             mode: MODE_FILE,
@@ -787,10 +788,10 @@ impl Volume {
             gid: 0,
             size: data.len() as u64,
             blocks: nblocks,
-            atime: 0,
-            mtime: 0,
-            ctime: 0,
-            crtime: 0,
+            atime: now,
+            mtime: now,
+            ctime: now,
+            crtime: now,
             flags: 0,
             generation: 1,
             inline_extents: Vec::new(),
@@ -879,6 +880,7 @@ impl Volume {
         let blocks = self.pack_dir(ino, child_gen, rows)?;
         pending.push(self.pending_data(block, &blocks[0])?);
 
+        let now = self.now_ft();
         let child = Inode {
             mode: 0o040_755,
             nlink: 2,
@@ -886,10 +888,10 @@ impl Volume {
             gid: 0,
             size: BLOCK_SIZE,
             blocks: 1,
-            atime: 0,
-            mtime: 0,
-            ctime: 0,
-            crtime: 0,
+            atime: now,
+            mtime: now,
+            ctime: now,
+            crtime: now,
             flags: 0,
             generation: 1,
             inline_extents: vec![Extent {
@@ -1293,13 +1295,14 @@ impl Volume {
 
         if new_blocks < old_blocks {
             let mut free: Vec<u64> = phys.split_off(new_blocks as usize);
-            if old_leaf != 0 {
+            // 缩到 ≤ 4 块才把叶节点还回去；还大于 4 块就得继续用那个叶节点，
+            // 先还再复用会让 inode 指着一个位图里已经清掉的块（fsck 报 node-not-in-bitmap）。
+            let reusable = if new_blocks > 4 { old_leaf } else { 0 };
+            if old_leaf != 0 && reusable == 0 {
                 free.push(old_leaf);
             }
             self.free_blocks(&free, &mut pending)?;
             self.body.free_blocks += free.len() as u64;
-            // 剩下的块要重新描述：≤ 4 块回到 inline（旧叶节点已还），否则复用旧叶节点。
-            let reusable = if new_blocks > 4 { old_leaf } else { 0 };
             let (ext, leaf) = self.fit_extents(&phys, reusable, &mut pending)?;
             node.inline_extents = ext;
             node.extent_root = leaf;
@@ -1457,6 +1460,7 @@ impl Volume {
         let generation = self.dir_gen(parent, &pnode)?;
         let mut pending = Vec::new();
         let mut pages = std::collections::BTreeMap::new();
+        let now = self.now_ft();
         let mut node = Inode {
             mode: MODE_SYMLINK,
             nlink: 1,
@@ -1464,10 +1468,10 @@ impl Volume {
             gid: 0,
             size: target.len() as u64,
             blocks: 0,
-            atime: 0,
-            mtime: 0,
-            ctime: 0,
-            crtime: 0,
+            atime: now,
+            mtime: now,
+            ctime: now,
+            crtime: now,
             flags: 0,
             generation: 1,
             inline_extents: Vec::new(),
@@ -1981,6 +1985,16 @@ mod tests {
             assert_eq!(tail, 7 * 4096 + 4);
             let got = vol.read_file(ino).unwrap();
             assert_eq!(&got[7 * 4096..7 * 4096 + 4], b"tail");
+            // 缩到 8 块：仍 > 4 块，叶节点必须留着**且在位图里**（先还再复用会
+            // 让 inode 指着一个已清位的块，fsck 报 node-not-in-bitmap）。
+            vol.truncate(ino, 8 * 4096).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!(node.data_blocks(), 8);
+            assert_ne!(node.extent_root, 0, "还大于 4 块就不能把叶节点还回去");
+            assert!(
+                vol.fsck().unwrap().issues.is_empty(),
+                "缩到 8 块后叶节点必须还在位图里"
+            );
             // 缩到 0：块全还，inode 不留 extent
             vol.truncate(ino, 0).unwrap();
             let node = vol.read_inode(ino).unwrap();
@@ -2008,7 +2022,9 @@ mod tests {
         {
             let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
             ino = vol.put_file(0, "big.bin", &data).unwrap();
-            assert_eq!(vol.read_inode(ino).unwrap().size, data.len() as u64);
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!(node.size, data.len() as u64);
+            assert!(node.crtime > 0 && node.mtime > 0, "新建文件必须打上时间戳");
             assert_eq!(
                 vol.read_file(ino).unwrap(),
                 data,
