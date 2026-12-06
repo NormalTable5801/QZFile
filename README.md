@@ -17,10 +17,10 @@
 
 **设计冻结完成，实现刚起步。** 五份设计文档已定稿；先做什么、为什么是这个顺序，见 [开工计划](docs/开工计划.md)。
 
-- 已完成：workspace 骨架（14 个 crate）、两平台 CI 空跑、`Cargo.lock`、lint 基线
-- 进行中：M0 规格冻结——待关闭的 8 项格式决策见开工计划 §4
+- 已完成：阶段 0–2——workspace 骨架（14 个 crate）、两平台 CI、lint 基线；QZSFS 与 QZSBOX 两份字节级 SPEC、威胁模型、测试计划；格式层三条 golden 向量
+- 进行中：阶段 3 QZSBOX（crypto → 流式 seal/open → CLI）
 - 语言与构建：Rust 单 workspace，双挂载后端（WinFsp / FUSE3），GUI 为 egui
-- 平台：Windows 11 22H2+、Arch（参考平台）、Ubuntu 22.04+
+- 平台：Windows 11 22H2+ / Ubuntu Desktop 22.04+ / KDE Plasma 6（Arch），三条平等实现
 - 纪律：单一 profile、语义零降级、未知即拒绝、不自行实现任何密码原语
 
 ## 文档
@@ -38,6 +38,7 @@
 | [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、四张账、泄露面总表、威胁→落点→状态、QZSBOX 来源认证全文 |
 | [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
 | [双系统开发手册](docs/双系统开发.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑、Linux 首次五步 |
+| [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、负向矩阵、篡改矩阵、威胁覆盖、欠账 |
 
 ## 开始
 
@@ -55,7 +56,7 @@
 ## 目录
 
 ```
-docs/                     # 设计文档（字节级 SPEC、威胁模型待 M0 展开）
+docs/                     # 设计文档（两份字节级 SPEC、威胁模型、测试计划）
 crates/                   # 14 个 crate 骨架，按 QZSFS §9 / QZSBOX §9 划分
 .github/workflows/ci.yml  # 两平台空跑：ubuntu-22.04 + windows-2022
 ```
