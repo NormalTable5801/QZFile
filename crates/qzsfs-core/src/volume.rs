@@ -178,6 +178,14 @@ impl Volume {
             .map_err(|_| MountError::Layout("total_blocks 无法推出布局"))?;
         check_layout(&layout, &body)?;
 
+        // 镜像长度必须够：截断的镜像能读出前两块，但后面每一次读都会撞 EOF，
+        // 那不是"卷坏了某一块"，而是整卷不可用——在开卷处一次拒掉（码 6）。
+        let expected = layout.image_blocks * BLOCK_SIZE;
+        let actual = file.metadata()?.len();
+        if actual < expected {
+            return Err(MountError::Format("镜像长度不足，疑似被截断"));
+        }
+
         if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
             return Err(MountError::Layout(
                 "卷标记 needs_recovery，先跑 recover 再挂",

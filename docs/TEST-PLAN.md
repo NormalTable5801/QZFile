@@ -99,6 +99,19 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 **QZSFS**（阶段 4）：对 8 GiB 空卷逐字段翻转——超级块明文头、密钥槽、Meta、Body 各块、位图、inode 表、目录块、journal 帧。每处 1 bit，期望"认证失败"，不允许任何一次"看起来成功"。
 
+**已经落成固定表的八行**（`crates/qzsfs-core/tests/tamper.rs`，L1，每次 `cargo test` 都跑）：
+
+| 篡改位置 | 期望 | 备注 |
+|---|---|---|
+| 数据块 nonce 槽 1 B | `Auth`（3） | nonce 也参与认证链 |
+| 数据块 tag 槽 1 B | `Auth`（3） | |
+| 目录块正文 1 B | `Auth`（3） | 列出目录时炸，开卷不炸 |
+| inode 表页 1 B | `Auth`（3） | 读 inode 时炸 |
+| 块位图页 1 B | `Auth`（3） | `fsck` 不许把它报成"N 个问题" |
+| 两份超级块密文体各 1 B | `Auth`（3） | 不许降级成空卷 |
+| 两份明文头 magic 各 1 B | `Format`（6） | 零密码学就拒 |
+| 镜像截断到 1 MiB | `Format`（6） | 开卷处一次拒；**这条是写这套用例时才补上的检查** |
+
 **QZSBOX**（阶段 3）：
 
 | 篡改 | 期望 |
@@ -173,7 +186,7 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 
 | 威胁 | 覆盖它的用例 | 层 | 状态 |
 |---|---|---|---|
-| T1 单块篡改 | §6 QZSFS 篡改矩阵 | L1/L3 | ⬜ |
+| T1 单块篡改 | §6 QZSFS 篡改矩阵 | L1/L3 | ✅ 八行固定表（nonce/tag/目录/inode/位图/双超级块/magic/截断） |
 | T2 整块替换 | 同上 + AAD 绑位置 | L1/L3 | ⬜ |
 | T3 容量改小 | `capacity_agrees_with_layout` + 篡改矩阵 | L1 | ✅ 头层 |
 | T4 未知版本/位 | `rejects_each_kind_of_tamper`（两 crate） | L1 | ✅ |
