@@ -19,8 +19,8 @@
 | 层 | 内容 | 在哪跑 | 触发 | 现在 |
 |---|---|---|---|---|
 | **L0** | 编译期偏移/尺寸自检（`const assert`） | 两端 | `cargo build` | ✅ 两类 crate 均已布 |
-| **L1** | 单元测试（访问器、拒绝路径、长度算术） | 两端 + CI | `cargo test` | ✅ 46 条（qzsfs 16 + qzsbox 18 + qzsbox-crypto 12） |
-| **L2** | golden 向量（逐字节） | 两端 + CI | `cargo test` | ✅ 3 条（qzsfs 2 + qzsbox 1） |
+| **L1** | 单元测试（访问器、拒绝路径、长度算术、密码学） | 两端 + CI | `cargo test` | ✅ 79 条单测（qzsfs 16 + qzsbox-format 18 + qzsbox-crypto 14 + qzsbox-core 31）+ 8 条 CLI 黑盒 + 7 条向量 |
+| **L2** | golden 向量（逐字节） | 两端 + CI | `cargo test` | ✅ 4 条（qzsfs 2 + qzsbox 明文前缀 1 + 空胶囊整段 1） |
 | **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 抽检 | 手动脚本 | ⬜ 阶段 5–7 |
 | **L4** | 崩溃与故障注入（`kill -9`、断电） | Linux 主 / Windows 仅进程内 | 手动 | ⬜ 阶段 8 |
 | **L5** | 性能基准（fio / 自研） | Linux NVMe | 手动 | ⬜ 阶段 8 |
@@ -56,10 +56,11 @@
 | `qzsfs-format/tests/data/empty-8gib.header.hex` | 空卷明文头 | 1096 B | `571a4364b5f369fac8d54098b36e5bc16f9eebdd43092d09c0d15181705724b3` | 两端重生成，文件不变 |
 | `qzsfs-format/tests/data/empty-64mib.header.hex` | 同上，最小卷 | 1096 B | `300a2c8a646ca21076789a186831e740641dd86ee9533d26303a5b62bee85664` | 同上 |
 | `qzsbox-format/tests/data/empty-capsule.prefix.hex` | 空胶囊 Header+Slot | 176 B | `3e7c720216798dfd78702b766117d948c45d58387270f98c412b63f56a586148` | 同上 |
+| `qzsbox-core/tests/data/empty-capsule.192.hex` | **整段**空胶囊（含 16 B tag） | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | 固定 `file_key`/ephemeral/`wrap_nonce` 重生成，文件不变 |
 
-**还缺两条 golden，各有明确的前置**：
-- QZSFS 整镜像（空卷 8 GiB）→ 需要 `mini-mkfs` 的确定性密钥派生（阶段 4）
-- QZSBOX 整胶囊（192 B，含 16 B tag）→ 需要固定 `file_key` 与固定 ephemeral 私钥（阶段 3）
+**还缺一条 golden**：QZSFS 整镜像（空卷 8 GiB）→ 需要 `mini-mkfs` 的确定性密钥派生（阶段 4）。
+
+QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、ephemeral 私钥、`wrap_nonce`）写在 golden 文件的参数行里，重生成即比对；它同时钉住了 `k_wrap` 的 salt 构造与"空文件 = 一条 0 长度记录"这两条只靠文档说不清的事。
 
 **为什么现在不生成**：这两条都要跑密码学；在没有向量校验之前钉下来的字节，锁住的是"当前实现的错误"，不是"格式"。
 
@@ -191,9 +192,9 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 
 ## 13. 当前欠账（按优先级）
 
-1. **密码学只覆盖到 AEAD 原语**：M1 的 6 组向量已过（X25519 / HKDF ×2 / ChaCha20 / XChaCha / BLAKE3），但"流式 seal/open"这一层（分块顺序、末块标记、长度对账）还没有用例——它属于 M2。
+1. **流式层有单测、没有跨实现证据**：分块顺序、末块标记、长度对账、截断/追加/翻位都有用例（`qzsbox-core` 31 条），但"另一端的实现也这么算"目前只有 192 B 空胶囊这一条 golden 作证——多块 + meta 的跨端比对要等 Windows 侧跑同一条。
 2. **Windows 侧三个 golden 哈希未核**：L6 的"两端一致"目前只有 Linux 一侧的证据。
-3. **两条整卷 golden 未生成**：等 `mini-mkfs`（阶段 4）与固定密钥（阶段 3）。
+3. **QZSFS 整卷 golden 未生成**：等 `mini-mkfs` 的确定性密钥派生（阶段 4）。
 4. **fuzz 未建**：阶段 3 起建 harness，M0 不阻塞。
 5. **性能与崩溃一次都没跑**：不能因为"文档写了 200 次"就当已完成。
 

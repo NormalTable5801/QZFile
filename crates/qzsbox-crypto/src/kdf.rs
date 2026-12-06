@@ -141,6 +141,31 @@ pub fn derive_meta_key(file_key: &Key) -> Key {
     expand_32(file_key.as_bytes(), &[0u8; 32], INFO_META)
 }
 
+/// Argon2id 口令派生（RFC 9106）。
+///
+/// v1 的默认参数是 256 MiB / t=3 / p=4（SPEC §10），但参数由调用方传：
+/// 密钥文件头部把 m/t/p 写进去并纳入 AAD，读端按文件里声明的值重算，
+/// 因此"改低 m_cost 省成本"只会让文件解不开（SPEC §10 末段）。
+pub fn argon2id_key(
+    passphrase: &[u8],
+    salt: &[u8; 32],
+    m_cost: u32,
+    t_cost: u32,
+    p_cost: u32,
+) -> Result<Key, CryptoError> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+
+    let params =
+        Params::new(m_cost, t_cost, p_cost, Some(KEY_LEN)).map_err(|_| CryptoError::Params)?;
+    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+
+    let mut out = [0u8; KEY_LEN];
+    argon
+        .hash_password_into(passphrase, salt, &mut out)
+        .map_err(|_| CryptoError::Params)?;
+    Ok(Key(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

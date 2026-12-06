@@ -1,5 +1,28 @@
-//! seal / open / inspect 流式状态机、keyring、bech32
+//! QZSBOX 核心：把"读一个文件、写一个胶囊"变成单向流式状态机。
 //!
-//! 见 docs/QZSFS-方案设计.md 与 docs/QZSBOX-方案设计.md 的 §9（工程结构）。
+//! 见 docs/QZSBOX-SPEC.md（字节布局与解析顺序）与 docs/ERRORS.md（退出码）。
 //!
-//! 阶段 0 骨架：尚无实现。按 docs/开工计划.md 的顺序，本 crate 在阶段 3 填充。
+//! 分工：本 crate 负责顺序、长度与"读完再落盘"的流程；`qzsbox-crypto` 负责原语；
+//! `qzsbox-cli` 只做参数解析与文件落盘策略。
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod capsule;
+mod error;
+mod keyring;
+mod meta;
+mod pubkey;
+
+pub use capsule::{
+    CapsuleInfo, Identity, OpenSummary, Recipient, SealSecrets, chunk_count, chunk_len,
+    identity_tag, inspect, open, seal, total_len,
+};
+pub use error::BoxError;
+pub use keyring::{
+    AEAD_XCHACHA20, KDF_ARGON2ID, KEY_HEADER_LEN, KEY_MAGIC, KEY_VERSION, KeyFile, MIN_BLOB_LEN,
+    NAME_MAX, Params,
+};
+pub use meta::{KEYS, Meta};
+pub use pubkey::{
+    HRP_ENC, HRP_SIGN, decode_enc, decode_sign, encode_enc, encode_sign, fingerprint,
+};

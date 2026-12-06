@@ -9,3 +9,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
+qzsbox-crypto = { path = "../qzsbox-crypto", version = "0.1.0" }
+x25519-dalek.workspace = true
+blake3.workspace = true
+zeroize.workspace = true
+bech32.workspace = true
+
+[dev-dependencies]
+rand_chacha.workspace = true

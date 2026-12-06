@@ -16,12 +16,14 @@
 
 mod aead;
 mod kdf;
+mod keys;
 
 pub use aead::{AAD_LEN, chunk_aad, chunk_nonce, open, seal};
 pub use kdf::{
-    INFO_CHUNK, INFO_META, INFO_WRAP, Key, derive_chunk_key, derive_meta_key, derive_wrap_key,
-    hkdf_sha256, random_key, x25519_shared,
+    INFO_CHUNK, INFO_META, INFO_WRAP, Key, argon2id_key, derive_chunk_key, derive_meta_key,
+    derive_wrap_key, hkdf_sha256, random_key, x25519_shared,
 };
+pub use keys::{ed25519_public_from_seed, x25519_public_from_secret};
 pub use rand_chacha::rand_core::{CryptoRngCore, RngCore};
 
 /// 对称密钥长度（QZSBOX §13：文件密钥 32 B）。
@@ -44,6 +46,8 @@ pub enum CryptoError {
     AuthFailed,
     /// 待加密消息超出 AEAD 的长度上限（v1 单块 64 KiB，正常路径不可达）。
     LengthOverflow,
+    /// KDF 参数被底层库拒绝（m/t/p 越界）。
+    Params,
 }
 
 impl core::fmt::Display for CryptoError {
@@ -52,6 +56,7 @@ impl core::fmt::Display for CryptoError {
             Self::WeakPublicKey => write!(f, "对端公钥无效（小阶点）"),
             Self::AuthFailed => write!(f, "认证失败：密钥不对或数据被篡改"),
             Self::LengthOverflow => write!(f, "消息超出 AEAD 长度上限"),
+            Self::Params => write!(f, "KDF 参数不合法"),
         }
     }
 }

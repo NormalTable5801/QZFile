@@ -13,3 +13,7 @@ name = "qzsbox"
 path = "src/main.rs"
 
 [dependencies]
+qzsbox-core = { path = "../qzsbox-core", version = "0.1.0" }
+qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
+rand_chacha.workspace = true
+getrandom.workspace = true
