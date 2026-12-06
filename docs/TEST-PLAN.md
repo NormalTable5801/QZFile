@@ -99,6 +99,8 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 已在 QEMU 客户机里真跑通过（Ubuntu 22.04 cloud image、内核 5.15.0-203、`/dev/fuse` + `fuse3` 3.10.5）：两个脚本都是 `exit 0`，卸载后 `fsck` 干净。给脚本加 `QZSFS_BIN_DIR=<目录>` 就用编好的 `mini-mkfs` / `qzsfs` / `qzsfs-fuse`，客户机里不用装 cargo；完整复现步骤见 `docs/双系统开发.md` §8。
 
+**换发行版一致性（L3，已跑）**：Arch rootfs + chroot、rustc 1.98.0 重编，64 MiB 整镜像 BLAKE3 与 Ubuntu 完全相同（`1f6aaabd…43c9`），8 GiB 空卷 golden 也通过。步骤见 `docs/双系统开发.md` §8.2。
+
 ## 6. 篡改矩阵
 
 **QZSFS**（阶段 4）：对 8 GiB 空卷逐字段翻转——超级块明文头、密钥槽、Meta、Body 各块、位图、inode 表、目录块、journal 帧。每处 1 bit，期望"认证失败"，不允许任何一次"看起来成功"。
