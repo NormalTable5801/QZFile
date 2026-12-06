@@ -1,4 +1,5 @@
-//! `qzsfs`：只读命令面（M2）。`info` 不带口令也能跑，`ls` / `cat` / `stat` 要解锁。
+//! `qzsfs`：`info` 不带口令也能跑，`ls` / `cat` / `stat` / `fsck` / `put` 要解锁。
+//! M3 起有写命令 `put`（只建新文件，不覆盖）；没有 `rm`/`mkdir` 之前不假装有。
 //!
 //! 口令只从 `--passphrase-file` 或 `QZSFS_PASSPHRASE` 来，**不走 argv**：
 //! argv 会进 `ps` 与 shell 历史（与 `qzsbox` 同一条纪律）。
@@ -62,6 +63,14 @@ fn run(args: &[String]) -> Result<(), u8> {
             };
             stat(&a.image, require_pass(a.pass)?, path)
         }
+        "put" => {
+            let a = parse_common(&args[1..])?;
+            let (Some(path), Some(local)) = (a.positional.first(), a.positional.get(1)) else {
+                eprintln!("qzsfs put 需要 <卷内路径> <本地文件>");
+                return Err(1);
+            };
+            put(&a.image, require_pass(a.pass)?, path, Path::new(local))
+        }
         "version" | "--version" => {
             println!("qzsfs {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -86,6 +95,7 @@ fn usage() {
   qzsfs cat  <镜像> <路径> [--passphrase-file 文件]
   qzsfs stat <镜像> <路径> [--passphrase-file 文件]
   qzsfs fsck <镜像> [--passphrase-file 文件]     只读扫描，有问题退出码 6
+  qzsfs put  <镜像> <卷内路径> <本地文件> [--passphrase-file 文件]   建新文件（不覆盖）
   qzsfs version | help
 
 口令也可以放环境变量 QZSFS_PASSPHRASE（不设口令参数，免得进 ps 与历史）。"
@@ -323,6 +333,31 @@ fn stat(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
     for e in extents {
         println!("  logic {} → phys {} × {}", e.logic, e.phys, e.len);
     }
+    Ok(())
+}
+
+/// 建新文件。父目录必须是已存在的目录，名字已存在 → 退出码 7。
+fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> {
+    let data = std::fs::read(local).map_err(|e| {
+        eprintln!("读本地文件失败：{e}");
+        2
+    })?;
+    let mut vol = Volume::open_rw(image, &pass).map_err(map_err)?;
+    let (parent_path, name) = match path.rsplit_once('/') {
+        Some((dir, name)) => (if dir.is_empty() { "/" } else { dir }, name),
+        None => ("/", path),
+    };
+    if name.is_empty() {
+        eprintln!("卷内路径缺少文件名");
+        return Err(1);
+    }
+    let parent = vol.resolve(parent_path).map_err(map_err)?;
+    let ino = vol.put_file(parent, name, &data).map_err(|e| {
+        let code = e.exit_code();
+        eprintln!("{e}");
+        code
+    })?;
+    println!("已写入 {path}（inode {ino}，{} 字节）", data.len());
     Ok(())
 }
 

@@ -239,15 +239,12 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         data_start: layout.data_start,
     };
 
-    let epoch = 0u32;
-
     // 1. 租约块（明文全零 = 无租约，但整体加密，免得"全零"本身成为信号）
     let lease = seal_meta(
         &keys.k_meta,
         &derive_nonce(&spec.seed, "nonce:lease"),
         BlockAad {
             block_id: layout.lease_block,
-            epoch,
             class: BlockClass::Lease,
         },
         &[0u8; qzsfs_crypto::META_PLAIN_LEN],
@@ -270,7 +267,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
             &derive_nonce(&spec.seed, &format!("nonce:inode-bitmap:{page}")),
             BlockAad {
                 block_id: block,
-                epoch,
                 class: BlockClass::Meta,
             },
             &payload,
@@ -294,7 +290,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
             &derive_nonce(&spec.seed, &format!("nonce:block-bitmap:{page}")),
             BlockAad {
                 block_id: block,
-                epoch,
                 class: BlockClass::Meta,
             },
             &payload,
@@ -332,7 +327,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
             &derive_nonce(&spec.seed, &format!("nonce:inode-table:{page}")),
             BlockAad {
                 block_id: block,
-                epoch,
                 class: BlockClass::Meta,
             },
             &payload,
@@ -350,7 +344,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     names.push((".".to_string(), ROOT_INODE));
     names.push(("..".to_string(), ROOT_INODE));
     let dir_plain = encode_dir(&keys.k_name, ROOT_INODE, &names)?;
-    write_data_block(&mut img, &keys, 0, &dir_plain, &spec.seed, epoch)?;
+    write_data_block(&mut img, &keys, 0, &dir_plain, &spec.seed)?;
 
     for (i, f) in spec.files.iter().enumerate() {
         let (phys, blocks) = extents[i];
@@ -361,7 +355,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
             if start < f.data.len() {
                 plain[..end - start].copy_from_slice(&f.data[start..end]);
             }
-            write_data_block(&mut img, &keys, phys + b, &plain, &spec.seed, epoch)?;
+            write_data_block(&mut img, &keys, phys + b, &plain, &spec.seed)?;
         }
     }
 
@@ -373,7 +367,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         &derive_nonce(&spec.seed, "nonce:backup-layout"),
         BlockAad {
             block_id: layout.backup_layout_block,
-            epoch,
             class: BlockClass::Meta,
         },
         &backup_plain,
@@ -411,11 +404,9 @@ fn write_data_block(
     index: u64,
     plain: &[u8; BLOCK_SIZE as usize],
     seed: &[u8; 32],
-    epoch: u32,
 ) -> Result<(), MkfsError> {
     let aad = BlockAad {
         block_id: index,
-        epoch,
         class: BlockClass::Data,
     };
     let nonce = derive_nonce(seed, &format!("nonce:data:{index}"));
@@ -475,8 +466,10 @@ fn encode_body(
         root_inode: ROOT_INODE,
         epoch: 0,
         state: 0,
-        journal_head: 0,
-        journal_tail: 0,
+        // head / tail 是"下一条待写帧的 seq"。建卷时 `last_seq = 1`，
+        // 所以第一笔事务从 2 开始——两者必须对齐，否则崩溃恢复会从 0 开始读到空槽。
+        journal_head: 2,
+        journal_tail: 2,
         last_seq: 1,
         write_ops,
         // created_at / last_mounted_at 故意写 0：golden 不能含"当前时间"。
@@ -630,7 +623,6 @@ pub fn read_root_names(path: &Path, spec: &ImageSpec) -> Result<Vec<Vec<u8>>, Mk
         &nonce,
         BlockAad {
             block_id: 0,
-            epoch: 0,
             class: BlockClass::Data,
         },
         &block,
@@ -978,7 +970,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         layout,
         data_start: layout.data_start,
     };
-    let epoch = 0u32;
 
     // 5. 租约
     let lease = seal_meta(
@@ -986,7 +977,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         &derive_nonce(&spec.seed, "nonce:lease"),
         BlockAad {
             block_id: layout.lease_block,
-            epoch,
             class: BlockClass::Lease,
         },
         &[0u8; qzsfs_crypto::META_PLAIN_LEN],
@@ -1024,7 +1014,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
                 &derive_nonce(&spec.seed, &format!("nonce:{tag}:{page}")),
                 BlockAad {
                     block_id: block,
-                    epoch,
                     class: BlockClass::Meta,
                 },
                 &payload,
@@ -1102,7 +1091,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
             &derive_nonce(&spec.seed, &format!("nonce:inode-table:{page}")),
             BlockAad {
                 block_id: block,
-                epoch,
                 class: BlockClass::Meta,
             },
             &payload,
@@ -1112,33 +1100,19 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
 
     // 8. 数据区：目录块 → extent 节点 → 文件块
     for (i, block) in root_blocks.iter().enumerate() {
-        write_data_block(
-            &mut img,
-            &keys,
-            root_phys + i as u64,
-            block,
-            &spec.seed,
-            epoch,
-        )?;
+        write_data_block(&mut img, &keys, root_phys + i as u64, block, &spec.seed)?;
     }
     if root_node != 0 {
         let node = encode_extent_leaf(root_phys, root_blocks.len() as u64);
-        write_data_block(&mut img, &keys, root_node, &node, &spec.seed, epoch)?;
+        write_data_block(&mut img, &keys, root_node, &node, &spec.seed)?;
     }
     for (d, blocks) in dir_blocks.iter().enumerate() {
         for (i, block) in blocks.iter().enumerate() {
-            write_data_block(
-                &mut img,
-                &keys,
-                dir_phys[d] + i as u64,
-                block,
-                &spec.seed,
-                epoch,
-            )?;
+            write_data_block(&mut img, &keys, dir_phys[d] + i as u64, block, &spec.seed)?;
         }
         if dir_nodes[d] != 0 {
             let node = encode_extent_leaf(dir_phys[d], blocks.len() as u64);
-            write_data_block(&mut img, &keys, dir_nodes[d], &node, &spec.seed, epoch)?;
+            write_data_block(&mut img, &keys, dir_nodes[d], &node, &spec.seed)?;
         }
     }
     for (d, dir) in spec.dirs.iter().enumerate() {
@@ -1152,14 +1126,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
                 let end = (start + BLOCK_SIZE as usize).min(file.data.len());
                 let mut plain = [0u8; BLOCK_SIZE as usize];
                 plain[..end - start].copy_from_slice(&file.data[start..end]);
-                write_data_block(
-                    &mut img,
-                    &keys,
-                    file_phys[d][f] + b,
-                    &plain,
-                    &spec.seed,
-                    epoch,
-                )?;
+                write_data_block(&mut img, &keys, file_phys[d][f] + b, &plain, &spec.seed)?;
             }
         }
     }
@@ -1172,7 +1139,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         &derive_nonce(&spec.seed, "nonce:backup-layout"),
         BlockAad {
             block_id: layout.backup_layout_block,
-            epoch,
             class: BlockClass::Meta,
         },
         &backup_plain,

@@ -117,6 +117,33 @@ impl Inode {
         })
     }
 
+    /// 编回 256 B（`parse` 的逆）。写路径用；保留区一律 0。
+    #[must_use]
+    pub fn encode(&self) -> [u8; 256] {
+        let mut out = [0u8; 256];
+        out[0..2].copy_from_slice(&self.mode.to_le_bytes());
+        out[2..4].copy_from_slice(&self.nlink.to_le_bytes());
+        out[4..8].copy_from_slice(&self.uid.to_le_bytes());
+        out[8..12].copy_from_slice(&self.gid.to_le_bytes());
+        out[12..20].copy_from_slice(&self.size.to_le_bytes());
+        // 盘上 `blocks` 是 512 B 单位（§6）。
+        out[20..28].copy_from_slice(&(self.blocks * (BLOCK_SIZE / 512)).to_le_bytes());
+        out[28..36].copy_from_slice(&self.atime.to_le_bytes());
+        out[36..44].copy_from_slice(&self.mtime.to_le_bytes());
+        out[44..52].copy_from_slice(&self.ctime.to_le_bytes());
+        out[52..60].copy_from_slice(&self.crtime.to_le_bytes());
+        out[60..64].copy_from_slice(&self.flags.to_le_bytes());
+        out[64..68].copy_from_slice(&self.generation.to_le_bytes());
+        for (i, e) in self.inline_extents.iter().take(4).enumerate() {
+            let at = 68 + i * 12;
+            out[at..at + 4].copy_from_slice(&e.logic.to_le_bytes());
+            out[at + 4..at + 8].copy_from_slice(&e.phys.to_le_bytes());
+            out[at + 8..at + 12].copy_from_slice(&e.len.to_le_bytes());
+        }
+        out[116..124].copy_from_slice(&self.extent_root.to_le_bytes());
+        out
+    }
+
     /// 目录。
     #[must_use]
     pub fn is_dir(&self) -> bool {

@@ -56,3 +56,34 @@ fn names_and_contents_never_appear_in_the_raw_image() {
 
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
+
+/// M3 写路径也必须"密文序"：经 `put_file` 落盘的名字与内容，同样不许以明文出现。
+#[test]
+fn written_through_put_file_never_appears_in_clear() {
+    let path = scratch("put-scan");
+    let spec = ImageSpec::empty_64mib();
+    build(&path, &spec).unwrap();
+
+    let name = "written-after-mkfs-secret.txt";
+    let body = b"content created by the M3 write path, never in clear";
+    {
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        vol.put_file(0, name, body).unwrap();
+    }
+
+    // 先证明读得出来
+    let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+    let ino = vol.resolve(&format!("/{name}")).unwrap();
+    assert_eq!(vol.read_file(ino).unwrap(), body);
+    drop(vol);
+
+    let mut raw = Vec::new();
+    std::fs::File::open(&path)
+        .unwrap()
+        .read_to_end(&mut raw)
+        .unwrap();
+    assert!(!contains(&raw, name.as_bytes()), "写路径把文件名写成了明文");
+    assert!(!contains(&raw, body), "写路径把内容写成了明文");
+    assert!(contains(&raw, b"QZSFSBIN"));
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}

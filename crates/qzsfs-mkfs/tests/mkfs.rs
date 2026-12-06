@@ -100,7 +100,6 @@ fn builds_64mib_and_every_field_checks_out() {
         &ibm,
         qzsfs_crypto::BlockAad {
             block_id: l.inode_bitmap_start,
-            epoch: 0,
             class: qzsfs_crypto::BlockClass::Meta,
         },
     )
@@ -114,7 +113,6 @@ fn builds_64mib_and_every_field_checks_out() {
         &bbm,
         qzsfs_crypto::BlockAad {
             block_id: l.block_bitmap_start,
-            epoch: 0,
             class: qzsfs_crypto::BlockClass::Meta,
         },
     )

@@ -611,9 +611,11 @@ dependencies = [
 name = "qzsfs-core"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.2.17",
  "hex",
  "qzsfs-crypto",
  "qzsfs-format",
+ "qzsfs-journal",
  "qzsfs-mkfs",
  "zeroize",
 ]

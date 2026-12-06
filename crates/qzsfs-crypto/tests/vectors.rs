@@ -218,7 +218,6 @@ fn data_block_roundtrip_and_tamper() {
     let keys = ImageKeys::derive(&dek, &[9u8; 16]);
     let aad = BlockAad {
         block_id: 42,
-        epoch: 7,
         class: BlockClass::Data,
     };
     let nonce = [3u8; 12];
@@ -240,10 +239,11 @@ fn data_block_roundtrip_and_tamper() {
         Err(QsError::Auth)
     );
 
-    let mut next_epoch = aad;
-    next_epoch.epoch += 1;
+    // AAD 只绑块号与类别：换块号必须解不开（`epoch` 已不在 AAD 里，见 §6.5.1 方案 A）
+    let mut other_block = aad;
+    other_block.block_id += 1;
     assert_eq!(
-        open_data(&keys.k_data, &nonce, next_epoch, &ct, &tag),
+        open_data(&keys.k_data, &nonce, other_block, &ct, &tag),
         Err(QsError::Auth)
     );
 
@@ -261,7 +261,6 @@ fn meta_block_layout_and_roundtrip() {
     let keys = ImageKeys::derive(&dek, &[0u8; 16]);
     let aad = BlockAad {
         block_id: 3,
-        epoch: 1,
         class: BlockClass::Meta,
     };
     let nonce = [0x5au8; 12];

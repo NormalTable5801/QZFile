@@ -198,3 +198,63 @@ fn ls_long_shows_mode_and_size() {
         "size 列应显示 17（\"hello from qzsfs\\n\"）：{hello}"
     );
 }
+
+#[test]
+fn put_then_cat_roundtrip() {
+    let fx = Fixture::new("put");
+    let local = fx.dir.join("upload.bin");
+    std::fs::write(&local, b"written through the CLI\n").unwrap();
+    let (code, out, err) = fx.run_env(
+        &[
+            "put",
+            fx.image.to_str().unwrap(),
+            "/up.txt",
+            local.to_str().unwrap(),
+        ],
+        Some("qzsfs-test"),
+    );
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(String::from_utf8_lossy(&out).contains("inode"));
+
+    let (code, out, err) = fx.run_env(
+        &["cat", fx.image.to_str().unwrap(), "/up.txt"],
+        Some("qzsfs-test"),
+    );
+    assert_eq!(code, 0, "stderr: {err}");
+    assert_eq!(out, b"written through the CLI\n");
+
+    // 再 put 同名：退出码 7（EEXIST），且不破坏原文件
+    let (code, _, err) = fx.run_env(
+        &[
+            "put",
+            fx.image.to_str().unwrap(),
+            "/up.txt",
+            local.to_str().unwrap(),
+        ],
+        Some("qzsfs-test"),
+    );
+    assert_eq!(code, 7, "stderr: {err}");
+    let (code, out, _) = fx.run_env(
+        &["cat", fx.image.to_str().unwrap(), "/up.txt"],
+        Some("qzsfs-test"),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out, b"written through the CLI\n");
+}
+
+#[test]
+fn put_into_missing_dir_is_not_found() {
+    let fx = Fixture::new("put-miss");
+    let local = fx.dir.join("x.bin");
+    std::fs::write(&local, b"x").unwrap();
+    let (code, _, _) = fx.run_env(
+        &[
+            "put",
+            fx.image.to_str().unwrap(),
+            "/nope/x.bin",
+            local.to_str().unwrap(),
+        ],
+        Some("qzsfs-test"),
+    );
+    assert_eq!(code, 1);
+}

@@ -49,6 +49,10 @@ pub enum MountError {
     Layout(&'static str),
     /// 路径不存在。
     NotFound,
+    /// 容量用尽（码 2，`ENOSPC`）。
+    NoSpace,
+    /// 目标已存在（码 7，`EEXIST`）。
+    Exists,
 }
 
 impl MountError {
@@ -61,6 +65,8 @@ impl MountError {
             Self::Unlock => 5,
             Self::Auth => 3,
             Self::NotFound => 1,
+            Self::NoSpace => 2,
+            Self::Exists => 7,
         }
     }
 }
@@ -74,6 +80,8 @@ impl core::fmt::Display for MountError {
             Self::Auth => write!(f, "认证失败：数据被篡改"),
             Self::Layout(m) => write!(f, "布局不一致：{m}"),
             Self::NotFound => write!(f, "路径不存在"),
+            Self::NoSpace => write!(f, "容量用尽：卷内可用空间不足"),
+            Self::Exists => write!(f, "目标已存在"),
         }
     }
 }
@@ -97,10 +105,14 @@ impl From<qzsfs_crypto::QsError> for MountError {
     }
 }
 
-/// 打开后的只读卷。
+/// 打开后的卷。读路径只读，写路径见 `write.rs`。
 #[derive(Debug)]
 pub struct Volume {
-    file: File,
+    pub(crate) file: File,
+    /// 胜出超级块的原始 4096 B（写回时要保留密钥槽，只改 seq / nonce / 体）。
+    pub(crate) sb_raw: [u8; BLOCK_SIZE as usize],
+    /// 是否以读写方式打开。
+    pub(crate) writable: bool,
     /// 布局（由明文头的 `total_blocks` 反推，已与体逐字段比对过）。
     pub layout: Layout,
     /// 胜出超级块的体。
@@ -109,7 +121,7 @@ pub struct Volume {
     pub seq: u64,
     /// 镜像 uuid。
     pub image_uuid: [u8; 16],
-    keys: ImageKeys,
+    pub(crate) keys: ImageKeys,
 }
 
 impl Volume {
@@ -117,7 +129,29 @@ impl Volume {
     ///
     /// `passphrase` 先试 A 的槽、再试 B 的槽；8 个槽里只要有一个解得开就用它。
     pub fn open(path: impl AsRef<Path>, passphrase: &[u8]) -> Result<Self, MountError> {
-        let mut file = File::open(path)?;
+        Self::open_inner(path, passphrase, false, false)
+    }
+
+    /// 读写打开。脏卷（`state` 有 `needs_recovery` 或 `journal_head != journal_tail`）拒开，
+    /// 必须先 `Volume::recover`。
+    pub fn open_rw(path: impl AsRef<Path>, passphrase: &[u8]) -> Result<Self, MountError> {
+        Self::open_inner(path, passphrase, true, false)
+    }
+
+    pub(crate) fn open_inner(
+        path: impl AsRef<Path>,
+        passphrase: &[u8],
+        writable: bool,
+        allow_dirty: bool,
+    ) -> Result<Self, MountError> {
+        let mut file = if writable {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)?
+        } else {
+            File::open(path)?
+        };
         let sb_a = read_block_raw(&mut file, 0)?;
         let sb_b = read_block_raw(&mut file, 1)?;
 
@@ -151,7 +185,7 @@ impl Volume {
 
         let keys = ImageKeys::derive(&dek, &uuid);
 
-        let mut candidates: Vec<(u64, SuperblockBody, u64)> = Vec::new();
+        let mut candidates: Vec<(u64, SuperblockBody, u64, u64)> = Vec::new();
         for (block, header) in [(0u64, ha.as_ref()), (1u64, hb.as_ref())] {
             let Some(h) = header else { continue };
             let raw = if block == 0 { &sb_a } else { &sb_b };
@@ -165,13 +199,14 @@ impl Volume {
                     qzsfs_format::BodyError::BadLabel => "超级块体卷标不合法",
                 })
             })?;
-            candidates.push((seq, body, h.total_blocks()));
+            candidates.push((seq, body, h.total_blocks(), block));
         }
         if candidates.is_empty() {
             return Err(MountError::Auth);
         }
         candidates.sort_by_key(|c| c.0);
-        let (seq, body, header_total_blocks) = candidates.pop().ok_or(MountError::Auth)?;
+        let (seq, body, header_total_blocks, sb_block) =
+            candidates.pop().ok_or(MountError::Auth)?;
 
         // 布局算术比对：体里每个区域都必须等于 §2 的公式算出来的值。
         let layout = Layout::from_total_blocks(header_total_blocks)
@@ -186,19 +221,26 @@ impl Volume {
             return Err(MountError::Format("镜像长度不足，疑似被截断"));
         }
 
-        if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
-            return Err(MountError::Layout(
-                "卷标记 needs_recovery，先跑 recover 再挂",
-            ));
+        if !allow_dirty {
+            if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
+                return Err(MountError::Layout(
+                    "卷标记 needs_recovery，先跑 recover 再挂",
+                ));
+            }
+            if body.journal_head != body.journal_tail {
+                return Err(MountError::Layout(
+                    "journal 未清空（head≠tail），先跑 recover",
+                ));
+            }
         }
-        if body.journal_head != body.journal_tail {
-            return Err(MountError::Layout(
-                "journal 未清空（head≠tail），先跑 recover",
-            ));
-        }
+
+        // 记下胜出那一块的原始字节：写回时保留密钥槽与 uuid，只改 seq / nonce / 体。
+        let sb_raw = if sb_block == 0 { sb_a } else { sb_b };
 
         Ok(Self {
             file,
+            sb_raw,
+            writable,
             layout,
             body,
             seq,
@@ -220,7 +262,6 @@ impl Volume {
         let raw = self.read_block(block)?;
         let aad = BlockAad {
             block_id: block,
-            epoch: self.body.epoch,
             class,
         };
         Ok(open_meta(&self.keys.k_meta, &raw, aad)?)
@@ -242,7 +283,6 @@ impl Volume {
 
         let aad = BlockAad {
             block_id: index,
-            epoch: self.body.epoch,
             class: BlockClass::Data,
         };
         Ok(open_data(&self.keys.k_data, &nonce, aad, &ct, &tag)?)

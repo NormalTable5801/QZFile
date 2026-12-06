@@ -11,12 +11,14 @@ mod dir;
 mod fsck;
 mod inode;
 mod volume;
+mod write;
 
 pub use dir::DirEntry;
 pub use fsck::{Issue, Report as FsckReport};
 pub use inode::{Extent, Inode};
 pub use qzsfs_format::SuperblockBody;
 pub use volume::{MountError, StatFs, Volume};
+pub use write::MODE_FILE;
 
 /// 目录项查找键：`BLAKE3(SIV(fold(name)))[0..16]`（SPEC §7.1）。
 pub use qzsfs_crypto::dir_key;

@@ -11,7 +11,9 @@ workspace = true
 [dependencies]
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+qzsfs-journal = { path = "../qzsfs-journal", version = "0.1.0" }
 zeroize.workspace = true
+getrandom = "0.2"
 
 [dev-dependencies]
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
