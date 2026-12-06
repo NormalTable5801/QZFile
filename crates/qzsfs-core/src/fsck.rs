@@ -50,10 +50,18 @@ impl Volume {
     /// 全卷只读扫描。卷本身不可读（结构错 / 认证失败）时返回 `Err`。
     pub fn fsck(&mut self) -> Result<Report, MountError> {
         let mut report = Report::default();
-        let inode_bits =
-            self.read_bitmap(self.body.inode_bitmap_start, self.body.inode_bitmap_blocks)?;
-        let block_bits =
-            self.read_bitmap(self.body.block_bitmap_start, self.body.block_bitmap_blocks)?;
+        // 写端只加密"用到的位数"所需的那几页（空卷就是 1 页），尾部是稀疏洞；
+        // 读端按同一条算术取页数，否则会读到从未写过的块而报认证失败。
+        let inodes_used = self.body.inode_count - self.body.free_inodes;
+        let blocks_used = (self.body.total_blocks - self.body.data_start) - self.body.free_blocks;
+        let inode_pages = inodes_used
+            .div_ceil(4068 * 8)
+            .min(self.body.inode_bitmap_blocks);
+        let block_pages = blocks_used
+            .div_ceil(4068 * 8)
+            .min(self.body.block_bitmap_blocks);
+        let inode_bits = self.read_bitmap(self.body.inode_bitmap_start, inode_pages)?;
+        let block_bits = self.read_bitmap(self.body.block_bitmap_start, block_pages)?;
         report.bitmap_inodes_set = count_bits(&inode_bits);
         report.bitmap_blocks_set = count_bits(&block_bits);
 
@@ -83,17 +91,35 @@ impl Volume {
         // 逐个 inode：解出来、数块、查块归属
         let mut inodes: BTreeMap<u64, Inode> = BTreeMap::new();
         let mut owners: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut page: Option<(u64, [u8; qzsfs_crypto::META_PLAIN_LEN])> = None;
         for ino in 0..inode_count {
             if !bit_set(&inode_bits, ino) {
                 continue;
             }
-            let node = match self.read_inode(ino) {
-                Ok(n) => n,
+            // 一页 15 个 inode，整页只解一次（10 万文件时这是 15 倍的差别）。
+            let page_no = ino / 15;
+            if page.as_ref().map(|(p, _)| *p) != Some(page_no) {
+                let plain = match self
+                    .read_meta_block(self.body.inode_table_start + page_no, BlockClass::Meta)
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        report.push(
+                            "inode-page-unreadable",
+                            format!("inode 表页 {page_no} 读不出：{e}"),
+                        );
+                        continue;
+                    }
+                };
+                page = Some((page_no, plain));
+            }
+            let slot = (ino % 15) as usize;
+            let raw = page.as_ref().map(|(_, p)| &p[slot * 256..slot * 256 + 256]);
+            let node = match raw.map(Inode::parse).transpose() {
+                Ok(Some(n)) => n,
+                Ok(None) => continue,
                 Err(e) => {
-                    report.push(
-                        "inode-unreadable",
-                        format!("inode {ino} 位图置位但读不出：{e}"),
-                    );
+                    report.push("inode-unreadable", format!("inode {ino} 解不出：{e}"));
                     continue;
                 }
             };
@@ -104,6 +130,36 @@ impl Volume {
                 report.symlinks += 1;
             } else {
                 report.files += 1;
+            }
+            // extent 节点本身也占数据区块位，但没有 inode 的 extent 指它——
+            // 要单独记成"已归属"，否则会被当成泄漏。
+            if node.extent_root != 0 {
+                let mut nodes = Vec::new();
+                match collect_nodes(self, node.extent_root, 0, &mut nodes) {
+                    Ok(()) => {
+                        for n in nodes {
+                            report.data_blocks_owned += 1;
+                            if !bit_set(&block_bits, n) {
+                                report.push(
+                                    "node-not-in-bitmap",
+                                    format!("extent 节点块 {n} 未置位"),
+                                );
+                            }
+                            // owners 的键是**绝对块号**（与 extent 循环一致），节点拿到的是数据区序号。
+                            let abs = self.body.data_start + n;
+                            if let Some(prev) = owners.insert(abs, ino) {
+                                report.push(
+                                    "block-double-owned",
+                                    format!("extent 节点块 {n} 同时被 inode {prev} 与 {ino} 占用"),
+                                );
+                            }
+                        }
+                    }
+                    Err(e) => report.push(
+                        "extent-node-unreadable",
+                        format!("inode {ino} 的 extent 节点读不出：{e}"),
+                    ),
+                }
             }
             let extents = match self.collect_extents(&node) {
                 Ok(e) => e,
@@ -242,6 +298,36 @@ impl Volume {
         }
         Ok(out)
     }
+}
+
+fn collect_nodes(
+    vol: &mut Volume,
+    phys: u64,
+    depth: u8,
+    out: &mut Vec<u64>,
+) -> Result<(), MountError> {
+    if depth > 8 {
+        return Err(MountError::Format("extent 树过深"));
+    }
+    out.push(phys);
+    let block = vol.read_data_block(phys)?;
+    if block[0] == 0 {
+        return Ok(());
+    }
+    let count = u16::from_le_bytes([block[2], block[3]]) as usize;
+    if count > 255 {
+        return Err(MountError::Format("extent 节点 count 越界"));
+    }
+    for i in 0..count {
+        let at = 16 + i * 16;
+        let child = u64::from_le_bytes(
+            block[at + 4..at + 12]
+                .try_into()
+                .map_err(|_| MountError::Format("extent 节点条目截断"))?,
+        );
+        collect_nodes(vol, child, depth + 1, out)?;
+    }
+    Ok(())
 }
 
 fn bit_set(bits: &[u8], i: u64) -> bool {

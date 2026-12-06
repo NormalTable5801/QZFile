@@ -49,6 +49,8 @@ pub struct ImageSpec {
     pub label: String,
     /// 根目录下的测试文件（按顺序分配数据块，确定性）。
     pub files: Vec<TestFile>,
+    /// 根目录下的子目录（`many_files` 用；与 `files` 互斥）。
+    pub dirs: Vec<TestDir>,
 }
 
 /// 建卷时写进根目录的一个文件。内容按 4096 对齐铺在连续块上（一个 inline extent 覆盖）。
@@ -84,6 +86,7 @@ impl ImageSpec {
             passphrase: b"qzsfs-test".to_vec(),
             label: "qzsfs-empty-8gib".to_string(),
             files: Vec::new(),
+            dirs: Vec::new(),
         }
     }
 
@@ -170,6 +173,9 @@ fn derive_nonce(seed: &[u8; 32], label: &str) -> [u8; 12] {
 ///
 /// 分配顺序是确定的：数据区序号 0 归根目录，之后按 `spec.files` 顺序连续铺。
 pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
+    if !spec.dirs.is_empty() {
+        return build_tree(path, spec);
+    }
     if spec.label.len() > 64 {
         return Err(MkfsError::LabelTooLong);
     }
@@ -646,4 +652,553 @@ pub fn read_root_names(path: &Path, spec: &ImageSpec) -> Result<Vec<Vec<u8>>, Mk
         cursor += 28 + padded;
     }
     Ok(names)
+}
+
+// ————————————————————————————————————————————————————————————————
+// 大规模树：多目录、多块目录、extent 节点（M2 的 10 万文件验收用）
+// ————————————————————————————————————————————————————————————————
+
+/// 根目录下的一个子目录（只支持一层，够 10 万文件用）。
+#[derive(Debug, Clone)]
+pub struct TestDir {
+    /// 目录名。
+    pub name: String,
+    /// 目录里的文件。
+    pub files: Vec<TestFile>,
+}
+
+impl TestDir {
+    /// 用 `f0000.txt` 这类确定性名字铺 `n` 个文件；每 50 个里有一个带内容，
+    /// 其余是 0 字节——10 万文件不必真写 10 万块。
+    #[must_use]
+    pub fn with_files(name: impl Into<String>, n: usize) -> Self {
+        let files = (0..n)
+            .map(|i| {
+                let data = if i % 50 == 0 {
+                    format!("file {i}\n").into_bytes()
+                } else {
+                    Vec::new()
+                };
+                TestFile::new(format!("f{i:04}.txt"), data)
+            })
+            .collect();
+        Self {
+            name: name.into(),
+            files,
+        }
+    }
+}
+
+impl ImageSpec {
+    /// 8 GiB、`dirs` 个目录 × 每个 `per_dir` 个文件。
+    #[must_use]
+    pub fn many_files(dirs: usize, per_dir: usize) -> Self {
+        Self {
+            dirs: (0..dirs)
+                .map(|i| TestDir::with_files(format!("d{i:04}"), per_dir))
+                .collect(),
+            ..Self::empty_8gib()
+        }
+    }
+}
+
+/// 一条目录项的字节数：16 键 + 8 inode + 1 长度 + 3 保留 + 密文补齐到 16 的倍数。
+fn entry_len(name_len: usize) -> usize {
+    28 + (name_len.max(16) + 16).div_ceil(16) * 16
+}
+
+fn dir_aad(parent: u64, generation: u32) -> [u8; 12] {
+    let mut aad = [0u8; 12];
+    aad[..8].copy_from_slice(&parent.to_le_bytes());
+    aad[8..].copy_from_slice(&generation.to_le_bytes());
+    aad
+}
+
+/// 一个目录项（16 B 键 + 定长行），按 key 排序时才比得动。
+fn dir_row(
+    k_name: &Key,
+    parent: u64,
+    generation: u32,
+    name: &str,
+    ino: u64,
+) -> Result<([u8; 16], Vec<u8>), MkfsError> {
+    let aad = dir_aad(parent, generation);
+    let key = dir_key(k_name, &aad, name.as_bytes())?;
+    let ct = seal_name(k_name, &aad, name.as_bytes())?;
+    let mut row = Vec::with_capacity(entry_len(name.len()));
+    row.extend_from_slice(&key);
+    row.extend_from_slice(&ino.to_le_bytes());
+    row.push(u8::try_from(name.len()).map_err(|_| MkfsError::LabelTooLong)?);
+    row.extend_from_slice(&[0u8; 3]);
+    row.extend_from_slice(&ct);
+    row.resize(entry_len(name.len()), 0);
+    Ok((key, row))
+}
+
+/// 按 key 升序装块；每块都带自己的 24 B 头。返回每块的明文。
+fn pack_dir(
+    parent: u64,
+    generation: u32,
+    mut rows: Vec<([u8; 16], Vec<u8>)>,
+) -> Result<Vec<[u8; BLOCK_SIZE as usize]>, MkfsError> {
+    rows.sort_by_key(|r| r.0);
+    let mut blocks = Vec::new();
+    let mut cur = [0u8; BLOCK_SIZE as usize];
+    let mut cursor = 24usize;
+    let mut count = 0u32;
+    for (_, row) in rows {
+        if cursor + row.len() > BLOCK_SIZE as usize && count > 0 {
+            finish_dir_block(&mut cur, count, cursor as u32, parent, generation);
+            blocks.push(cur);
+            cur = [0u8; BLOCK_SIZE as usize];
+            cursor = 24;
+            count = 0;
+        }
+        if 24 + row.len() > BLOCK_SIZE as usize {
+            return Err(MkfsError::LabelTooLong); // 单条就装不进一块
+        }
+        cur[cursor..cursor + row.len()].copy_from_slice(&row);
+        cursor += row.len();
+        count += 1;
+    }
+    finish_dir_block(&mut cur, count, cursor as u32, parent, generation);
+    blocks.push(cur);
+    Ok(blocks)
+}
+
+fn finish_dir_block(
+    block: &mut [u8; BLOCK_SIZE as usize],
+    count: u32,
+    used: u32,
+    parent: u64,
+    generation: u32,
+) {
+    block[0] = 0; // level = 叶
+    block[4..8].copy_from_slice(&count.to_le_bytes());
+    block[8..12].copy_from_slice(&used.to_le_bytes());
+    block[12..20].copy_from_slice(&parent.to_le_bytes());
+    block[20..24].copy_from_slice(&generation.to_le_bytes());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_inode(
+    mode: u16,
+    nlink: u16,
+    size: u64,
+    blocks: u64,
+    extents: &[(u64, u64)],
+    extent_root: u64,
+) -> [u8; 256] {
+    let mut i = [0u8; 256];
+    i[0..2].copy_from_slice(&mode.to_le_bytes());
+    i[2..4].copy_from_slice(&nlink.to_le_bytes());
+    i[12..20].copy_from_slice(&size.to_le_bytes());
+    i[20..28].copy_from_slice(&(blocks * (BLOCK_SIZE / 512)).to_le_bytes());
+    i[64..68].copy_from_slice(&1u32.to_le_bytes()); // generation
+    for (n, (phys, len)) in extents.iter().take(4).enumerate() {
+        let at = 68 + n * 12;
+        i[at + 4..at + 8].copy_from_slice(&u32::try_from(*phys).unwrap_or(0).to_le_bytes());
+        i[at + 8..at + 12].copy_from_slice(&u32::try_from(*len).unwrap_or(0).to_le_bytes());
+    }
+    i[116..124].copy_from_slice(&extent_root.to_le_bytes());
+    i
+}
+
+/// 一层 extent 叶节点：一条 `(logic 0, phys, len)` 覆盖整段连续块。
+fn encode_extent_leaf(phys: u64, len: u64) -> [u8; BLOCK_SIZE as usize] {
+    let mut b = [0u8; BLOCK_SIZE as usize];
+    b[0] = 0;
+    b[2..4].copy_from_slice(&1u16.to_le_bytes());
+    b[16..20].copy_from_slice(&0u32.to_le_bytes());
+    b[20..24].copy_from_slice(&u32::try_from(phys).unwrap_or(0).to_le_bytes());
+    b[24..28].copy_from_slice(&u32::try_from(len).unwrap_or(0).to_le_bytes());
+    b
+}
+
+/// 多目录卷的建卷路径。
+pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
+    if spec.label.len() > 64 {
+        return Err(MkfsError::LabelTooLong);
+    }
+    if !spec.files.is_empty() {
+        return Err(MkfsError::LabelTooLong); // 两种模式不混用
+    }
+    let layout = Layout::from_total_blocks(spec.total_blocks).map_err(MkfsError::Layout)?;
+
+    let dek = Key::from_bytes(derive(&spec.seed, "dek"));
+    let salt = derive(&spec.seed, "salt");
+    let uuid_full = derive(&spec.seed, "uuid");
+    let mut image_uuid = [0u8; 16];
+    image_uuid.copy_from_slice(&uuid_full[..16]);
+    let keys = ImageKeys::derive(&dek, &image_uuid);
+    let slot = seal_slot(&dek, &spec.passphrase, &salt, SlotParams::TEST)?;
+
+    // 1. inode 编号：0 根，1..=D 目录，其后按目录顺序铺文件
+    let dir_count = spec.dirs.len() as u64;
+    let file_count: u64 = spec.dirs.iter().map(|d| d.files.len() as u64).sum();
+    let inodes_used = 1 + dir_count + file_count;
+    if inodes_used > layout.inode_count {
+        return Err(MkfsError::Layout(qzsfs_format::LayoutError::Overflow));
+    }
+    let mut next_ino = 1u64;
+    let dir_inos: Vec<u64> = (0..dir_count)
+        .map(|_| {
+            let i = next_ino;
+            next_ino += 1;
+            i
+        })
+        .collect();
+    let file_inos: Vec<Vec<u64>> = spec
+        .dirs
+        .iter()
+        .map(|d| {
+            (0..d.files.len() as u64)
+                .map(|_| {
+                    let i = next_ino;
+                    next_ino += 1;
+                    i
+                })
+                .collect()
+        })
+        .collect();
+
+    // 2. 目录行与分块
+    let generation = 0u32;
+    let mut root_rows = vec![
+        dir_row(&keys.k_name, ROOT_INODE, generation, ".", ROOT_INODE)?,
+        dir_row(&keys.k_name, ROOT_INODE, generation, "..", ROOT_INODE)?,
+    ];
+    for (d, dir) in spec.dirs.iter().enumerate() {
+        root_rows.push(dir_row(
+            &keys.k_name,
+            ROOT_INODE,
+            generation,
+            &dir.name,
+            dir_inos[d],
+        )?);
+    }
+    let root_blocks = pack_dir(ROOT_INODE, generation, root_rows)?;
+
+    let mut dir_blocks: Vec<Vec<[u8; BLOCK_SIZE as usize]>> = Vec::new();
+    for (d, dir) in spec.dirs.iter().enumerate() {
+        let ino = dir_inos[d];
+        let mut rows = vec![
+            dir_row(&keys.k_name, ino, generation, ".", ino)?,
+            dir_row(&keys.k_name, ino, generation, "..", ROOT_INODE)?,
+        ];
+        for (f, file) in dir.files.iter().enumerate() {
+            rows.push(dir_row(
+                &keys.k_name,
+                ino,
+                generation,
+                &file.name,
+                file_inos[d][f],
+            )?);
+        }
+        dir_blocks.push(pack_dir(ino, generation, rows)?);
+    }
+
+    // 3. 数据区排布：根目录块 → 根 extent 节点 → 各目录块 → 目录 extent 节点 → 文件块
+    let mut cursor = 0u64;
+    let root_phys = cursor;
+    cursor += root_blocks.len() as u64;
+    let root_node = if root_blocks.len() > 4 {
+        let n = cursor;
+        cursor += 1;
+        n
+    } else {
+        0
+    };
+    let dir_phys: Vec<u64> = dir_blocks
+        .iter()
+        .map(|b| {
+            let p = cursor;
+            cursor += b.len() as u64;
+            p
+        })
+        .collect();
+    let dir_nodes: Vec<u64> = dir_blocks
+        .iter()
+        .map(|b| {
+            if b.len() > 4 {
+                let n = cursor;
+                cursor += 1;
+                n
+            } else {
+                0
+            }
+        })
+        .collect();
+
+    // 文件块：只有带内容的文件才占块
+    let mut file_phys: Vec<Vec<u64>> = Vec::new();
+    for dir in &spec.dirs {
+        let mut v = Vec::new();
+        for f in &dir.files {
+            if f.data.is_empty() {
+                v.push(0);
+            } else {
+                let p = cursor;
+                cursor += (f.data.len() as u64).div_ceil(BLOCK_SIZE);
+                v.push(p);
+            }
+        }
+        file_phys.push(v);
+    }
+    let used_data_blocks = cursor;
+    if used_data_blocks > layout.total_blocks {
+        return Err(MkfsError::Layout(qzsfs_format::LayoutError::Overflow));
+    }
+
+    // 4. 记账
+    let inode_table_pages = inodes_used.div_ceil(15);
+    let inode_bitmap_pages = inodes_used.div_ceil(4068 * 8);
+    let block_bitmap_pages = used_data_blocks.div_ceil(4068 * 8);
+    let write_ops =
+        1 + inode_bitmap_pages + block_bitmap_pages + inode_table_pages + used_data_blocks + 1 + 2;
+
+    let body = encode_body(
+        &layout,
+        &spec.label,
+        write_ops,
+        layout.total_blocks - layout.data_start - used_data_blocks,
+        layout.inode_count - inodes_used,
+    )?;
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    file.set_len(layout.image_bytes())?;
+    let mut img = Image {
+        out: BufWriter::new(file),
+        written: 0,
+        layout,
+        data_start: layout.data_start,
+    };
+    let epoch = 0u32;
+
+    // 5. 租约
+    let lease = seal_meta(
+        &keys.k_meta,
+        &derive_nonce(&spec.seed, "nonce:lease"),
+        BlockAad {
+            block_id: layout.lease_block,
+            epoch,
+            class: BlockClass::Lease,
+        },
+        &[0u8; qzsfs_crypto::META_PLAIN_LEN],
+    )?;
+    img.put(layout.lease_block, &lease)?;
+
+    // 6. 两张位图：按页填，末页补零
+    for (start, pages, used, tag) in [
+        (
+            layout.inode_bitmap_start,
+            inode_bitmap_pages,
+            inodes_used,
+            "inode-bitmap",
+        ),
+        (
+            layout.block_bitmap_start,
+            block_bitmap_pages,
+            used_data_blocks,
+            "block-bitmap",
+        ),
+    ] {
+        for page in 0..pages {
+            let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+            let base = page * 4068 * 8;
+            for bit in 0..4068 * 8 {
+                let i = base + bit;
+                if i >= used {
+                    break;
+                }
+                payload[(bit / 8) as usize] |= 1 << (bit % 8);
+            }
+            let block = start + page;
+            let sealed = seal_meta(
+                &keys.k_meta,
+                &derive_nonce(&spec.seed, &format!("nonce:{tag}:{page}")),
+                BlockAad {
+                    block_id: block,
+                    epoch,
+                    class: BlockClass::Meta,
+                },
+                &payload,
+            )?;
+            img.put(block, &sealed)?;
+        }
+    }
+
+    // 7. inode 表
+    let mut raw_inodes: Vec<[u8; 256]> = Vec::with_capacity(inodes_used as usize);
+    let root_ext: Vec<(u64, u64)> = if root_node == 0 {
+        vec![(root_phys, root_blocks.len() as u64)]
+    } else {
+        Vec::new()
+    };
+    raw_inodes.push(encode_inode(
+        0o40_755,
+        u16::try_from(2 + dir_count).unwrap_or(u16::MAX),
+        (root_blocks.len() as u64) * BLOCK_SIZE,
+        root_blocks.len() as u64,
+        &root_ext,
+        root_node,
+    ));
+    // 编号口径：先全部目录（1..=D），再按目录顺序铺文件——与上面的分配顺序一致。
+    for (d, _dir) in spec.dirs.iter().enumerate() {
+        let b = dir_blocks[d].len() as u64;
+        // 超过 4 块就只走 extent 树：inline 与根同时非空会让读端算两遍。
+        let ext: Vec<(u64, u64)> = if dir_nodes[d] == 0 {
+            vec![(dir_phys[d], b)]
+        } else {
+            Vec::new()
+        };
+        raw_inodes.push(encode_inode(
+            0o40_755,
+            2,
+            b * BLOCK_SIZE,
+            b,
+            &ext,
+            dir_nodes[d],
+        ));
+    }
+    for (d, dir) in spec.dirs.iter().enumerate() {
+        for (f, file) in dir.files.iter().enumerate() {
+            let blocks = (file.data.len() as u64).div_ceil(BLOCK_SIZE);
+            let ext: Vec<(u64, u64)> = if blocks == 0 {
+                Vec::new()
+            } else {
+                vec![(file_phys[d][f], blocks)]
+            };
+            raw_inodes.push(encode_inode(
+                file.mode,
+                1,
+                file.data.len() as u64,
+                blocks,
+                &ext,
+                0,
+            ));
+        }
+    }
+    debug_assert_eq!(raw_inodes.len() as u64, inodes_used);
+
+    for page in 0..inode_table_pages {
+        let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+        for slot in 0..15u64 {
+            let ino = page * 15 + slot;
+            if ino >= inodes_used {
+                break;
+            }
+            let at = (slot as usize) * 256;
+            payload[at..at + 256].copy_from_slice(&raw_inodes[ino as usize]);
+        }
+        let block = layout.inode_table_start + page;
+        let sealed = seal_meta(
+            &keys.k_meta,
+            &derive_nonce(&spec.seed, &format!("nonce:inode-table:{page}")),
+            BlockAad {
+                block_id: block,
+                epoch,
+                class: BlockClass::Meta,
+            },
+            &payload,
+        )?;
+        img.put(block, &sealed)?;
+    }
+
+    // 8. 数据区：目录块 → extent 节点 → 文件块
+    for (i, block) in root_blocks.iter().enumerate() {
+        write_data_block(
+            &mut img,
+            &keys,
+            root_phys + i as u64,
+            block,
+            &spec.seed,
+            epoch,
+        )?;
+    }
+    if root_node != 0 {
+        let node = encode_extent_leaf(root_phys, root_blocks.len() as u64);
+        write_data_block(&mut img, &keys, root_node, &node, &spec.seed, epoch)?;
+    }
+    for (d, blocks) in dir_blocks.iter().enumerate() {
+        for (i, block) in blocks.iter().enumerate() {
+            write_data_block(
+                &mut img,
+                &keys,
+                dir_phys[d] + i as u64,
+                block,
+                &spec.seed,
+                epoch,
+            )?;
+        }
+        if dir_nodes[d] != 0 {
+            let node = encode_extent_leaf(dir_phys[d], blocks.len() as u64);
+            write_data_block(&mut img, &keys, dir_nodes[d], &node, &spec.seed, epoch)?;
+        }
+    }
+    for (d, dir) in spec.dirs.iter().enumerate() {
+        for (f, file) in dir.files.iter().enumerate() {
+            if file.data.is_empty() {
+                continue;
+            }
+            let blocks = (file.data.len() as u64).div_ceil(BLOCK_SIZE);
+            for b in 0..blocks {
+                let start = (b as usize) * BLOCK_SIZE as usize;
+                let end = (start + BLOCK_SIZE as usize).min(file.data.len());
+                let mut plain = [0u8; BLOCK_SIZE as usize];
+                plain[..end - start].copy_from_slice(&file.data[start..end]);
+                write_data_block(
+                    &mut img,
+                    &keys,
+                    file_phys[d][f] + b,
+                    &plain,
+                    &spec.seed,
+                    epoch,
+                )?;
+            }
+        }
+    }
+
+    // 9. 备份布局 + 两份超级块
+    let mut backup_plain = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+    backup_plain[..BODY_PLAIN].copy_from_slice(&body);
+    let backup = seal_meta(
+        &keys.k_meta,
+        &derive_nonce(&spec.seed, "nonce:backup-layout"),
+        BlockAad {
+            block_id: layout.backup_layout_block,
+            epoch,
+            class: BlockClass::Meta,
+        },
+        &backup_plain,
+    )?;
+    img.put(layout.backup_layout_block, &backup)?;
+
+    for (block_no, seq, tag) in [(layout.sb_a, 1u64, "sb-a"), (layout.sb_b, 0u64, "sb-b")] {
+        let nonce = derive_nonce(&spec.seed, &format!("nonce:{tag}"));
+        let mut header = HeaderDraft {
+            image_uuid,
+            total_blocks: layout.total_blocks,
+            sb_seq: seq,
+            sb_nonce: nonce,
+        }
+        .encode();
+        header[off::KEY_SLOTS..off::KEY_SLOTS + 128].copy_from_slice(&slot);
+        let sb = seal_superblock(&keys.k_meta, &header, &body)?;
+        img.put(block_no, &sb)?;
+    }
+
+    let img = img.finish()?;
+    Ok(ImageReport {
+        layout,
+        image_bytes: layout.image_bytes(),
+        write_ops,
+        image_uuid,
+        blocks_written: img.written,
+    })
 }
