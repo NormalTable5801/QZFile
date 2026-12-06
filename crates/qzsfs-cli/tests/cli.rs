@@ -178,3 +178,23 @@ fn fsck_requires_passphrase() {
     assert_eq!(code, 1);
     assert!(err.contains("要解锁"));
 }
+
+#[test]
+fn ls_long_shows_mode_and_size() {
+    let fx = Fixture::new("ls-l");
+    let (code, out, err) = fx.run_env(
+        &["ls", fx.image.to_str().unwrap(), "-l"],
+        Some("qzsfs-test"),
+    );
+    assert_eq!(code, 0, "stderr: {err}");
+    let out = String::from_utf8(out).unwrap();
+    let hello = out
+        .lines()
+        .find(|l| l.ends_with(" hello.txt"))
+        .expect("长格式里应有 hello.txt");
+    assert!(hello.starts_with("-644"), "实际：{hello}");
+    assert!(
+        hello.contains(" 17 "),
+        "size 列应显示 17（\"hello from qzsfs\\n\"）：{hello}"
+    );
+}

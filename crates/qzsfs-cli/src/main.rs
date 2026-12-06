@@ -31,9 +31,16 @@ fn run(args: &[String]) -> Result<(), u8> {
             info(&a.image, a.pass.as_deref())
         }
         "ls" => {
-            let a = parse_common(&args[1..])?;
+            let long = args.iter().any(|x| x == "-l");
+            let a = parse_common(
+                &args[1..]
+                    .iter()
+                    .filter(|x| *x != "-l")
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )?;
             let path = a.positional.first().map_or("/", String::as_str);
-            ls(&a.image, require_pass(a.pass)?, path)
+            ls(&a.image, require_pass(a.pass)?, path, long)
         }
         "cat" => {
             let a = parse_common(&args[1..])?;
@@ -75,7 +82,7 @@ fn usage() {
     println!(
         "用法：
   qzsfs info <镜像> [--passphrase-file 文件]
-  qzsfs ls   <镜像> [路径] [--passphrase-file 文件]
+  qzsfs ls   <镜像> [路径] [-l] [--passphrase-file 文件]
   qzsfs cat  <镜像> <路径> [--passphrase-file 文件]
   qzsfs stat <镜像> <路径> [--passphrase-file 文件]
   qzsfs fsck <镜像> [--passphrase-file 文件]     只读扫描，有问题退出码 6
@@ -233,7 +240,7 @@ fn info(image: &Path, pass: Option<&[u8]>) -> Result<(), u8> {
     Ok(())
 }
 
-fn ls(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
+fn ls(image: &Path, pass: Vec<u8>, path: &str, long: bool) -> Result<(), u8> {
     let mut vol = Volume::open(image, &pass).map_err(map_err)?;
     let ino = vol.resolve(path).map_err(map_err)?;
     let node = vol.read_inode(ino).map_err(map_err)?;
@@ -242,7 +249,26 @@ fn ls(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
         return Err(1);
     }
     for e in vol.read_dir(ino).map_err(map_err)? {
-        println!("{}\t{}", e.inode, String::from_utf8_lossy(&e.name));
+        let name = String::from_utf8_lossy(&e.name).into_owned();
+        if long {
+            let node = vol.read_inode(e.inode).map_err(map_err)?;
+            let kind = if node.is_dir() {
+                'd'
+            } else if node.is_symlink() {
+                'l'
+            } else {
+                '-'
+            };
+            println!(
+                "{kind}{:03o} {:>10} {:>10} {}",
+                node.mode & 0o777,
+                node.size,
+                e.inode,
+                name
+            );
+        } else {
+            println!("{}\t{}", e.inode, name);
+        }
     }
     Ok(())
 }
