@@ -1,6 +1,6 @@
 //! QZSFS 的 FUSE 前端：把 `qzsfs-core` 的 inode / 目录 / 文件接口摊成内核要的回调。
 //! 只读打开时写意图一律 `EROFS`；`open_rw` 打开后 `create/mkdir/unlink/rmdir/rename/
-//! write/setattr(size)` 落到 core 的写路径。
+//! write/setattr(mode|uid|gid|times|size)/link/symlink` 落到 core 的写路径。
 //!
 //! **这里没有缓存、没有预读、没有并发**：`Tree` 自己拿一把锁，一次一个请求。
 //! M2 的目标是"能看到、能读对"，性能留给缓存层（M4）再说。
@@ -11,6 +11,7 @@
 #![deny(unsafe_code)]
 
 use std::ffi::OsStr;
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::{
@@ -205,11 +206,61 @@ impl Tree {
 
     pub fn readlink(&mut self, fuse_ino: u64) -> Result<Vec<u8>, MountError> {
         let ino = Self::qz_ino(fuse_ino)?;
-        let node = self.vol.read_inode(ino)?;
-        if !node.is_symlink() {
-            return Err(MountError::Format("不是符号链接"));
-        }
-        self.vol.read_file(ino)
+        self.vol.readlink(ino)
+    }
+
+    pub fn chmod(&mut self, fuse_ino: u64, mode: u32) -> Result<FileAttr, MountError> {
+        let ino = Self::qz_ino(fuse_ino)?;
+        self.vol
+            .chmod(ino, u16::try_from(mode & 0o7777).unwrap_or(0o644))?;
+        self.attr(fuse_ino)
+    }
+
+    pub fn chown(
+        &mut self,
+        fuse_ino: u64,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> Result<FileAttr, MountError> {
+        let ino = Self::qz_ino(fuse_ino)?;
+        self.vol.chown(ino, uid, gid)?;
+        self.attr(fuse_ino)
+    }
+
+    pub fn utimes(
+        &mut self,
+        fuse_ino: u64,
+        atime: Option<u64>,
+        mtime: Option<u64>,
+    ) -> Result<FileAttr, MountError> {
+        let ino = Self::qz_ino(fuse_ino)?;
+        self.vol.utimes(ino, atime, mtime)?;
+        self.attr(fuse_ino)
+    }
+
+    /// 硬链接：`ino` 已存在，在 `new_parent/new_name` 下再加一条目录项。
+    pub fn link(
+        &mut self,
+        ino: u64,
+        new_parent: u64,
+        new_name: &str,
+    ) -> Result<FileAttr, MountError> {
+        let ino = Self::qz_ino(ino)?;
+        let parent = Self::qz_ino(new_parent)?;
+        self.vol.link(parent, new_name, ino)?;
+        self.attr(Tree::fuse_ino(ino))
+    }
+
+    /// 符号链接：返回新链接自己的属性。
+    pub fn symlink(
+        &mut self,
+        parent: u64,
+        name: &str,
+        target: &str,
+    ) -> Result<FileAttr, MountError> {
+        let parent = Self::qz_ino(parent)?;
+        let ino = self.vol.symlink(parent, name, target)?;
+        self.attr(Tree::fuse_ino(ino))
     }
 }
 
@@ -230,6 +281,21 @@ fn to_attr(ino: u64, node: &Inode) -> FileAttr {
         rdev: 0,
         blksize: 4096,
         flags: 0,
+    }
+}
+
+/// `TimeOrNow` → 1601 起 100 ns（`Now` 用当前时间）。
+fn time_or_now(t: TimeOrNow) -> u64 {
+    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+    match t {
+        TimeOrNow::Now => match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(d) => EPOCH_DIFF_100NS + (d.as_nanos() / 100).min(u128::from(u64::MAX)) as u64,
+            Err(_) => EPOCH_DIFF_100NS,
+        },
+        TimeOrNow::SpecificTime(t) => match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => EPOCH_DIFF_100NS + (d.as_nanos() / 100).min(u128::from(u64::MAX)) as u64,
+            Err(_) => EPOCH_DIFF_100NS,
+        },
     }
 }
 
@@ -281,6 +347,42 @@ impl Filesystem for Tree {
     fn readlink(&mut self, _req: &Request<'_>, ino: u64, reply: ReplyData) {
         match self.readlink(ino) {
             Ok(target) => reply.data(&target),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn link(
+        &mut self,
+        _req: &Request<'_>,
+        ino: u64,
+        newparent: u64,
+        newname: &OsStr,
+        reply: ReplyEntry,
+    ) {
+        let Some(name) = newname.to_str() else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.link(ino, newparent, name) {
+            Ok(attr) => reply.entry(&TTL, &attr, 0),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn symlink(
+        &mut self,
+        _req: &Request<'_>,
+        parent: u64,
+        link_name: &OsStr,
+        target: &Path,
+        reply: ReplyEntry,
+    ) {
+        let (Some(name), Some(target)) = (link_name.to_str(), target.to_str()) else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.symlink(parent, name, target) {
+            Ok(attr) => reply.entry(&TTL, &attr, 0),
             Err(e) => reply.error(errno(&e)),
         }
     }
@@ -367,8 +469,8 @@ impl Filesystem for Tree {
         uid: Option<u32>,
         gid: Option<u32>,
         size: Option<u64>,
-        _atime: Option<TimeOrNow>,
-        _mtime: Option<TimeOrNow>,
+        atime: Option<TimeOrNow>,
+        mtime: Option<TimeOrNow>,
         _ctime: Option<SystemTime>,
         _fh: Option<u64>,
         _crtime: Option<SystemTime>,
@@ -377,19 +479,26 @@ impl Filesystem for Tree {
         _flags: Option<u32>,
         reply: ReplyAttr,
     ) {
-        // 只支持改 size；chmod/chown 一律 ENOTSUP，不做"静默忽略"。
-        if mode.is_some() || uid.is_some() || gid.is_some() {
-            reply.error(libc::ENOTSUP);
-            return;
-        }
-        let Some(size) = size else {
-            match self.attr(ino) {
-                Ok(attr) => reply.attr(&TTL, &attr),
-                Err(e) => reply.error(errno(&e)),
+        // 支持 chmod / chown / utimes / truncate；别的（flags、crtime）不静默接受。
+        let result = (|| -> Result<FileAttr, MountError> {
+            if let Some(mode) = mode {
+                self.chmod(ino, mode)?;
             }
-            return;
-        };
-        match self.set_size(ino, size) {
+            if uid.is_some() || gid.is_some() {
+                self.chown(ino, uid, gid)?;
+            }
+            let at = atime.map(time_or_now);
+            let mt = mtime.map(time_or_now);
+            if at.is_some() || mt.is_some() {
+                self.utimes(ino, at, mt)?;
+            }
+            if let Some(size) = size {
+                self.set_size(ino, size)
+            } else {
+                self.attr(ino)
+            }
+        })();
+        match result {
             Ok(attr) => reply.attr(&TTL, &attr),
             Err(e) => reply.error(errno(&e)),
         }

@@ -31,6 +31,8 @@ use crate::volume::{MountError, Volume};
 
 /// 普通文件。
 pub const MODE_FILE: u16 = 0o100_644;
+/// 符号链接。
+pub const MODE_SYMLINK: u16 = 0o120_777;
 /// 每页 inode 数（15 × 256 = 3840 ≤ 4068）。
 const INODES_PER_PAGE: u64 = 15;
 /// 目录项定长头。
@@ -66,6 +68,15 @@ fn random_nonce() -> Result<[u8; 12], MountError> {
 }
 
 impl Volume {
+    /// 现在，换算成"1601-01-01 起的 100 ns"（与 inode 时间戳同一口径）。
+    fn now_ft(&self) -> u64 {
+        const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+        match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => EPOCH_DIFF_100NS + (d.as_nanos() / 100).min(u128::from(u64::MAX)) as u64,
+            Err(_) => EPOCH_DIFF_100NS,
+        }
+    }
+
     pub(crate) fn require_rw(&self) -> Result<(), MountError> {
         if self.writable {
             Ok(())
@@ -764,6 +775,7 @@ impl Volume {
             generation: 1,
             inline_extents: Vec::new(),
             extent_root: 0,
+            symlink_inline: [0u8; 60],
         };
         if nblocks == 0 {
             // 空文件：没有任何 extent。
@@ -866,6 +878,7 @@ impl Volume {
                 len: 1,
             }],
             extent_root: 0,
+            symlink_inline: [0u8; 60],
         };
         self.stage_inode(&mut pages, ino, &child)?;
 
@@ -903,6 +916,15 @@ impl Volume {
         let rows = self.rows_of_excluding(parent, generation, &[name.as_bytes()])?;
         self.apply_dir(parent, &pnode, generation, rows, &mut pending, &mut pages)?;
 
+        if node.nlink > 1 {
+            // 还有别的目录项（硬链接）：只减 nlink，inode 与数据块都留着。
+            let mut nm = node;
+            nm.nlink -= 1;
+            nm.ctime = self.now_ft();
+            self.stage_inode(&mut pages, ino, &nm)?;
+            self.flush_inode_pages(pages, &mut pending)?;
+            return self.commit(pending);
+        }
         let owned = self.owned_blocks(&node)?;
         self.free_blocks(&owned, &mut pending)?;
         self.free_inode(ino, &mut pending, &mut pages)?;
@@ -1259,6 +1281,190 @@ impl Volume {
         self.stage_inode(&mut pages, ino, &node)?;
         self.flush_inode_pages(pages, &mut pending)?;
         self.commit(pending)
+    }
+}
+
+/// 元数据与链接：`chmod` / `chown` / `utimes` / `link` / `symlink`。
+///
+/// 这几个都只改 inode（`link` 还多改一条目录项），一条事务里提交。
+impl Volume {
+    fn commit_inode(&mut self, ino: u64, node: &Inode) -> Result<(), MountError> {
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        self.stage_inode(&mut pages, ino, node)?;
+        self.flush_inode_pages(pages, &mut pending)?;
+        self.commit(pending)
+    }
+
+    fn must_exist(&mut self, ino: u64) -> Result<Inode, MountError> {
+        if ino >= self.body.inode_count {
+            return Err(MountError::NotFound);
+        }
+        let node = self.read_inode(ino)?;
+        // 表槽位被抹成 0 = 这个 inode 没被分配（删过），别当成"模式为 0 的文件"。
+        if node.mode == 0 {
+            return Err(MountError::NotFound);
+        }
+        Ok(node)
+    }
+
+    /// 改权限位：只替换 `0o7777`，类型位保持（`chmod` 不能把文件变成目录）。
+    pub fn chmod(&mut self, ino: u64, mode: u16) -> Result<(), MountError> {
+        self.require_rw()?;
+        let mut node = self.must_exist(ino)?;
+        node.mode = (node.mode & 0o170_000) | (mode & 0o7777);
+        node.ctime = self.now_ft();
+        self.commit_inode(ino, &node)
+    }
+
+    /// 改属主 / 属组（`None` 表示这一项不动）。
+    pub fn chown(
+        &mut self,
+        ino: u64,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> Result<(), MountError> {
+        self.require_rw()?;
+        let mut node = self.must_exist(ino)?;
+        if let Some(uid) = uid {
+            node.uid = uid;
+        }
+        if let Some(gid) = gid {
+            node.gid = gid;
+        }
+        node.ctime = self.now_ft();
+        self.commit_inode(ino, &node)
+    }
+
+    /// 改时间戳（单位：1601 起的 100 ns；`None` 表示不动）。
+    pub fn utimes(
+        &mut self,
+        ino: u64,
+        atime: Option<u64>,
+        mtime: Option<u64>,
+    ) -> Result<(), MountError> {
+        self.require_rw()?;
+        let mut node = self.must_exist(ino)?;
+        if let Some(t) = atime {
+            node.atime = t;
+        }
+        if let Some(t) = mtime {
+            node.mtime = t;
+        }
+        node.ctime = self.now_ft();
+        self.commit_inode(ino, &node)
+    }
+
+    /// 硬链接：给已存在的文件在同一目录/另一目录下加一条目录项，`nlink += 1`。
+    /// 目录不允许（会成环），跨卷也不可能（接口只在一个卷里）。
+    pub fn link(&mut self, parent: u64, name: &str, ino: u64) -> Result<(), MountError> {
+        self.require_rw()?;
+        let mut node = self.must_exist(ino)?;
+        if node.is_dir() {
+            return Err(MountError::Format("不能给目录建硬链接"));
+        }
+        let bytes = name.as_bytes();
+        if bytes.is_empty() || bytes.len() > 255 {
+            return Err(MountError::Format("名字长度不合法"));
+        }
+        let pnode = self.read_inode(parent)?;
+        if !pnode.is_dir() {
+            return Err(MountError::Format("父路径不是目录"));
+        }
+        if self.lookup(parent, bytes)?.is_some() {
+            return Err(MountError::Exists);
+        }
+        let generation = self.dir_gen(parent, &pnode)?;
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        let mut rows = self.rows_of(parent, generation)?;
+        rows.push(self.dir_row(parent, generation, bytes, ino)?);
+        self.apply_dir(parent, &pnode, generation, rows, &mut pending, &mut pages)?;
+        node.nlink = node.nlink.saturating_add(1);
+        node.ctime = self.now_ft();
+        self.stage_inode(&mut pages, ino, &node)?;
+        self.flush_inode_pages(pages, &mut pending)?;
+        self.commit(pending)
+    }
+
+    /// 符号链接：目标 ≤ 60 B 内联在 inode 里，更长的按普通文件数据存。
+    pub fn symlink(&mut self, parent: u64, name: &str, target: &str) -> Result<u64, MountError> {
+        self.require_rw()?;
+        let bytes = name.as_bytes();
+        if bytes.is_empty() || bytes.len() > 255 {
+            return Err(MountError::Format("名字长度不合法"));
+        }
+        if target.is_empty() {
+            return Err(MountError::Format("符号链接目标为空"));
+        }
+        let pnode = self.read_inode(parent)?;
+        if !pnode.is_dir() {
+            return Err(MountError::Format("父路径不是目录"));
+        }
+        if self.lookup(parent, bytes)?.is_some() {
+            return Err(MountError::Exists);
+        }
+        let generation = self.dir_gen(parent, &pnode)?;
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        let mut node = Inode {
+            mode: MODE_SYMLINK,
+            nlink: 1,
+            uid: 0,
+            gid: 0,
+            size: target.len() as u64,
+            blocks: 0,
+            atime: 0,
+            mtime: 0,
+            ctime: 0,
+            crtime: 0,
+            flags: 0,
+            generation: 1,
+            inline_extents: Vec::new(),
+            extent_root: 0,
+            symlink_inline: [0u8; 60],
+        };
+        if target.len() <= 60 {
+            node.symlink_inline[..target.len()].copy_from_slice(target.as_bytes());
+        } else {
+            let data = target.as_bytes();
+            let nblocks = data.len().div_ceil(BS) as u64;
+            let run = self.alloc_run(nblocks, &mut pending)?;
+            for b in 0..nblocks {
+                let from = (b as usize) * BS;
+                let to = (from + BS).min(data.len());
+                let mut plain = [0u8; BS];
+                plain[..to - from].copy_from_slice(&data[from..to]);
+                pending.push(self.pending_data(run[b as usize], &plain)?);
+            }
+            self.body.free_blocks -= nblocks;
+            let (ext, leaf) = self.fit_extents(&run, 0, &mut pending)?;
+            node.inline_extents = ext;
+            node.extent_root = leaf;
+            node.blocks = nblocks;
+        }
+        let ino = self.alloc_inode(&mut pending)?;
+        self.stage_inode(&mut pages, ino, &node)?;
+        let mut rows = self.rows_of(parent, generation)?;
+        rows.push(self.dir_row(parent, generation, bytes, ino)?);
+        self.apply_dir(parent, &pnode, generation, rows, &mut pending, &mut pages)?;
+        self.flush_inode_pages(pages, &mut pending)?;
+        self.body.free_inodes -= 1;
+        self.commit(pending)?;
+        Ok(ino)
+    }
+
+    /// 读符号链接目标：内联的直接取，长目标按数据块读。
+    pub fn readlink(&mut self, ino: u64) -> Result<Vec<u8>, MountError> {
+        let node = self.must_exist(ino)?;
+        if !node.is_symlink() {
+            return Err(MountError::Format("不是符号链接"));
+        }
+        if node.size <= 60 {
+            Ok(node.symlink_inline[..node.size as usize].to_vec())
+        } else {
+            self.read_file(ino)
+        }
     }
 }
 
@@ -1734,6 +1940,74 @@ mod tests {
         }
         let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
         assert_eq!(vol.read_file(ino).unwrap(), Vec::<u8>::new());
+        let report = vol.fsck().unwrap();
+        assert!(
+            report.issues.is_empty(),
+            "fsck 不该有问题：{:?}",
+            report.issues
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn chmod_chown_utimes_link_and_symlink() {
+        let (path, spec) = fixture("meta");
+        let long_target = "x".repeat(200);
+        let ino;
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            ino = vol.put_file(0, "f.txt", b"body").unwrap();
+            vol.chmod(ino, 0o640).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!(node.mode, 0o100_640, "类型位不能被 chmod 改掉");
+            assert_ne!(node.ctime, 0, "chmod 要更新 ctime");
+
+            vol.chown(ino, Some(1000), Some(100)).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!((node.uid, node.gid), (1000, 100));
+
+            vol.utimes(ino, Some(1_234_567), Some(7_654_321)).unwrap();
+            let node = vol.read_inode(ino).unwrap();
+            assert_eq!((node.atime, node.mtime), (1_234_567, 7_654_321));
+            assert_eq!(vol.read_file(ino).unwrap(), b"body", "改元数据不能碰数据");
+
+            // 硬链接：两条目录项指向同一个 inode
+            vol.link(0, "g.txt", ino).unwrap();
+            assert_eq!(vol.resolve("/g.txt").unwrap(), ino);
+            assert_eq!(vol.read_inode(ino).unwrap().nlink, 2);
+            vol.unlink(0, "g.txt").unwrap();
+            assert_eq!(vol.read_inode(ino).unwrap().nlink, 1);
+            assert_eq!(vol.read_file(ino).unwrap(), b"body");
+            // 目录不能建硬链接
+            let d = vol.mkdir(0, "d").unwrap();
+            assert!(matches!(vol.link(0, "d2", d), Err(MountError::Format(_))));
+
+            // 短目标内联、长目标走数据块
+            let s1 = vol.symlink(0, "s1", "f.txt").unwrap();
+            let s2 = vol.symlink(0, "s2", &long_target).unwrap();
+            assert_eq!(vol.read_dir(0).unwrap().len(), 6);
+            assert_eq!(vol.readlink(s1).unwrap(), b"f.txt");
+            assert_eq!(vol.readlink(s2).unwrap(), long_target.as_bytes());
+            assert!(vol.read_inode(s2).unwrap().data_blocks() > 0);
+            let short = vol.read_inode(s1).unwrap();
+            assert!(short.inline_extents.is_empty() && short.extent_root == 0);
+            assert_eq!(vol.read_file(s1).unwrap(), b"f.txt");
+        }
+        {
+            let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+            let s1 = vol.resolve("/s1").unwrap();
+            let s2 = vol.resolve("/s2").unwrap();
+            assert_eq!(vol.readlink(s1).unwrap(), b"f.txt");
+            assert_eq!(vol.readlink(s2).unwrap(), long_target.as_bytes());
+        }
+        {
+            // 删长符号链接要把它的数据块还回去，否则 fsck 记泄漏
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            let s2 = vol.resolve("/s2").unwrap();
+            vol.unlink(0, "s2").unwrap();
+            assert!(matches!(vol.readlink(s2), Err(MountError::NotFound)));
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
         let report = vol.fsck().unwrap();
         assert!(
             report.issues.is_empty(),

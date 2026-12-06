@@ -423,6 +423,10 @@ impl Volume {
         if node.is_dir() {
             return Err(MountError::Format("是目录，不是文件"));
         }
+        // 短符号链接的目标内联在 inode 里，没有数据块。
+        if node.is_symlink() && node.size <= 60 {
+            return Ok(node.symlink_inline[..node.size as usize].to_vec());
+        }
         let mut out = vec![0u8; node.size as usize];
         let extents = self.collect_extents(&node)?;
         for ext in &extents {

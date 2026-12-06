@@ -178,6 +178,38 @@ fn writable_tree_creates_writes_and_unlinks() {
 }
 
 #[test]
+fn symlink_link_and_setattr_flow_through_the_tree() {
+    let fx = Fixture::new("links");
+    let mut tree = fx.tree_rw();
+    let root = 1;
+
+    // 符号链接：建、读目标、看起来是 Link
+    let link = tree.symlink(root, "shortcut", "hello.txt").unwrap();
+    assert_eq!(link.kind, FileType::Symlink);
+    assert_eq!(tree.readlink(link.ino).unwrap(), b"hello.txt");
+
+    // 硬链接：nlink 变 2，两条名字查得到同一个 inode
+    let target = tree.lookup(root, "hello.txt").unwrap();
+    let linked = tree.link(target.ino, root, "alias.txt").unwrap();
+    assert_eq!(linked.ino, target.ino);
+    assert_eq!(linked.nlink, 2);
+    assert_eq!(tree.lookup(root, "alias.txt").unwrap().ino, target.ino);
+
+    // chmod / chown / utimes
+    let after = tree.chmod(target.ino, 0o600).unwrap();
+    assert_eq!(after.perm & 0o777, 0o600);
+    let after = tree.chown(target.ino, Some(1000), Some(1000)).unwrap();
+    assert_eq!((after.uid, after.gid), (1000, 1000));
+    let after = tree.utimes(target.ino, Some(0), Some(0)).unwrap();
+    assert_eq!(after.mtime, std::time::UNIX_EPOCH);
+
+    // 删掉 alias 之后 inode 还在（nlink 回到 1）
+    tree.unlink(root, "alias.txt").unwrap();
+    assert_eq!(tree.lookup(root, "hello.txt").unwrap().nlink, 1);
+    assert_eq!(tree.read(target.ino, 0, 5).unwrap(), b"hello");
+}
+
+#[test]
 fn read_only_tree_refuses_writes() {
     let fx = Fixture::new("ro");
     let mut tree = fx.tree();

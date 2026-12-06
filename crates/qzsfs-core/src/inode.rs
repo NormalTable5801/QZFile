@@ -61,6 +61,8 @@ pub struct Inode {
     pub inline_extents: Vec<Extent>,
     /// 溢出 extent 树的根（数据区序号），0 表示没有。
     pub extent_root: u64,
+    /// ≤ 60 B 的符号链接目标直接内联（长目标走数据块，按 `size` 读）。
+    pub symlink_inline: [u8; 60],
 }
 
 impl Inode {
@@ -114,6 +116,11 @@ impl Inode {
             generation: u32_at(64),
             inline_extents,
             extent_root: u64_at(116),
+            symlink_inline: {
+                let mut t = [0u8; 60];
+                t.copy_from_slice(&raw[132..192]);
+                t
+            },
         })
     }
 
@@ -141,6 +148,7 @@ impl Inode {
             out[at + 8..at + 12].copy_from_slice(&e.len.to_le_bytes());
         }
         out[116..124].copy_from_slice(&self.extent_root.to_le_bytes());
+        out[132..192].copy_from_slice(&self.symlink_inline);
         out
     }
 
