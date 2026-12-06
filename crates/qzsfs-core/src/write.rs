@@ -31,6 +31,10 @@ use crate::volume::{MountError, Volume};
 
 /// 普通文件。
 pub const MODE_FILE: u16 = 0o100_644;
+
+/// 一个事务最多搬多少块数据（留在 journal 容量内：帧数 = 块数 + 少量元数据帧）。
+/// 64 MiB 卷的 journal 只有 256 帧，取 128 块（512 KiB）留足余量。
+const CHUNK_BLOCKS: u64 = 128;
 /// 符号链接。
 pub const MODE_SYMLINK: u16 = 0o120_777;
 /// 每页 inode 数（15 × 256 = 3840 ≤ 4068）。
@@ -728,6 +732,22 @@ impl Volume {
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
         }
+        // 大文件：先建空文件，再按事务容量分块写。否则一个事务装不下（journal 只有 256 帧）。
+        if data.len() as u64 > CHUNK_BLOCKS * BLOCK_SIZE && !stop_after_journal {
+            let ino = self.put_file_inner(parent, name, &[], false)?;
+            let step = (CHUNK_BLOCKS * BLOCK_SIZE) as usize;
+            let mut off = 0usize;
+            while off < data.len() {
+                let end = (off + step).min(data.len());
+                if let Err(e) = self.write_file_chunk(ino, off as u64, &data[off..end]) {
+                    // 写一半失败（比如 ENOSPC）：把半截文件删掉，别留个"看起来正常"的残file。
+                    let _ = self.unlink(parent, name);
+                    return Err(e);
+                }
+                off = end;
+            }
+            return Ok(ino);
+        }
         if pnode.data_blocks() == 0 {
             return Err(MountError::Format("父目录没有块"));
         }
@@ -1080,9 +1100,25 @@ impl Volume {
         self.commit(pending)
     }
 
-    /// 按字节偏移写。**只碰被覆盖的那几块**（读 → 改 → 重封），不再整文件重写；
-    /// 越过文件尾时补零块、必要时建/复用 extent 叶节点。
+    /// 按字节偏移写。大于一个事务能装下的量就**分块提交**（每块一次事务），
+    /// 否则大文件会被 journal 帧数卡死（64 MiB 卷只有 256 帧 ≈ 1 MiB）。
     pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
+        let step = (CHUNK_BLOCKS * BLOCK_SIZE) as usize;
+        if data.len() > step {
+            let mut done = 0usize;
+            while done < data.len() {
+                let end = (done + step).min(data.len());
+                self.write_file_chunk(ino, offset + done as u64, &data[done..end])?;
+                done = end;
+            }
+            return Ok(offset + data.len() as u64);
+        }
+        self.write_file_chunk(ino, offset, data)
+    }
+
+    /// 一个事务内的按偏移写：只碰被覆盖的那几块（读 → 改 → 整块重封），
+    /// 越过文件尾时补零块、必要时建/复用 extent 叶节点。
+    fn write_file_chunk(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
         self.require_rw()?;
         if data.is_empty() {
             return Ok(offset);
@@ -1108,10 +1144,6 @@ impl Volume {
             let run = self.alloc_run(add, &mut pending)?;
             self.body.free_blocks -= add;
             phys.extend_from_slice(&run);
-            // 新块先按全 0 写一遍：位图置位但没封过的块读出来是 Auth。
-            for idx in &run {
-                pending.push(self.pending_data(*idx, &[0u8; BS])?);
-            }
             let (ext, leaf) = self.fit_extents(&phys, node.extent_root, &mut pending)?;
             node.inline_extents = ext;
             node.extent_root = leaf;
@@ -1148,6 +1180,13 @@ impl Volume {
             let src = (from - offset) as usize;
             plain[(from - block_start) as usize..(to - block_start) as usize]
                 .copy_from_slice(&data[src..src + (to - from) as usize]);
+        }
+        // 新块要么在 `touched` 里（已被改成要写的内容），要么还没封过：位图置位但
+        // 没封过的块读出来是 Auth，所以剩下的新块补一次全 0 写。
+        for logic in old_blocks..new_blocks {
+            if !touched.contains_key(&logic) {
+                pending.push(self.pending_data(phys[logic as usize], &[0u8; BS])?);
+            }
         }
         for (logic, plain) in &touched {
             pending.push(self.pending_data(phys[*logic as usize], plain)?);
@@ -1228,7 +1267,18 @@ impl Volume {
     }
 
     /// 改文件大小。缩：还掉尾部块（含不再需要的 extent 叶节点）；扩：分配并**真的写**零块。
+    /// 一次扩太多时按事务容量分段提交。
     pub fn truncate(&mut self, ino: u64, new_size: u64) -> Result<(), MountError> {
+        let step = CHUNK_BLOCKS * BLOCK_SIZE;
+        let mut cur = self.read_inode(ino)?.size;
+        while new_size > cur.saturating_add(step) {
+            cur += step;
+            self.truncate_inner(ino, cur)?;
+        }
+        self.truncate_inner(ino, new_size)
+    }
+
+    fn truncate_inner(&mut self, ino: u64, new_size: u64) -> Result<(), MountError> {
         self.require_rw()?;
         let mut node = self.read_inode(ino)?;
         if node.is_dir() {
@@ -1940,6 +1990,52 @@ mod tests {
         }
         let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
         assert_eq!(vol.read_file(ino).unwrap(), Vec::<u8>::new());
+        let report = vol.fsck().unwrap();
+        assert!(
+            report.issues.is_empty(),
+            "fsck 不该有问题：{:?}",
+            report.issues
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn multi_megabyte_file_is_written_in_chunks() {
+        let (path, spec) = fixture("chunked");
+        // 2 MiB = 512 块，远超一个事务能装的 128 块
+        let data: Vec<u8> = (0..2 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        let ino;
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            ino = vol.put_file(0, "big.bin", &data).unwrap();
+            assert_eq!(vol.read_inode(ino).unwrap().size, data.len() as u64);
+            assert_eq!(
+                vol.read_file(ino).unwrap(),
+                data,
+                "分块写的内容必须逐字节一致"
+            );
+            // 追加一大段（同样跨事务）
+            let extra: Vec<u8> = (0..1024 * 1024u32).map(|i| (i % 97) as u8).collect();
+            vol.write_file_at(ino, data.len() as u64, &extra).unwrap();
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(got.len(), data.len() + extra.len());
+            assert_eq!(&got[data.len()..], &extra[..]);
+            // 一次扩到 4 MiB（跨事务扩）
+            vol.truncate(ino, 4 * 1024 * 1024).unwrap();
+            assert_eq!(vol.read_inode(ino).unwrap().size, 4 * 1024 * 1024);
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        let got = vol.read_file(ino).unwrap();
+        assert_eq!(got.len(), 4 * 1024 * 1024);
+        assert_eq!(&got[..data.len()], &data[..]);
+        assert_eq!(
+            &got[data.len()..data.len() + 1024 * 1024],
+            &{
+                let e: Vec<u8> = (0..1024 * 1024u32).map(|i| (i % 97) as u8).collect();
+                e
+            }[..]
+        );
+        assert!(got[data.len() + 1024 * 1024..].iter().all(|b| *b == 0));
         let report = vol.fsck().unwrap();
         assert!(
             report.issues.is_empty(),
