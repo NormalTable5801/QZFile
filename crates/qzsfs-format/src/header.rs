@@ -199,6 +199,61 @@ impl<'a> PlainHeader<'a> {
     }
 }
 
+/// 明文头的确定性写入端（SPEC §3）。
+///
+/// 只写 `0..1096` 这段 AAD；`sb_tag`（1096..1112）与加密体（1112..4096）保持全 0，
+/// 由 `qzsfs-crypto` 在拿到 DEK 后就位——所以这个函数**不需要任何密码学**，
+/// 也不产生随机数：同样的输入必须在任何平台上产出逐字节相同的块。
+///
+/// 它存在的唯一理由：让"空卷明文头"成为可比对的 golden。整卷 golden 要等
+/// `mini-mkfs`（阶段 4），因为那里才有确定性的密钥派生。
+#[derive(Debug, Clone, Copy)]
+pub struct HeaderDraft {
+    /// 建卷时确定的镜像 uuid（同时是 HKDF salt 与回滚记录文件名）。
+    pub image_uuid: [u8; 16],
+    /// 标称容量对应的数据区块数。
+    pub total_blocks: u64,
+    /// 超级块序号，A/B 选择依据。
+    pub sb_seq: u64,
+    /// 加密体 nonce，12 B。
+    pub sb_nonce: [u8; 12],
+}
+
+impl HeaderDraft {
+    /// 空卷草稿：`sb_seq` 与 `sb_nonce` 全 0，只用于 golden 与建卷前的占位。
+    /// 真正建卷时这两个字段必须换成实际值，调用方负责。
+    #[must_use]
+    pub const fn blank(image_uuid: [u8; 16], total_blocks: u64) -> Self {
+        Self {
+            image_uuid,
+            total_blocks,
+            sb_seq: 0,
+            sb_nonce: [0u8; 12],
+        }
+    }
+
+    /// 写出一整块（4096 B）。除明文头外全 0，所以输出与调用顺序无关。
+    #[must_use]
+    pub fn encode(&self) -> [u8; BLOCK_SIZE as usize] {
+        let mut out = [0u8; BLOCK_SIZE as usize];
+        out[off::MAGIC..off::MAGIC + 8].copy_from_slice(&MAGIC);
+        out[off::FORMAT_VER..off::FORMAT_VER + 4].copy_from_slice(&FORMAT_VER.to_le_bytes());
+        out[off::BLOCK_SIZE..off::BLOCK_SIZE + 4]
+            .copy_from_slice(&(BLOCK_SIZE as u32).to_le_bytes());
+        out[off::IMAGE_UUID..off::IMAGE_UUID + 16].copy_from_slice(&self.image_uuid);
+        out[off::FEATURE_FLAGS..off::FEATURE_FLAGS + 8]
+            .copy_from_slice(&FEATURE_CASEFOLD_ASCII.to_le_bytes());
+        out[off::TOTAL_BLOCKS..off::TOTAL_BLOCKS + 8]
+            .copy_from_slice(&self.total_blocks.to_le_bytes());
+        out[off::HEADER_LEN..off::HEADER_LEN + 2]
+            .copy_from_slice(&(SB_HEADER_LEN as u16).to_le_bytes());
+        // off::RESERVED 保持 0：写入端不提供改它的口子。
+        out[off::SB_SEQ..off::SB_SEQ + 8].copy_from_slice(&self.sb_seq.to_le_bytes());
+        out[off::SB_NONCE..off::SB_NONCE + 12].copy_from_slice(&self.sb_nonce);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +347,45 @@ mod tests {
         let h = PlainHeader::parse(&b).unwrap();
         let l = Layout::from_total_blocks(h.total_blocks()).unwrap();
         assert_eq!(l.total_blocks, h.total_blocks());
+    }
+
+    fn draft() -> HeaderDraft {
+        let mut image_uuid = [0u8; 16];
+        for (i, b) in image_uuid.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        HeaderDraft {
+            image_uuid,
+            total_blocks: 2_097_152,
+            sb_seq: 7,
+            sb_nonce: [0xAA; 12],
+        }
+    }
+
+    /// 写入端与读取端必须互逆：否则 golden 通过而挂载失败，是最难查的一类。
+    #[test]
+    fn encode_roundtrips_through_parse() {
+        let d = draft();
+        let block = d.encode();
+        let h = PlainHeader::parse(&block).unwrap();
+        h.validate().unwrap();
+        assert_eq!(h.image_uuid(), d.image_uuid);
+        assert_eq!(h.total_blocks(), d.total_blocks);
+        assert_eq!(h.sb_seq(), d.sb_seq);
+        assert_eq!(h.sb_nonce(), d.sb_nonce);
+        assert_eq!(h.aad().len(), SB_HEADER_LEN);
+    }
+
+    /// tag 与加密体留给 crypto：写入端多写一个字节都算越界。
+    #[test]
+    fn encode_leaves_tag_and_body_zero() {
+        let block = draft().encode();
+        assert!(block[SB_HEADER_LEN..].iter().all(|&b| b == 0));
+    }
+
+    /// 同样输入必须逐字节相同——这是跨平台比对的前提，不是可选优化。
+    #[test]
+    fn encode_is_deterministic() {
+        assert_eq!(draft().encode(), draft().encode());
     }
 }

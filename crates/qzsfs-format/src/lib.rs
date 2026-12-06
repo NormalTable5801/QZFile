@@ -14,7 +14,7 @@
 pub mod header;
 pub mod layout;
 
-pub use header::{PlainHeader, SbError};
+pub use header::{HeaderDraft, PlainHeader, SbError};
 pub use layout::{Layout, LayoutError};
 
 /// 逻辑块长度。整卷唯一，不存在第二块长（Strict Profile）。
