@@ -6,13 +6,29 @@
 //!
 //! 口令只从 `QZSFS_PASSPHRASE` 或 `--passphrase-file` 来，不进 argv。
 
+#[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::ExitCode;
 
+#[cfg(unix)]
 use fuser::MountOption;
+#[cfg(unix)]
 use qzsfs_fuse::Tree;
 
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("qzsfs-fuse 需要 FUSE（Linux/macOS）；Windows 侧要接 WinFsp，尚未实现");
+    std::process::exit(2);
+}
+
+#[cfg(unix)]
 fn main() -> ExitCode {
+    run()
+}
+
+#[cfg(unix)]
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut image: Option<PathBuf> = None;
     let mut mountpoint: Option<PathBuf> = None;

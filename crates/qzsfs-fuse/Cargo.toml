@@ -9,9 +9,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fuser = { version = "0.16.0", default-features = false, features = ["abi-7-31"] }
 qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+
+# fuser 0.16 只在 Linux/macOS 上编（Windows 侧要接 WinFsp，尚未实现）。
+# 放到 target 段里，Windows 上这个 crate 就是一具空壳，workspace 才能整体编过。
+[target.'cfg(unix)'.dependencies]
+fuser = { version = "0.16.0", default-features = false, features = ["abi-7-31"] }
 libc = "0.2"
 
 [dev-dependencies]

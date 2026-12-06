@@ -8,6 +8,8 @@
 //! inode 号映射：QZSFS 的根是 0，FUSE 的根必须是 1，所以 `fuse = qzsfs + 1`。
 //! 这一层只做算术，不改格式。
 
+#![cfg(unix)]
+
 #![deny(unsafe_code)]
 
 use std::ffi::OsStr;
