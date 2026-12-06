@@ -6,7 +6,10 @@
 //! 3. 目录项指向的 inode 必须存在；目录必须能列出 `.` 与 `..`，且分别指向自己与父；
 //! 4. `nlink`：普通文件 = 引用它的目录项数；目录 = 2 + 子目录数；
 //! 5. 非根 inode 必须至少被一条目录项引用；
-//! 6. 块位图里被占、却没有 inode 认领的块（泄漏）。
+//! 6. 块位图里被占、却没有 inode 认领的块（泄漏）；
+//! 7. extent 表必须**正好覆盖** `0..块数`：有洞、有重叠、末条伸过 `size` 都算坏
+//!    （`inline_extent` 与 extent 叶节点同时非空会在这里露出来）；
+//! 8. 普通文件的 `size` 必须落在 `(块数-1, 块数] × 4096` 区间里。
 
 use std::collections::BTreeMap;
 
@@ -169,6 +172,35 @@ impl Volume {
                     continue;
                 }
             };
+            // 短符号链接把目标内联在 inode 里，一个数据块都不占；`data_blocks()`
+            // 是按 `size` 取整算的（5 B → 1 块），不能拿它当 extent 应有长度。
+            let inline_only =
+                node.is_symlink() && node.inline_extents.is_empty() && node.extent_root == 0;
+            let blocks = if inline_only { 0 } else { node.data_blocks() };
+            // 普通文件的 `size` 必须落在它占的最后一块里：`size` 与 `blocks` 一旦各说各话，
+            // 读端会读到不该读的尾巴、写端会算错扩缩块数。
+            if node.is_file() {
+                let lo = blocks.saturating_sub(1) * qzsfs_format::BLOCK_SIZE;
+                let hi = blocks * qzsfs_format::BLOCK_SIZE;
+                if node.size <= lo && !(blocks == 0 && node.size == 0) || node.size > hi {
+                    report.push(
+                        "size-blocks-mismatch",
+                        format!(
+                            "inode {ino} 的 size {} 与块数 {blocks} 对不上（应落在 ({lo}, {hi}]）",
+                            node.size
+                        ),
+                    );
+                }
+            }
+            if let Some(detail) = coverage_issue(ino, &extents, blocks) {
+                report.push(
+                    "extent-coverage",
+                    format!(
+                        "{detail}（mode={:#o} size={} blocks={}）",
+                        node.mode, node.size, node.blocks
+                    ),
+                );
+            }
             for ext in &extents {
                 for i in 0..ext.len {
                     // extent 里的 phys 是**数据区序号**（0 = 第一个数据块），不是绝对块号
@@ -300,6 +332,40 @@ impl Volume {
     }
 }
 
+/// extent 表是否**不重不漏**地覆盖 `0..blocks`。
+/// 空文件（`blocks == 0`）必须一条 extent 都没有。
+fn coverage_issue(ino: u64, extents: &[crate::inode::Extent], blocks: u64) -> Option<String> {
+    let mut cursor = 0u64;
+    for e in extents {
+        if u64::from(e.len) == 0 {
+            return Some(format!("inode {ino} 有一条长度为 0 的 extent"));
+        }
+        if u64::from(e.logic) != cursor {
+            let what = if u64::from(e.logic) < cursor {
+                "重叠"
+            } else {
+                "有洞"
+            };
+            return Some(format!(
+                "inode {ino} 的 extent 在逻辑块 {cursor} 处{what}（下一条从 {} 开始）",
+                e.logic
+            ));
+        }
+        cursor += u64::from(e.len);
+        if cursor > blocks {
+            return Some(format!(
+                "inode {ino} 的 extent 越过文件尾（{cursor} > {blocks}）"
+            ));
+        }
+    }
+    if cursor != blocks {
+        return Some(format!(
+            "inode {ino} 的 extent 只覆盖到 {cursor} 块，inode 说它有 {blocks} 块"
+        ));
+    }
+    None
+}
+
 fn collect_nodes(
     vol: &mut Volume,
     phys: u64,
@@ -341,7 +407,11 @@ fn count_bits(bits: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::coverage_issue;
     use super::{bit_set, count_bits};
+    use crate::inode::Extent;
 
     #[test]
     fn bit_helpers_use_little_endian_bits_in_bytes() {
@@ -356,5 +426,45 @@ mod tests {
         assert!(!bit_set(&bits, 32), "越过缓冲区按未置位处理");
         assert_eq!(count_bits(&bits), 4);
         assert_eq!(count_bits(&[0xff; 3]), 24);
+    }
+
+    fn e(logic: u32, len: u32) -> Extent {
+        Extent {
+            logic,
+            phys: logic,
+            len,
+        }
+    }
+
+    #[test]
+    fn extent_coverage_accepts_exact_cover() {
+        let ext = vec![e(0, 4), e(4, 1), e(5, 10)];
+        assert_eq!(coverage_issue(7, &ext, 15), None);
+        assert_eq!(coverage_issue(8, &[], 0), None, "空文件不该有 extent");
+    }
+
+    #[test]
+    fn extent_coverage_catches_hole_overlap_and_overrun() {
+        // 洞：覆盖 0..4 之后从 5 开始
+        let hole = vec![e(0, 4), e(5, 1)];
+        assert!(coverage_issue(9, &hole, 6).unwrap().contains("有洞"));
+        // 重叠：第二条从 3 开始
+        let overlap = vec![e(0, 4), e(3, 2)];
+        assert!(coverage_issue(9, &overlap, 5).unwrap().contains("重叠"));
+        // 越过文件尾
+        let over = vec![e(0, 6)];
+        assert!(coverage_issue(9, &over, 5).unwrap().contains("越过文件尾"));
+        // 覆盖不足
+        let short = vec![e(0, 2)];
+        assert!(
+            coverage_issue(9, &short, 5)
+                .unwrap()
+                .contains("只覆盖到 2 块")
+        );
+        // 长度为 0
+        let zero = vec![e(0, 2), e(2, 0), e(2, 3)];
+        assert!(coverage_issue(9, &zero, 5).unwrap().contains("长度为 0"));
+        // 空文件却挂着 extent（inline 与叶节点同时非空的典型症状）
+        assert!(coverage_issue(9, &[e(0, 1)], 0).is_some());
     }
 }

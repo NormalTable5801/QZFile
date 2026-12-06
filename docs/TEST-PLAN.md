@@ -101,6 +101,8 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 **换发行版一致性（L3，已跑）**：Arch rootfs + chroot、rustc 1.98.0 重编，64 MiB 整镜像 BLAKE3 与 Ubuntu 完全相同（`1f6aaabd…43c9`），8 GiB 空卷 golden 也通过。步骤见 `docs/双系统开发.md` §8.2。
 
+**一致性扫描判据（L2，已跑）**：`fsck -n` 现在连 extent 表的**覆盖连续性**一起判——有洞、重叠、越过文件尾、覆盖不足、长度为 0、空文件挂 extent 记 `extent-coverage`；文件 `size` 与块数不匹配记 `size-blocks-mismatch`。短符号链接内联不占块，按 0 块算。
+
 ## 6. 篡改矩阵
 
 **QZSFS**（阶段 4）：对 8 GiB 空卷逐字段翻转——超级块明文头、密钥槽、Meta、Body 各块、位图、inode 表、目录块、journal 帧。每处 1 bit，期望"认证失败"，不允许任何一次"看起来成功"。
