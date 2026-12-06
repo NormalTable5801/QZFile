@@ -212,6 +212,16 @@ impl Volume {
 
 impl Volume {
     /// 在数据区里找一段连续空闲块并占位。返回数据区序号。
+    /// 一次事务最多带多少数据块：journal 能装多少就装多少（留 16 帧给 meta），
+    /// 但 desc 帧最多 515 个目标，一块数据还常带位图页 / inode 页 / extent 节点的
+    /// 零头，384 是实测不会撑爆 desc 的上限。
+    fn txn_blocks(&self) -> u64 {
+        self.body
+            .journal_frames
+            .saturating_sub(16)
+            .clamp(1, CHUNK_BLOCKS * 3)
+    }
+
     fn alloc_run(&mut self, n: u64, pending: &mut Vec<Pending>) -> Result<Vec<u64>, MountError> {
         if n == 0 {
             return Ok(Vec::new());
@@ -762,9 +772,9 @@ impl Volume {
             return Err(MountError::Exists);
         }
         // 大文件：先建空文件，再按事务容量分块写。否则一个事务装不下（journal 只有 256 帧）。
-        if data.len() as u64 > CHUNK_BLOCKS * BLOCK_SIZE && !stop_after_journal {
+        if data.len() as u64 > self.txn_blocks() * BLOCK_SIZE && !stop_after_journal {
             let ino = self.put_file_inner(parent, name, &[], false)?;
-            let step = (CHUNK_BLOCKS * BLOCK_SIZE) as usize;
+            let step = (self.txn_blocks() * BLOCK_SIZE) as usize;
             let mut off = 0usize;
             while off < data.len() {
                 let end = (off + step).min(data.len());
@@ -1134,7 +1144,7 @@ impl Volume {
     /// 按字节偏移写。大于一个事务能装下的量就**分块提交**（每块一次事务），
     /// 否则大文件会被 journal 帧数卡死（64 MiB 卷只有 256 帧 ≈ 1 MiB）。
     pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
-        let step = (CHUNK_BLOCKS * BLOCK_SIZE) as usize;
+        let step = (self.txn_blocks() * BLOCK_SIZE) as usize;
         // 跳过文件尾写（seek 到远处再写）会把中间那段"补零块"一次性塞进同一个事务，
         // 光按 data.len() 切片挡不住这种。先用 truncate 分块把长度撑到位，再写数据。
         let end = offset.saturating_add(data.len() as u64);
@@ -1307,7 +1317,7 @@ impl Volume {
     /// 改文件大小。缩：还掉尾部块（含不再需要的 extent 叶节点）；扩：分配并**真的写**零块。
     /// 一次扩太多时按事务容量分段提交。
     pub fn truncate(&mut self, ino: u64, new_size: u64) -> Result<(), MountError> {
-        let step = CHUNK_BLOCKS * BLOCK_SIZE;
+        let step = self.txn_blocks() * BLOCK_SIZE;
         let mut cur = self.read_inode(ino)?.size;
         while new_size > cur.saturating_add(step) {
             cur += step;
