@@ -9,3 +9,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+hmac = "0.12"
+sha2 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"

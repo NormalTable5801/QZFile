@@ -55,8 +55,9 @@ impl core::fmt::Debug for Key {
     }
 }
 
-/// 常数时间比较（长度不等先短路）。
-pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+/// 常数时间比较（长度不等先短路）。给帧层、槽层共用：比较的是 MAC/tag，不能按字节早退。
+#[must_use]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
