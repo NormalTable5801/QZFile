@@ -22,7 +22,7 @@
 - 已完成：阶段 4 M1——QZSFS 加密层（Argon2id 密钥槽、AES-256-GCM 块层、AES-SIV 文件名、超级块封装）与 `mini-mkfs` 确定性建卷；空卷 8 GiB 整镜像 golden 落地，四条 golden 齐了；`cargo test --workspace` 117 条全绿
 - 已完成：阶段 5 M2 只读路径——`qzsfs-core` 开卷（A/B 超级块选择、8 槽解锁、布局比对、脏卷拒挂）、inode / 目录 / extent / 文件读取、`fsck -n` 只读一致性扫描、`statfs`；`qzsfs` 命令行 `info/ls/cat/stat/fsck`（`ls -l` 长格式：类型+权限/大小/inode/名字）；`qzsfs-fuse` 只读前端（`Tree` 翻译层已测，真实挂载需 Linux 主机的 `/dev/fuse`）；10 万文件卷建卷/列目录/读文件/`fsck` 全绿；`cargo test --workspace` 155 条全绿
 - 已完成：M3 第一步 `qzsfs-journal` 帧层（4224 B 编解码、HMAC 先验、只重放已提交事务）
-- 进行中：阶段 5 之后（真实挂载验收、M3 写路径）
+- 进行中：阶段 5 之后——真实只读挂载验收（需有 `/dev/fuse` 的 Linux 主机跑 `scripts/mount-readonly-smoke.sh`）；M3 写路径等一个 SPEC 口径拍板（`epoch` 与块 AAD 冲突，见 [开工计划 §6.5.1](docs/开工计划.md)）
 - 语言与构建：Rust 单 workspace，双挂载后端（WinFsp / FUSE3），GUI 为 egui
 - 平台：Windows 11 22H2+ / Ubuntu Desktop 22.04+ / KDE Plasma 6（Arch），三条平等实现
 - 纪律：单一 profile、语义零降级、未知即拒绝、不自行实现任何密码原语
@@ -46,7 +46,13 @@
 
 ## 开始
 
-环境准备见 [依赖与环境清单](docs/依赖与环境清单.md)。两处容易踩的：
+环境准备见 [依赖与环境清单](docs/依赖与环境清单.md)。门禁一条命令：
+
+```bash
+scripts/gate.sh --with-golden --with-scale   # fmt / clippy / test / deny + 8 GiB golden + 10 万文件规模
+```
+
+两处容易踩的：
 
 - Windows 侧 `winfsp-sys` 只接受 `msvc` / `gnullvm` 三元组，classic `windows-gnu` 会在 build 时 panic
 - 仓库不写死三元组（`rust-toolchain.toml` 只写 `channel`），所以 Windows 侧要执行 **两条**，少一条都会在仓库外炸：
