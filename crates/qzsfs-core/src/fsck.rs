@@ -9,7 +9,10 @@
 //! 6. 块位图里被占、却没有 inode 认领的块（泄漏）；
 //! 7. extent 表必须**正好覆盖** `0..块数`：有洞、有重叠、末条伸过 `size` 都算坏
 //!    （`inline_extent` 与 extent 叶节点同时非空会在这里露出来）；
-//! 8. 普通文件的 `size` 必须落在 `(块数-1, 块数] × 4096` 区间里。
+//! 8. 普通文件的 `size` 必须落在 `(块数-1, 块数] × 4096` 区间里；
+//! 9. 目录里不许有重名条目；`..` 必须指向**真正含它的父目录**（根目录指自己），
+//!    一个目录不许有两个父（目录硬链接）；
+//! 10. 目录既没被任何目录项引用、又不在根上，算孤儿目录。
 
 use std::collections::BTreeMap;
 
@@ -231,15 +234,21 @@ impl Volume {
             inodes.insert(ino, node);
         }
 
-        // 逐目录：条目、`.`/`..`、引用数、子目录数
+        // 逐目录：条目、`.`/`..`、重名、引用数、子目录数、父子互指
         let mut refs: BTreeMap<u64, u64> = BTreeMap::new();
         let mut subdirs: BTreeMap<u64, u64> = BTreeMap::new();
+        // 子目录 → 真正含它的父目录（从正常条目里推出来）
+        let mut parents: BTreeMap<u64, u64> = BTreeMap::new();
+        // 目录 → 它自己 `..` 指的 inode
+        let mut dotdots: BTreeMap<u64, u64> = BTreeMap::new();
+        let root = self.body.root_inode;
         let dir_ids: Vec<u64> = inodes
             .iter()
             .filter(|(_, n)| n.is_dir())
             .map(|(i, _)| *i)
             .collect();
-        for d in dir_ids {
+        for d in &dir_ids {
+            let d = *d;
             let entries = match self.read_dir(d) {
                 Ok(e) => e,
                 Err(e) => {
@@ -248,7 +257,7 @@ impl Volume {
                 }
             };
             let mut has_dot = false;
-            let mut has_dotdot = false;
+            let mut seen: std::collections::BTreeSet<Vec<u8>> = std::collections::BTreeSet::new();
             for e in &entries {
                 let name = String::from_utf8_lossy(&e.name).into_owned();
                 if !inodes.contains_key(&e.inode) {
@@ -256,6 +265,11 @@ impl Volume {
                         "dir-entry-dangling",
                         format!("目录 {d} 的 {name:?} 指向不存在的 inode {}", e.inode),
                     );
+                }
+                // 同一目录里两个同名条目：查找会命中第一个，另一个永远读不到，
+                // 也就永远删不掉。名字按字节比（大小写敏感）。
+                if !seen.insert(e.name.clone()) {
+                    report.push("dir-duplicate-name", format!("目录 {d} 里有两个 {name:?}"));
                 }
                 match name.as_str() {
                     "." => {
@@ -265,12 +279,28 @@ impl Volume {
                         }
                     }
                     ".." => {
-                        has_dotdot = true;
+                        dotdots.insert(d, e.inode);
+                        // `..` 必须还指向一个目录；指到文件/不存在的 inode 都算坏
+                        if !inodes.get(&e.inode).is_some_and(Inode::is_dir) {
+                            report.push(
+                                "dotdot-wrong",
+                                format!("目录 {d} 的 `..` 指向非目录 inode {}", e.inode),
+                            );
+                        }
                     }
                     _ => {
                         *refs.entry(e.inode).or_default() += 1;
                         if inodes.get(&e.inode).is_some_and(Inode::is_dir) {
                             *subdirs.entry(d).or_default() += 1;
+                            // 一个目录只能有一个父：第二次被别的目录认领就是目录硬链接
+                            if let Some(prev) = parents.insert(e.inode, d)
+                                && prev != d
+                            {
+                                report.push(
+                                    "dir-multi-parent",
+                                    format!("目录 inode {} 同时挂在 {prev} 与 {d} 下", e.inode),
+                                );
+                            }
                         }
                     }
                 }
@@ -278,8 +308,15 @@ impl Volume {
             if !has_dot {
                 report.push("dot-missing", format!("目录 {d} 没有 `.`"));
             }
-            if !has_dotdot && d != self.body.root_inode {
-                report.push("dotdot-missing", format!("目录 {d} 没有 `..`"));
+        }
+
+        // 父子互指：`..` 必须等于"真正含它的那个父目录"，根目录指向自己
+        for d in &dir_ids {
+            let d = *d;
+            if let Some(why) =
+                parent_link_issue(d, dotdots.get(&d).copied(), parents.get(&d).copied(), root)
+            {
+                report.push("dotdot-wrong", why);
             }
         }
 
@@ -329,6 +366,35 @@ impl Volume {
             out.extend_from_slice(&self.read_meta_block(start + b, BlockClass::Meta)?);
         }
         Ok(out)
+    }
+}
+
+/// 目录的 `..` 是否和"真正含它的父目录"一致。
+///
+/// - 根目录：允许没有 `..`（老卷），有就必须指向自己；
+/// - 非根：必须有 `..`，且必须等于父目录；
+/// - 找不到父目录（没被任何目录项引用）单独报，免得把"孤儿"说成 `..` 错。
+fn parent_link_issue(
+    dir: u64,
+    dotdot: Option<u64>,
+    parent: Option<u64>,
+    root: u64,
+) -> Option<String> {
+    if dir == root {
+        return match dotdot {
+            Some(p) if p != root => Some(format!("根目录 {dir} 的 `..` 指向 {p}，应指向自己")),
+            _ => None,
+        };
+    }
+    let Some(parent) = parent else {
+        return Some(format!("目录 {dir} 没有被任何目录项引用（孤儿目录）"));
+    };
+    match dotdot {
+        None => Some(format!("目录 {dir} 没有 `..`")),
+        Some(p) if p != parent => Some(format!(
+            "目录 {dir} 的 `..` 指向 {p}，但真正含它的是 {parent}"
+        )),
+        Some(_) => None,
     }
 }
 
@@ -410,6 +476,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::coverage_issue;
+    use super::parent_link_issue;
     use super::{bit_set, count_bits};
     use crate::inode::Extent;
 
@@ -434,6 +501,24 @@ mod tests {
             phys: logic,
             len,
         }
+    }
+
+    #[test]
+    fn parent_link_rules() {
+        // 正常：父目录 7 里有 9，9 的 `..` 是 7
+        assert_eq!(parent_link_issue(9, Some(7), Some(7), 0), None);
+        // 根目录：没有 `..` 可以接受，指自己也可以
+        assert_eq!(parent_link_issue(0, None, None, 0), None);
+        assert_eq!(parent_link_issue(0, Some(0), None, 0), None);
+        // 根目录 `..` 指别人 → 坏
+        assert!(parent_link_issue(0, Some(3), None, 0).is_some());
+        // 非根缺 `..` → 坏
+        assert!(parent_link_issue(9, None, Some(7), 0).is_some());
+        // `..` 指错父 → 坏（rename 只改了父目录两边、没改被移目录的 `..` 就是这种）
+        let why = parent_link_issue(9, Some(3), Some(7), 0).unwrap();
+        assert!(why.contains("真正含它的是 7"), "{why}");
+        // 孤儿目录：没有任何父目录认领
+        assert!(parent_link_issue(9, Some(9), None, 0).is_some());
     }
 
     #[test]
