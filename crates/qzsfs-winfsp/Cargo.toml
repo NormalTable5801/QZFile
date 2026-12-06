@@ -5,7 +5,23 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "qzsfs-winfsp"
+path = "src/bin/qzsfs-winfsp.rs"
+
 [lints]
 workspace = true
 
 [dependencies]
+qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+
+# WinFsp 的 Rust 绑定只在 Windows 上编；Linux/CI 上这个 crate 只有骨架。
+[target.'cfg(windows)'.dependencies]
+winfsp = "0.13"
+# 直接用 sys crate 里的 FILE_ACCESS_RIGHTS / FILE_FLAGS_AND_ATTRIBUTES 类型，
+# 免得为了两个 newtype 把 windows crate 也拉进来。
+winfsp-sys = { version = "0.12", default-features = false }
+
+[build-dependencies]
+winfsp = "0.13"
