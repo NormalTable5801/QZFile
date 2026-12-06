@@ -1058,26 +1058,85 @@ impl Volume {
         self.commit(pending)
     }
 
-    /// 按字节偏移写。M3 用"整文件重写"实现（读 → 拼接 → 换块），
-    /// 文件大小不再受 4 块限制（> 4 块会自动建 extent 叶节点）；
-    /// 块级增量写留给 M4 的缓存层，语义先做对。
+    /// 按字节偏移写。**只碰被覆盖的那几块**（读 → 改 → 重封），不再整文件重写；
+    /// 越过文件尾时补零块、必要时建/复用 extent 叶节点。
     pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
         self.require_rw()?;
-        let node = self.read_inode(ino)?;
+        if data.is_empty() {
+            return Ok(offset);
+        }
+        let mut node = self.read_inode(ino)?;
         if node.is_dir() {
             return Err(MountError::Format("是目录，不能写"));
         }
-        let mut cur = self.read_file(ino)?;
         let end = usize::try_from(offset)
             .ok()
             .and_then(|o| o.checked_add(data.len()))
             .ok_or(MountError::Format("偏移过大"))?;
-        if cur.len() < end {
-            cur.resize(end, 0);
+        let end = end as u64;
+        let old_size = node.size;
+        let old_blocks = node.data_blocks();
+        let new_blocks = end.div_ceil(BLOCK_SIZE);
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        let mut phys = self.phys_of(&node)?;
+
+        if new_blocks > old_blocks {
+            let add = new_blocks - old_blocks;
+            let run = self.alloc_run(add, &mut pending)?;
+            self.body.free_blocks -= add;
+            phys.extend_from_slice(&run);
+            // 新块先按全 0 写一遍：位图置位但没封过的块读出来是 Auth。
+            for idx in &run {
+                pending.push(self.pending_data(*idx, &[0u8; BS])?);
+            }
+            let (ext, leaf) = self.fit_extents(&phys, node.extent_root, &mut pending)?;
+            node.inline_extents = ext;
+            node.extent_root = leaf;
         }
-        cur[offset as usize..end].copy_from_slice(data);
-        self.replace_file(ino, &cur)?;
-        Ok(end as u64)
+
+        // 受影响块：先按需读出来（新块当作全 0），再改、再整块重封。
+        let first = offset / BLOCK_SIZE;
+        let last = (end - 1) / BLOCK_SIZE;
+        let mut touched: std::collections::BTreeMap<u64, [u8; BS]> =
+            std::collections::BTreeMap::new();
+        for logic in first..=last {
+            let plain = if logic >= old_blocks {
+                [0u8; BS]
+            } else {
+                self.read_data_block(phys[logic as usize])?
+            };
+            touched.insert(logic, plain);
+        }
+        // 扩长时，旧尾块超出旧 size 的尾巴必须清零（不能让旧内容露出来）。
+        if new_blocks > old_blocks && old_blocks > 0 && old_size % BLOCK_SIZE != 0 {
+            let tail = (old_size % BLOCK_SIZE) as usize;
+            if let std::collections::btree_map::Entry::Vacant(v) = touched.entry(old_blocks - 1) {
+                let plain = self.read_data_block(phys[(old_blocks - 1) as usize])?;
+                v.insert(plain);
+            }
+            if let Some(plain) = touched.get_mut(&(old_blocks - 1)) {
+                plain[tail..].fill(0);
+            }
+        }
+        for (logic, plain) in touched.iter_mut() {
+            let block_start = logic * BLOCK_SIZE;
+            let from = offset.max(block_start);
+            let to = end.min(block_start + BLOCK_SIZE);
+            let src = (from - offset) as usize;
+            plain[(from - block_start) as usize..(to - block_start) as usize]
+                .copy_from_slice(&data[src..src + (to - from) as usize]);
+        }
+        for (logic, plain) in &touched {
+            pending.push(self.pending_data(phys[*logic as usize], plain)?);
+        }
+
+        node.size = old_size.max(end);
+        node.blocks = node.size.div_ceil(BLOCK_SIZE);
+        self.stage_inode(&mut pages, ino, &node)?;
+        self.flush_inode_pages(pages, &mut pending)?;
+        self.commit(pending)?;
+        Ok(end)
     }
 
     /// 把 `phys`（按逻辑序）写成 extent 布局：≤ 4 块走 inline，> 4 块用一个叶节点。
@@ -1144,43 +1203,6 @@ impl Volume {
             );
         }
         Ok(out)
-    }
-
-    /// 用新内容整体替换一个文件（释放旧块、分配新块、重写 inode）。
-    fn replace_file(&mut self, ino: u64, data: &[u8]) -> Result<(), MountError> {
-        let mut node = self.read_inode(ino)?;
-        let mut pending = Vec::new();
-        let mut pages = std::collections::BTreeMap::new();
-
-        let old_leaf = node.extent_root;
-        let old = self.owned_blocks(&node)?;
-        self.free_blocks(&old, &mut pending)?;
-        self.body.free_blocks += old.len() as u64;
-
-        let nblocks = data.len().div_ceil(BS) as u64;
-        if nblocks == 0 {
-            node.inline_extents.clear();
-            node.extent_root = 0;
-        } else {
-            let run = self.alloc_run(nblocks, &mut pending)?;
-            for b in 0..nblocks {
-                let from = (b as usize) * BS;
-                let to = (from + BS).min(data.len());
-                let mut plain = [0u8; BS];
-                plain[..to - from].copy_from_slice(&data[from..to]);
-                pending.push(self.pending_data(run[b as usize], &plain)?);
-            }
-            self.body.free_blocks -= nblocks;
-            let (ext, leaf) = self.fit_extents(&run, 0, &mut pending)?;
-            node.inline_extents = ext;
-            node.extent_root = leaf;
-            let _ = old_leaf; // 旧叶节点已在 `owned_blocks` 里还回去了
-        }
-        node.size = data.len() as u64;
-        node.blocks = nblocks;
-        self.stage_inode(&mut pages, ino, &node)?;
-        self.flush_inode_pages(pages, &mut pending)?;
-        self.commit(pending)
     }
 
     /// 改文件大小。缩：还掉尾部块（含不再需要的 extent 叶节点）；扩：分配并**真的写**零块。
@@ -1626,6 +1648,51 @@ mod tests {
         }
         let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
         assert_eq!(vol.read_file(1).unwrap().len(), 9);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn write_at_only_touches_the_blocks_it_covers() {
+        let (path, spec) = fixture("patchwrite");
+        let data: Vec<u8> = (0..12 * 4096u32).map(|i| (i % 241) as u8).collect();
+        let ino;
+        {
+            let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+            ino = vol.put_file(0, "p.bin", &data).unwrap();
+            let free_before = vol.body.free_blocks;
+            // 不跨块的块内改写：一个块都不该新分配
+            let at = 5 * 4096 + 100;
+            vol.write_file_at(ino, at, b"XY").unwrap();
+            assert_eq!(vol.body.free_blocks, free_before, "原地改写不该分配新块");
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(got.len(), data.len(), "原地改写不能改大小");
+            assert_eq!(&got[at as usize..at as usize + 2], b"XY");
+            assert_eq!(&got[..at as usize], &data[..at as usize]);
+            assert_eq!(
+                &got[at as usize + 2..],
+                &data[at as usize + 2..],
+                "除目标字节外一个字节都不能变"
+            );
+            // 跨块改写
+            let at2 = 7 * 4096 - 3;
+            vol.write_file_at(ino, at2, b"abcdef").unwrap();
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(&got[at2 as usize..at2 as usize + 6], b"abcdef");
+            // 跳过一段再写：洞按 0 读，大小到新尾
+            let at3 = 20 * 4096 + 7;
+            vol.write_file_at(ino, at3, b"tail").unwrap();
+            let got = vol.read_file(ino).unwrap();
+            assert_eq!(got.len() as u64, at3 + 4);
+            assert!(got[15 * 4096..at3 as usize].iter().all(|b| *b == 0));
+            assert_eq!(&got[at3 as usize..], b"tail");
+        }
+        let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
+        let report = vol.fsck().unwrap();
+        assert!(
+            report.issues.is_empty(),
+            "fsck 不该有问题：{:?}",
+            report.issues
+        );
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
