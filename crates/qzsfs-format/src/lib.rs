@@ -11,9 +11,11 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod body;
 pub mod header;
 pub mod layout;
 
+pub use body::{BODY_PLAIN_LEN, BodyError, SuperblockBody};
 pub use header::{HeaderDraft, PlainHeader, SbError};
 pub use layout::{Layout, LayoutError};
 

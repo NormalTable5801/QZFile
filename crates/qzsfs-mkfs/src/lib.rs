@@ -25,15 +25,16 @@ use qzsfs_crypto::{
     BlockAad, BlockClass, ImageKeys, Key, SlotParams, dir_key, seal_data, seal_meta, seal_name,
     seal_slot, seal_superblock,
 };
+use qzsfs_format::body::BODY_PLAIN_LEN;
 use qzsfs_format::header::{HeaderDraft, off};
-use qzsfs_format::{BLOCK_SIZE, Layout, SB_BODY_LEN, TAG_LEN};
+use qzsfs_format::{BLOCK_SIZE, Layout, SuperblockBody};
 
 /// 根 inode 号恒为 0（SPEC §3.2 `root_inode`）。
 pub const ROOT_INODE: u64 = 0;
 /// 根目录的目录代际。
 const ROOT_DIR_GENERATION: u32 = 0;
 /// 体明文长度。
-const BODY_PLAIN: usize = SB_BODY_LEN - TAG_LEN;
+const BODY_PLAIN: usize = BODY_PLAIN_LEN;
 
 /// 建卷输入。全是定值，没有"当前时间"这类隐含输入。
 #[derive(Debug, Clone)]
@@ -46,6 +47,31 @@ pub struct ImageSpec {
     pub passphrase: Vec<u8>,
     /// 卷标（UTF-8，≤ 64 B）。
     pub label: String,
+    /// 根目录下的测试文件（按顺序分配数据块，确定性）。
+    pub files: Vec<TestFile>,
+}
+
+/// 建卷时写进根目录的一个文件。内容按 4096 对齐铺在连续块上（一个 inline extent 覆盖）。
+#[derive(Debug, Clone)]
+pub struct TestFile {
+    /// 文件名（≤ 255 B）。
+    pub name: String,
+    /// 内容。
+    pub data: Vec<u8>,
+    /// 权限位（含类型位，普通文件用 `0o100644`）。
+    pub mode: u16,
+}
+
+impl TestFile {
+    /// 普通文件，`0o100644`。
+    #[must_use]
+    pub fn new(name: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
+        Self {
+            name: name.into(),
+            data: data.into(),
+            mode: 0o100_644,
+        }
+    }
 }
 
 impl ImageSpec {
@@ -57,6 +83,7 @@ impl ImageSpec {
             seed: [0x5au8; 32],
             passphrase: b"qzsfs-test".to_vec(),
             label: "qzsfs-empty-8gib".to_string(),
+            files: Vec::new(),
         }
     }
 
@@ -140,11 +167,38 @@ fn derive_nonce(seed: &[u8; 32], label: &str) -> [u8; 12] {
 }
 
 /// 建卷。`path` 会被截断重写；返回的镜像长度 = `layout.image_bytes()`。
+///
+/// 分配顺序是确定的：数据区序号 0 归根目录，之后按 `spec.files` 顺序连续铺。
 pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     if spec.label.len() > 64 {
         return Err(MkfsError::LabelTooLong);
     }
     let layout = Layout::from_total_blocks(spec.total_blocks).map_err(MkfsError::Layout)?;
+
+    // —— 先把分配算清楚（不落盘），因为 write_ops 要进超级块 ——
+    let file_blocks: Vec<u64> = spec
+        .files
+        .iter()
+        .map(|f| (f.data.len() as u64).div_ceil(BLOCK_SIZE))
+        .collect();
+    let used_data_blocks = 1 + file_blocks.iter().sum::<u64>();
+    let inodes_used = 1 + spec.files.len() as u64;
+    if used_data_blocks > layout.total_blocks {
+        return Err(MkfsError::Layout(qzsfs_format::LayoutError::Overflow));
+    }
+    if inodes_used > layout.inode_count {
+        return Err(MkfsError::Layout(qzsfs_format::LayoutError::Overflow));
+    }
+    let inode_table_pages = inodes_used.div_ceil(15);
+    let inode_bitmap_pages = inodes_used.div_ceil(4068 * 8);
+    let block_bitmap_pages = used_data_blocks.div_ceil(4068 * 8);
+    let write_ops = 1 // 租约
+        + inode_bitmap_pages
+        + block_bitmap_pages
+        + inode_table_pages
+        + used_data_blocks
+        + 1 // 备份布局
+        + 2; // 两份超级块
 
     // —— 密钥材料：全部从 seed 派生（测试专用；真实 mkfs 走 CSPRNG）——
     let dek = Key::from_bytes(derive(&spec.seed, "dek"));
@@ -155,12 +209,15 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     let keys = ImageKeys::derive(&dek, &image_uuid);
     let slot = seal_slot(&dek, &spec.passphrase, &salt, SlotParams::TEST)?;
 
-    // 这次建卷总共会加密多少块：租约 1 + 两张位图各 1 + inode 表 1 + 根目录 1
-    // + 备份布局 1 + 超级块 2。
-    let write_ops = 8u64;
-
-    let body = encode_body(&layout, &spec.label, write_ops)?;
-    debug_assert_eq!(body.len(), BODY_PLAIN);
+    let body = encode_body(
+        &layout,
+        &spec.label,
+        write_ops,
+        // free_blocks 只数**数据区**：位图覆盖的正是 data_start..total_blocks，
+        // 元数据区与超级块是固定开销，不参与"还剩多少块可写"。
+        layout.total_blocks - layout.data_start - used_data_blocks,
+        layout.inode_count - inodes_used,
+    )?;
 
     let file = OpenOptions::new()
         .read(true)
@@ -172,101 +229,145 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     let mut img = Image {
         out: BufWriter::new(file),
         written: 0,
+        layout,
+        data_start: layout.data_start,
     };
 
+    let epoch = 0u32;
+
     // 1. 租约块（明文全零 = 无租约，但整体加密，免得"全零"本身成为信号）
-    let lease_nonce = derive_nonce(&spec.seed, "nonce:lease");
     let lease = seal_meta(
         &keys.k_meta,
-        &lease_nonce,
+        &derive_nonce(&spec.seed, "nonce:lease"),
         BlockAad {
             block_id: layout.lease_block,
-            epoch: 0,
+            epoch,
             class: BlockClass::Lease,
         },
         &[0u8; qzsfs_crypto::META_PLAIN_LEN],
     )?;
     img.put(layout.lease_block, &lease)?;
 
-    // 2. inode 位图：只置 inode 0（根）
+    // 2. inode 位图：0..=n 置位
     let mut inode_bitmap = [0u8; qzsfs_crypto::META_PLAIN_LEN];
-    inode_bitmap[0] = 0b0000_0001;
-    let inode_bm_nonce = derive_nonce(&spec.seed, "nonce:inode-bitmap");
-    let inode_bm = seal_meta(
-        &keys.k_meta,
-        &inode_bm_nonce,
-        BlockAad {
-            block_id: layout.inode_bitmap_start,
-            epoch: 0,
-            class: BlockClass::Meta,
-        },
-        &inode_bitmap,
-    )?;
-    img.put(layout.inode_bitmap_start, &inode_bm)?;
+    for i in 0..inodes_used {
+        inode_bitmap[(i / 8) as usize] |= 1 << (i % 8);
+    }
+    for page in 0..inode_bitmap_pages {
+        let block = layout.inode_bitmap_start + page;
+        let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+        if page == 0 {
+            payload = inode_bitmap;
+        }
+        let sealed = seal_meta(
+            &keys.k_meta,
+            &derive_nonce(&spec.seed, &format!("nonce:inode-bitmap:{page}")),
+            BlockAad {
+                block_id: block,
+                epoch,
+                class: BlockClass::Meta,
+            },
+            &payload,
+        )?;
+        img.put(block, &sealed)?;
+    }
 
-    // 3. 块位图：数据区只用了 data 序号 0（根目录那一块）
+    // 3. 块位图：0..used_data_blocks 置位
     let mut block_bitmap = [0u8; qzsfs_crypto::META_PLAIN_LEN];
-    block_bitmap[0] = 0b0000_0001;
-    let block_bm_nonce = derive_nonce(&spec.seed, "nonce:block-bitmap");
-    let block_bm = seal_meta(
-        &keys.k_meta,
-        &block_bm_nonce,
-        BlockAad {
-            block_id: layout.block_bitmap_start,
-            epoch: 0,
-            class: BlockClass::Meta,
-        },
-        &block_bitmap,
-    )?;
-    img.put(layout.block_bitmap_start, &block_bm)?;
+    for i in 0..used_data_blocks {
+        block_bitmap[(i / 8) as usize] |= 1 << (i % 8);
+    }
+    for page in 0..block_bitmap_pages {
+        let block = layout.block_bitmap_start + page;
+        let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+        if page == 0 {
+            payload = block_bitmap;
+        }
+        let sealed = seal_meta(
+            &keys.k_meta,
+            &derive_nonce(&spec.seed, &format!("nonce:block-bitmap:{page}")),
+            BlockAad {
+                block_id: block,
+                epoch,
+                class: BlockClass::Meta,
+            },
+            &payload,
+        )?;
+        img.put(block, &sealed)?;
+    }
 
-    // 4. inode 表首块：inode 0 = 根目录
-    let mut inode_table = [0u8; qzsfs_crypto::META_PLAIN_LEN];
-    inode_table[..256].copy_from_slice(&encode_root_inode());
-    let inode_tbl_nonce = derive_nonce(&spec.seed, "nonce:inode-table");
-    let inode_tbl = seal_meta(
-        &keys.k_meta,
-        &inode_tbl_nonce,
-        BlockAad {
-            block_id: layout.inode_table_start,
-            epoch: 0,
-            class: BlockClass::Meta,
-        },
-        &inode_table,
-    )?;
-    img.put(layout.inode_table_start, &inode_tbl)?;
+    // 4. inode 表：inode 0 = 根目录，1..=n = 各文件
+    let mut extents: Vec<(u64, u64)> = Vec::new(); // (phys, len)
+    let mut cursor = 1u64; // 数据区序号 0 留给根目录
+    for len in &file_blocks {
+        extents.push((cursor, *len));
+        cursor += *len;
+    }
+    for page in 0..inode_table_pages {
+        let mut payload = [0u8; qzsfs_crypto::META_PLAIN_LEN];
+        for slot in 0..15u64 {
+            let ino = page * 15 + slot;
+            if ino >= inodes_used {
+                break;
+            }
+            let raw = if ino == 0 {
+                encode_root_inode()
+            } else {
+                let idx = (ino - 1) as usize;
+                let f = &spec.files[idx];
+                encode_file_inode(f, extents[idx].0, extents[idx].1)
+            };
+            let at = (slot as usize) * 256;
+            payload[at..at + 256].copy_from_slice(&raw);
+        }
+        let block = layout.inode_table_start + page;
+        let sealed = seal_meta(
+            &keys.k_meta,
+            &derive_nonce(&spec.seed, &format!("nonce:inode-table:{page}")),
+            BlockAad {
+                block_id: block,
+                epoch,
+                class: BlockClass::Meta,
+            },
+            &payload,
+        )?;
+        img.put(block, &sealed)?;
+    }
 
-    // 5. 根目录数据块（data 序号 0）
-    let dir_plain = encode_root_dir(&keys.k_name)?;
-    let dir_nonce = derive_nonce(&spec.seed, "nonce:data:0");
-    let (dir_ct, dir_tag) = seal_data(
-        &keys.k_data,
-        &dir_nonce,
-        BlockAad {
-            block_id: 0,
-            epoch: 0,
-            class: BlockClass::Data,
-        },
-        &dir_plain,
-    )?;
-    img.put(layout.data_start, &dir_ct)?;
-    // nonce / tag 分离区
-    let (n_block, n_off) = layout.nonce_slot(0);
-    img.put_raw(n_block * BLOCK_SIZE + n_off, &dir_nonce)?;
-    let (t_block, t_off) = layout.tag_slot(0);
-    img.put_raw(t_block * BLOCK_SIZE + t_off, &dir_tag)?;
+    // 5. 数据区：0 = 根目录，1.. = 文件
+    let mut names: Vec<(String, u64)> = spec
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.clone(), (i + 1) as u64))
+        .collect();
+    names.push((".".to_string(), ROOT_INODE));
+    names.push(("..".to_string(), ROOT_INODE));
+    let dir_plain = encode_dir(&keys.k_name, ROOT_INODE, &names)?;
+    write_data_block(&mut img, &keys, 0, &dir_plain, &spec.seed, epoch)?;
+
+    for (i, f) in spec.files.iter().enumerate() {
+        let (phys, blocks) = extents[i];
+        for b in 0..blocks {
+            let start = (b as usize) * BLOCK_SIZE as usize;
+            let end = (start + BLOCK_SIZE as usize).min(f.data.len());
+            let mut plain = [0u8; BLOCK_SIZE as usize];
+            if start < f.data.len() {
+                plain[..end - start].copy_from_slice(&f.data[start..end]);
+            }
+            write_data_block(&mut img, &keys, phys + b, &plain, &spec.seed, epoch)?;
+        }
+    }
 
     // 6. 备份布局块（体明文的副本，独立 nonce）
-    // 备份块明文 = 体明文 + 尾部补零到 4068 B（体只有 2968 B，元数据块固定 4068 B）
     let mut backup_plain = [0u8; qzsfs_crypto::META_PLAIN_LEN];
     backup_plain[..BODY_PLAIN].copy_from_slice(&body);
-    let backup_nonce = derive_nonce(&spec.seed, "nonce:backup-layout");
     let backup = seal_meta(
         &keys.k_meta,
-        &backup_nonce,
+        &derive_nonce(&spec.seed, "nonce:backup-layout"),
         BlockAad {
             block_id: layout.backup_layout_block,
-            epoch: 0,
+            epoch,
             class: BlockClass::Meta,
         },
         &backup_plain,
@@ -284,7 +385,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         }
         .encode();
         header[off::KEY_SLOTS..off::KEY_SLOTS + 128].copy_from_slice(&slot);
-        // 头 + 体在同一块里，所以整块交给密码层（§3.1 的 AAD 就是块内前 1096 B）。
         let sb = seal_superblock(&keys.k_meta, &header, &body)?;
         img.put(block_no, &sb)?;
     }
@@ -297,6 +397,31 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         image_uuid,
         blocks_written: img.written,
     })
+}
+
+fn write_data_block(
+    img: &mut Image,
+    keys: &ImageKeys,
+    index: u64,
+    plain: &[u8; BLOCK_SIZE as usize],
+    seed: &[u8; 32],
+    epoch: u32,
+) -> Result<(), MkfsError> {
+    let aad = BlockAad {
+        block_id: index,
+        epoch,
+        class: BlockClass::Data,
+    };
+    let nonce = derive_nonce(seed, &format!("nonce:data:{index}"));
+    let (ct, tag) = seal_data(&keys.k_data, &nonce, aad, plain)?;
+    let layout_data_start = img.data_start;
+    img.put(layout_data_start + index, &ct)?;
+    // nonce_slot / tag_slot 给的是"页块号 + 页内**索引**"，字节偏移要乘 12 / 16。
+    let (nb, no) = img.layout.nonce_slot(index);
+    img.put_raw(nb * BLOCK_SIZE + no * 12, &nonce)?;
+    let (tb, to) = img.layout.tag_slot(index);
+    img.put_raw(tb * BLOCK_SIZE + to * 16, &tag)?;
+    Ok(())
 }
 
 /// 流式计算整镜像的 BLAKE3（8 GiB 也只要几秒）。
@@ -314,111 +439,47 @@ pub fn image_hash(path: &Path) -> std::io::Result<[u8; 32]> {
     Ok(*hasher.finalize().as_bytes())
 }
 
-/// 块 0 的字段偏移（§3.2）。
-mod body_off {
-    pub(crate) const INODE_COUNT: usize = 0;
-    pub(crate) const INODE_BITMAP_START: usize = 8;
-    pub(crate) const INODE_BITMAP_BLOCKS: usize = 16;
-    pub(crate) const BLOCK_BITMAP_START: usize = 24;
-    pub(crate) const BLOCK_BITMAP_BLOCKS: usize = 32;
-    pub(crate) const INODE_TABLE_START: usize = 40;
-    pub(crate) const INODE_TABLE_BLOCKS: usize = 48;
-    pub(crate) const JOURNAL_START: usize = 56;
-    pub(crate) const JOURNAL_BLOCKS: usize = 64;
-    pub(crate) const JOURNAL_FRAMES: usize = 72;
-    pub(crate) const NONCE_AREA_START: usize = 80;
-    pub(crate) const NONCE_AREA_BLOCKS: usize = 88;
-    pub(crate) const TAG_AREA_START: usize = 96;
-    pub(crate) const TAG_AREA_BLOCKS: usize = 104;
-    pub(crate) const DATA_START: usize = 112;
-    pub(crate) const TOTAL_BLOCKS: usize = 120;
-    pub(crate) const FREE_BLOCKS: usize = 128;
-    pub(crate) const FREE_INODES: usize = 136;
-    pub(crate) const ROOT_INODE: usize = 144;
-    pub(crate) const EPOCH: usize = 152;
-    pub(crate) const STATE: usize = 156;
-    pub(crate) const JOURNAL_HEAD: usize = 160;
-    pub(crate) const JOURNAL_TAIL: usize = 168;
-    pub(crate) const LAST_SEQ: usize = 176;
-    pub(crate) const WRITE_OPS: usize = 184;
-    pub(crate) const CREATED_AT: usize = 192;
-    pub(crate) const LAST_MOUNTED_AT: usize = 200;
-    pub(crate) const MOUNT_COUNT: usize = 208;
-    pub(crate) const VOLUME_LABEL: usize = 216;
-    pub(crate) const VOLUME_LABEL_LEN: usize = 64;
-}
-
+/// 体明文：字段顺序与编码都在 `qzsfs-format::body`，这里只填值。
 fn encode_body(
     layout: &Layout,
     label: &str,
     write_ops: u64,
+    free_blocks: u64,
+    free_inodes: u64,
 ) -> Result<[u8; BODY_PLAIN], MkfsError> {
-    let mut b = [0u8; BODY_PLAIN];
-    let w = |b: &mut [u8; BODY_PLAIN], off: usize, v: u64| {
-        b[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    let body = SuperblockBody {
+        inode_count: layout.inode_count,
+        inode_bitmap_start: layout.inode_bitmap_start,
+        inode_bitmap_blocks: layout.inode_bitmap_blocks,
+        block_bitmap_start: layout.block_bitmap_start,
+        block_bitmap_blocks: layout.block_bitmap_blocks,
+        inode_table_start: layout.inode_table_start,
+        inode_table_blocks: layout.inode_table_blocks,
+        journal_start: layout.journal_start,
+        journal_blocks: layout.journal_blocks,
+        journal_frames: layout.journal_frames,
+        nonce_area_start: layout.nonce_area_start,
+        nonce_area_blocks: layout.nonce_area_blocks,
+        tag_area_start: layout.tag_area_start,
+        tag_area_blocks: layout.tag_area_blocks,
+        data_start: layout.data_start,
+        total_blocks: layout.total_blocks,
+        free_blocks,
+        free_inodes,
+        root_inode: ROOT_INODE,
+        epoch: 0,
+        state: 0,
+        journal_head: 0,
+        journal_tail: 0,
+        last_seq: 1,
+        write_ops,
+        // created_at / last_mounted_at 故意写 0：golden 不能含"当前时间"。
+        created_at: 0,
+        last_mounted_at: 0,
+        mount_count: 0,
+        volume_label: label.to_string(),
     };
-
-    w(&mut b, body_off::INODE_COUNT, layout.inode_count);
-    w(
-        &mut b,
-        body_off::INODE_BITMAP_START,
-        layout.inode_bitmap_start,
-    );
-    w(
-        &mut b,
-        body_off::INODE_BITMAP_BLOCKS,
-        layout.inode_bitmap_blocks,
-    );
-    w(
-        &mut b,
-        body_off::BLOCK_BITMAP_START,
-        layout.block_bitmap_start,
-    );
-    w(
-        &mut b,
-        body_off::BLOCK_BITMAP_BLOCKS,
-        layout.block_bitmap_blocks,
-    );
-    w(
-        &mut b,
-        body_off::INODE_TABLE_START,
-        layout.inode_table_start,
-    );
-    w(
-        &mut b,
-        body_off::INODE_TABLE_BLOCKS,
-        layout.inode_table_blocks,
-    );
-    w(&mut b, body_off::JOURNAL_START, layout.journal_start);
-    w(&mut b, body_off::JOURNAL_BLOCKS, layout.journal_blocks);
-    w(&mut b, body_off::JOURNAL_FRAMES, layout.journal_frames);
-    w(&mut b, body_off::NONCE_AREA_START, layout.nonce_area_start);
-    w(
-        &mut b,
-        body_off::NONCE_AREA_BLOCKS,
-        layout.nonce_area_blocks,
-    );
-    w(&mut b, body_off::TAG_AREA_START, layout.tag_area_start);
-    w(&mut b, body_off::TAG_AREA_BLOCKS, layout.tag_area_blocks);
-    w(&mut b, body_off::DATA_START, layout.data_start);
-    w(&mut b, body_off::TOTAL_BLOCKS, layout.total_blocks);
-    w(&mut b, body_off::FREE_BLOCKS, layout.total_blocks - 1); // 数据区只用了 1 块
-    w(&mut b, body_off::FREE_INODES, layout.inode_count - 1); // 只有根 inode
-    w(&mut b, body_off::ROOT_INODE, ROOT_INODE);
-    b[body_off::EPOCH..body_off::EPOCH + 4].copy_from_slice(&0u32.to_le_bytes());
-    b[body_off::STATE..body_off::STATE + 4].copy_from_slice(&0u32.to_le_bytes());
-    w(&mut b, body_off::JOURNAL_HEAD, 0);
-    w(&mut b, body_off::JOURNAL_TAIL, 0);
-    w(&mut b, body_off::LAST_SEQ, 1);
-    w(&mut b, body_off::WRITE_OPS, write_ops);
-    // created_at / last_mounted_at 故意写 0：golden 不能含"当前时间"。
-    w(&mut b, body_off::CREATED_AT, 0);
-    w(&mut b, body_off::LAST_MOUNTED_AT, 0);
-    w(&mut b, body_off::MOUNT_COUNT, 0);
-    debug_assert!(label.len() <= body_off::VOLUME_LABEL_LEN);
-    b[body_off::VOLUME_LABEL..body_off::VOLUME_LABEL + label.len()]
-        .copy_from_slice(label.as_bytes());
-    Ok(b)
+    Ok(body.encode())
 }
 
 /// 根 inode（§6）：目录、1 个 extent、逻辑块 0 → data 序号 0。
@@ -437,38 +498,60 @@ fn encode_root_inode() -> [u8; 256] {
     i
 }
 
-/// 根目录块（§7.1）：24 B 头 + "." 与 ".." 两条，按 key 升序。
-fn encode_root_dir(k_name: &Key) -> Result<[u8; BLOCK_SIZE as usize], MkfsError> {
-    let mut aad = [0u8; 12];
-    aad[..8].copy_from_slice(&ROOT_INODE.to_le_bytes());
-    aad[8..].copy_from_slice(&ROOT_DIR_GENERATION.to_le_bytes());
+/// 文件 inode（§6）：一个 inline extent 覆盖整段连续块。
+fn encode_file_inode(f: &TestFile, phys: u64, blocks: u64) -> [u8; 256] {
+    let mut i = [0u8; 256];
+    i[0..2].copy_from_slice(&f.mode.to_le_bytes());
+    i[2..4].copy_from_slice(&1u16.to_le_bytes()); // nlink
+    i[12..20].copy_from_slice(&(f.data.len() as u64).to_le_bytes());
+    i[20..28].copy_from_slice(&(blocks * (BLOCK_SIZE / 512)).to_le_bytes());
+    i[64..68].copy_from_slice(&1u32.to_le_bytes()); // generation
+    i[68..72].copy_from_slice(&0u32.to_le_bytes()); // logic
+    i[72..76].copy_from_slice(&u32::try_from(phys).unwrap_or(0).to_le_bytes());
+    i[76..80].copy_from_slice(&u32::try_from(blocks).unwrap_or(0).to_le_bytes());
+    i
+}
 
-    let mut entries = Vec::new();
-    for name in [&b"."[..], &b".."[..]] {
-        let key = dir_key(k_name, &aad, name)?;
-        let ct = seal_name(k_name, &aad, name)?;
-        // 记录里的密文字段 = max(name_len,16) + 16，再补到 16 的倍数。
+/// 一个目录块（§7.1）：24 B 头 + 若干条目，按 key 升序。
+fn encode_dir(
+    k_name: &Key,
+    parent: u64,
+    entries: &[(String, u64)],
+) -> Result<[u8; BLOCK_SIZE as usize], MkfsError> {
+    let mut aad = [0u8; 12];
+    aad[..8].copy_from_slice(&parent.to_le_bytes());
+    // dir_generation = 0（与 inode 的 generation 分开：前者给目录项 AAD，后者防 ABA）
+
+    let mut rows = Vec::new();
+    for (name, ino) in entries {
+        if name.len() > 255 {
+            return Err(MkfsError::LabelTooLong);
+        }
+        let key = dir_key(k_name, &aad, name.as_bytes())?;
+        let ct = seal_name(k_name, &aad, name.as_bytes())?;
         let ct_len = name.len().max(16) + 16;
         debug_assert_eq!(ct.len(), ct_len);
         let padded = ct_len.div_ceil(16) * 16;
         let mut e = Vec::with_capacity(28 + padded);
         e.extend_from_slice(&key);
-        e.extend_from_slice(&ROOT_INODE.to_le_bytes());
+        e.extend_from_slice(&ino.to_le_bytes());
         e.push(u8::try_from(name.len()).map_err(|_| MkfsError::LabelTooLong)?);
         e.extend_from_slice(&[0u8; 3]);
         e.extend_from_slice(&ct);
         e.resize(28 + padded, 0);
-        entries.push((key, e));
+        rows.push((key, e));
     }
-    entries.sort_by_key(|e| e.0);
+    rows.sort_by_key(|r| r.0);
 
     let mut block = [0u8; BLOCK_SIZE as usize];
     block[0] = 0; // level = 叶
-    block[4..8].copy_from_slice(&(entries.len() as u32).to_le_bytes());
-    block[12..20].copy_from_slice(&ROOT_INODE.to_le_bytes());
-    block[20..24].copy_from_slice(&ROOT_DIR_GENERATION.to_le_bytes());
-    let mut cursor = 24;
-    for (_, e) in &entries {
+    block[4..8].copy_from_slice(&(rows.len() as u32).to_le_bytes());
+    block[12..20].copy_from_slice(&parent.to_le_bytes());
+    let mut cursor = 24usize;
+    for (_, e) in &rows {
+        if cursor + e.len() > BLOCK_SIZE as usize {
+            return Err(MkfsError::LabelTooLong); // 单块目录装不下，本工具不做多块目录
+        }
         block[cursor..cursor + e.len()].copy_from_slice(e);
         cursor += e.len();
     }
@@ -480,6 +563,10 @@ fn encode_root_dir(k_name: &Key) -> Result<[u8; BLOCK_SIZE as usize], MkfsError>
 struct Image {
     out: BufWriter<File>,
     written: u64,
+    /// 只给数据块算 nonce/tag 区间用，不参与写入地址。
+    layout: Layout,
+    /// 数据区起始块。
+    data_start: u64,
 }
 
 struct Finished {
@@ -525,11 +612,11 @@ pub fn read_root_names(path: &Path, spec: &ImageSpec) -> Result<Vec<Vec<u8>>, Mk
 
     let (nb, no) = layout.nonce_slot(0);
     let mut nonce = [0u8; 12];
-    f.seek(SeekFrom::Start(nb * BLOCK_SIZE + no))?;
+    f.seek(SeekFrom::Start(nb * BLOCK_SIZE + no * 12))?;
     f.read_exact(&mut nonce)?;
     let (tb, to) = layout.tag_slot(0);
     let mut tag = [0u8; 16];
-    f.seek(SeekFrom::Start(tb * BLOCK_SIZE + to))?;
+    f.seek(SeekFrom::Start(tb * BLOCK_SIZE + to * 16))?;
     f.read_exact(&mut tag)?;
 
     let plain = qzsfs_crypto::open_data(

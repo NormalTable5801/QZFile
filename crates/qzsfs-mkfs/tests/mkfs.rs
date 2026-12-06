@@ -74,7 +74,8 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(rd(8), l.inode_bitmap_start);
     assert_eq!(rd(112), l.data_start);
     assert_eq!(rd(120), l.total_blocks);
-    assert_eq!(rd(128), l.total_blocks - 1);
+    // free_blocks 只数数据区：数据区块数 − 1（根目录）
+    assert_eq!(rd(128), l.total_blocks - l.data_start - 1);
     assert_eq!(rd(136), l.inode_count - 1);
     assert_eq!(rd(144), 0); // root inode
     assert_eq!(rd(184), 8); // write_ops

@@ -9,3 +9,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+fuser = { version = "0.16.0", default-features = false, features = ["abi-7-31"] }
+qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+libc = "0.2"
+
+[dev-dependencies]
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }

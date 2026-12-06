@@ -1,0 +1,531 @@
+//! 开卷与读块（SPEC §3.3 / §10）：这是只读路径的全部入口。
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+use qzsfs_crypto::{
+    BlockAad, BlockClass, ImageKeys, Key, META_PLAIN_LEN, dir_key as crypto_dir_key, open_data,
+    open_meta, open_slot, open_superblock,
+};
+use qzsfs_format::body::SuperblockBody;
+use qzsfs_format::{BLOCK_SIZE, Layout, PlainHeader, TAG_LEN};
+
+use crate::dir::{DirEntry, parse_dir_block};
+use crate::inode::{Extent, Inode};
+
+/// `statfs` 的返回，单位与 `statvfs(3)` 对齐：块数 + 块大小。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatFs {
+    pub block_size: u64,
+    pub blocks_total: u64,
+    pub blocks_free: u64,
+    pub inodes_total: u64,
+    pub inodes_free: u64,
+}
+
+impl StatFs {
+    pub fn total_bytes(&self) -> u64 {
+        self.blocks_total * self.block_size
+    }
+
+    pub fn free_bytes(&self) -> u64 {
+        self.blocks_free * self.block_size
+    }
+}
+
+/// 只读路径的失败原因。**每一条都有独立的处置**，不合并成"挂载失败"。
+#[derive(Debug)]
+pub enum MountError {
+    /// 系统调用失败。
+    Io(std::io::Error),
+    /// 结构不合法：码 6。
+    Format(&'static str),
+    /// 解锁失败：口令错或槽被改。码 5。
+    Unlock,
+    /// 认证失败：块或目录项被改。码 3。
+    Auth,
+    /// 布局与算术不一致，或两份超级块都不可用。码 6。
+    Layout(&'static str),
+    /// 路径不存在。
+    NotFound,
+}
+
+impl MountError {
+    /// 家族退出码（docs/ERRORS.md §1）。
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::Io(_) => 2,
+            Self::Format(_) | Self::Layout(_) => 6,
+            Self::Unlock => 5,
+            Self::Auth => 3,
+            Self::NotFound => 1,
+        }
+    }
+}
+
+impl core::fmt::Display for MountError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "读镜像失败：{e}"),
+            Self::Format(m) => write!(f, "结构不合法：{m}"),
+            Self::Unlock => write!(f, "解锁失败：口令错误或密钥槽被改"),
+            Self::Auth => write!(f, "认证失败：数据被篡改"),
+            Self::Layout(m) => write!(f, "布局不一致：{m}"),
+            Self::NotFound => write!(f, "路径不存在"),
+        }
+    }
+}
+
+impl std::error::Error for MountError {}
+
+impl From<std::io::Error> for MountError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<qzsfs_crypto::QsError> for MountError {
+    fn from(e: qzsfs_crypto::QsError) -> Self {
+        match e {
+            qzsfs_crypto::QsError::Unlock => Self::Unlock,
+            qzsfs_crypto::QsError::Auth => Self::Auth,
+            qzsfs_crypto::QsError::Format => Self::Format("密码层拒绝"),
+            qzsfs_crypto::QsError::Params => Self::Format("KDF 参数不合法"),
+        }
+    }
+}
+
+/// 打开后的只读卷。
+#[derive(Debug)]
+pub struct Volume {
+    file: File,
+    /// 布局（由明文头的 `total_blocks` 反推，已与体逐字段比对过）。
+    pub layout: Layout,
+    /// 胜出超级块的体。
+    pub body: SuperblockBody,
+    /// 胜出超级块的 `sb_seq`。
+    pub seq: u64,
+    /// 镜像 uuid。
+    pub image_uuid: [u8; 16],
+    keys: ImageKeys,
+}
+
+impl Volume {
+    /// 按 SPEC §3.3 的固定顺序开卷。
+    ///
+    /// `passphrase` 先试 A 的槽、再试 B 的槽；8 个槽里只要有一个解得开就用它。
+    pub fn open(path: impl AsRef<Path>, passphrase: &[u8]) -> Result<Self, MountError> {
+        let mut file = File::open(path)?;
+        let sb_a = read_block_raw(&mut file, 0)?;
+        let sb_b = read_block_raw(&mut file, 1)?;
+
+        let ha = PlainHeader::parse(&sb_a)
+            .ok()
+            .filter(|h| h.validate().is_ok());
+        let hb = PlainHeader::parse(&sb_b)
+            .ok()
+            .filter(|h| h.validate().is_ok());
+        if ha.is_none() && hb.is_none() {
+            return Err(MountError::Format("两块超级块的明文头都不合法"));
+        }
+
+        // 解锁：先 A 后 B，8 个槽里第一个解得开的就是它。
+        let mut unlocked: Option<([u8; 16], Key)> = None;
+        for (raw, header) in [(&sb_a, ha.as_ref()), (&sb_b, hb.as_ref())] {
+            let Some(h) = header else { continue };
+            if let Some(dek) = unlock_any(raw, h, passphrase) {
+                unlocked = Some((h.image_uuid(), dek));
+                break;
+            }
+        }
+        let (uuid, dek) = unlocked.ok_or(MountError::Unlock)?;
+
+        // 两份头的 uuid 必须一致，否则 B 的体解不开（k_meta 的派生盐不同）——直接拒。
+        if let Some(b) = hb.as_ref()
+            && b.image_uuid() != uuid
+        {
+            return Err(MountError::Layout("A/B 两份超级块的 image_uuid 不一致"));
+        }
+
+        let keys = ImageKeys::derive(&dek, &uuid);
+
+        let mut candidates: Vec<(u64, SuperblockBody, u64)> = Vec::new();
+        for (block, header) in [(0u64, ha.as_ref()), (1u64, hb.as_ref())] {
+            let Some(h) = header else { continue };
+            let raw = if block == 0 { &sb_a } else { &sb_b };
+            let Ok((body_plain, seq)) = open_superblock(&keys.k_meta, raw) else {
+                continue;
+            };
+            let body = SuperblockBody::parse(&body_plain).map_err(|e| {
+                MountError::Format(match e {
+                    qzsfs_format::BodyError::NonZeroReserved => "超级块体保留区非 0",
+                    qzsfs_format::BodyError::UndefinedStateBit => "超级块体 state 含未定义位",
+                    qzsfs_format::BodyError::BadLabel => "超级块体卷标不合法",
+                })
+            })?;
+            candidates.push((seq, body, h.total_blocks()));
+        }
+        if candidates.is_empty() {
+            return Err(MountError::Auth);
+        }
+        candidates.sort_by_key(|c| c.0);
+        let (seq, body, header_total_blocks) = candidates.pop().ok_or(MountError::Auth)?;
+
+        // 布局算术比对：体里每个区域都必须等于 §2 的公式算出来的值。
+        let layout = Layout::from_total_blocks(header_total_blocks)
+            .map_err(|_| MountError::Layout("total_blocks 无法推出布局"))?;
+        check_layout(&layout, &body)?;
+
+        if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
+            return Err(MountError::Layout(
+                "卷标记 needs_recovery，先跑 recover 再挂",
+            ));
+        }
+        if body.journal_head != body.journal_tail {
+            return Err(MountError::Layout(
+                "journal 未清空（head≠tail），先跑 recover",
+            ));
+        }
+
+        Ok(Self {
+            file,
+            layout,
+            body,
+            seq,
+            image_uuid: uuid,
+            keys,
+        })
+    }
+
+    fn read_block(&mut self, block: u64) -> Result<[u8; BLOCK_SIZE as usize], MountError> {
+        read_block_raw(&mut self.file, block)
+    }
+
+    /// 读一个块内封装的元数据块，返回 4068 B 明文。
+    pub fn read_meta_block(
+        &mut self,
+        block: u64,
+        class: BlockClass,
+    ) -> Result<[u8; META_PLAIN_LEN], MountError> {
+        let raw = self.read_block(block)?;
+        let aad = BlockAad {
+            block_id: block,
+            epoch: self.body.epoch,
+            class,
+        };
+        Ok(open_meta(&self.keys.k_meta, &raw, aad)?)
+    }
+
+    /// 读一个数据块（分离区：密文、nonce、tag 三处）。
+    pub fn read_data_block(&mut self, index: u64) -> Result<[u8; BLOCK_SIZE as usize], MountError> {
+        if index >= self.body.total_blocks {
+            return Err(MountError::Format("数据块序号越界"));
+        }
+        let ct = self.read_block(self.body.data_start + index)?;
+        // 页内是**索引**，不是字节偏移：nonce 12 B 一格、tag 16 B 一格。
+        let (nb, no) = self.layout.nonce_slot(index);
+        let mut nonce = [0u8; 12];
+        self.read_at(nb * BLOCK_SIZE + no * 12, &mut nonce)?;
+        let (tb, to) = self.layout.tag_slot(index);
+        let mut tag = [0u8; TAG_LEN];
+        self.read_at(tb * BLOCK_SIZE + to * 16, &mut tag)?;
+
+        let aad = BlockAad {
+            block_id: index,
+            epoch: self.body.epoch,
+            class: BlockClass::Data,
+        };
+        Ok(open_data(&self.keys.k_data, &nonce, aad, &ct, &tag)?)
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), MountError> {
+        self.file.seek(SeekFrom::Start(offset))?;
+        self.file.read_exact(buf)?;
+        Ok(())
+    }
+
+    /// 读 inode。`ino` 必须 < `inode_count`。
+    pub fn read_inode(&mut self, ino: u64) -> Result<Inode, MountError> {
+        if ino >= self.body.inode_count {
+            return Err(MountError::Format("inode 号越界"));
+        }
+        let per_block = 15u64;
+        let block = self.body.inode_table_start + ino / per_block;
+        let slot = (ino % per_block) as usize;
+        let plain = self.read_meta_block(block, BlockClass::Meta)?;
+        Inode::parse(&plain[slot * 256..slot * 256 + 256])
+    }
+
+    /// 列目录。多块目录按逻辑顺序拼起来；`level != 0` 的块一律拒绝。
+    pub fn read_dir(&mut self, ino: u64) -> Result<Vec<DirEntry>, MountError> {
+        let node = self.read_inode(ino)?;
+        if !node.is_dir() {
+            return Err(MountError::Format("不是目录"));
+        }
+        let mut out = Vec::new();
+        let mut dir_generation: Option<u32> = None;
+        for logic in 0..node.data_blocks() {
+            let phys = self.map_block(&node, logic)?;
+            let Some(phys) = phys else {
+                // 空洞在目录里意味着"块丢了"，不是"空块"。
+                return Err(MountError::Format("目录有空洞"));
+            };
+            let plain = self.read_data_block(phys)?;
+            let (generation, entries) = parse_dir_block(&plain, &self.keys.k_name, ino)?;
+            match dir_generation {
+                None => dir_generation = Some(generation),
+                Some(g) if g != generation => {
+                    return Err(MountError::Format("目录各块的 dir_generation 不一致"));
+                }
+                Some(_) => {}
+            }
+            if !crate::dir::keys_ascending(&entries) {
+                return Err(MountError::Format("目录块条目未按 key 升序"));
+            }
+            out.extend(entries);
+        }
+        Ok(out)
+    }
+
+    /// 按名查目录项（大小写不敏感，见 §7.1 的 `fold`）。
+    pub fn lookup(&mut self, parent: u64, name: &[u8]) -> Result<Option<u64>, MountError> {
+        let node = self.read_inode(parent)?;
+        if !node.is_dir() {
+            return Err(MountError::Format("不是目录"));
+        }
+        // 目录项的 AAD 用的是**目录块头里的 dir_generation**，不是 inode.generation
+        // （后者防 ABA，与 §7.1 的 AAD 无关）。所以先开第一块拿到它，再算查找键。
+        let phys = self
+            .map_block(&node, 0)?
+            .ok_or(MountError::Format("目录首块是空洞"))?;
+        let plain = self.read_data_block(phys)?;
+        let (generation, _) = crate::dir::parse_dir_block(&plain, &self.keys.k_name, parent)?;
+        let aad = crate::dir::dir_aad(parent, generation);
+        let want = crypto_dir_key(&self.keys.k_name, &aad, name)?;
+        for entry in self.read_dir(parent)? {
+            if entry.key == want {
+                return Ok(Some(entry.inode));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 绝对路径 → inode。支持 `.`、`..`、重复斜杠；不跟随符号链接。
+    pub fn resolve(&mut self, path: &str) -> Result<u64, MountError> {
+        let mut cur = self.body.root_inode;
+        let mut stack: Vec<u64> = Vec::new();
+        for part in path.split('/') {
+            match part {
+                "" | "." => continue,
+                ".." => {
+                    if let Some(prev) = stack.pop() {
+                        cur = prev;
+                    }
+                    continue;
+                }
+                name => {
+                    let next = self
+                        .lookup(cur, name.as_bytes())?
+                        .ok_or(MountError::NotFound)?;
+                    stack.push(cur);
+                    cur = next;
+                }
+            }
+        }
+        Ok(cur)
+    }
+
+    /// `statfs` 口径：容量与可用空间都只算**数据区**（元数据区是固定开销）。
+    ///
+    /// 与 `free_blocks` 同一口径，M3 的分配器也按这个数判"还能不能写"。
+    pub fn statfs(&self) -> StatFs {
+        let data_blocks = self.body.total_blocks - self.body.data_start;
+        StatFs {
+            block_size: 4096,
+            blocks_total: data_blocks,
+            blocks_free: self.body.free_blocks,
+            inodes_total: self.body.inode_count,
+            inodes_free: self.body.free_inodes,
+        }
+    }
+
+    /// 读整个文件（inode 的 `size` 字节）。稀疏洞读成 0。
+    pub fn read_file(&mut self, ino: u64) -> Result<Vec<u8>, MountError> {
+        let node = self.read_inode(ino)?;
+        if node.is_dir() {
+            return Err(MountError::Format("是目录，不是文件"));
+        }
+        let mut out = vec![0u8; node.size as usize];
+        let extents = self.collect_extents(&node)?;
+        for ext in &extents {
+            for i in 0..u64::from(ext.len) {
+                let logic = u64::from(ext.logic) + i;
+                let start = logic * BLOCK_SIZE;
+                if start >= node.size {
+                    break;
+                }
+                let block = self.read_data_block(ext.map(logic))?;
+                let end = (start + BLOCK_SIZE).min(node.size);
+                let n = (end - start) as usize;
+                out[start as usize..start as usize + n].copy_from_slice(&block[..n]);
+            }
+        }
+        Ok(out)
+    }
+
+    /// 逻辑块 → 数据区序号；没有覆盖就是洞。
+    pub fn map_block(&mut self, node: &Inode, logic: u64) -> Result<Option<u64>, MountError> {
+        for ext in self.collect_extents(node)? {
+            if ext.covers(logic) {
+                return Ok(Some(ext.map(logic)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 汇总 inline extent 与 extent 树。树只走一层叶子（内部节点递归）。
+    pub fn collect_extents(&mut self, node: &Inode) -> Result<Vec<Extent>, MountError> {
+        let mut out = node.inline_extents.clone();
+        if node.extent_root != 0 {
+            out.extend(self.read_extent_tree(node.extent_root, 0)?);
+        }
+        out.sort_by_key(|e| e.logic);
+        Ok(out)
+    }
+
+    fn read_extent_tree(&mut self, phys: u64, depth: u8) -> Result<Vec<Extent>, MountError> {
+        if depth > 8 {
+            return Err(MountError::Format("extent 树过深"));
+        }
+        let block = self.read_data_block(phys)?;
+        let level = block[0];
+        let count = u16::from_le_bytes([block[2], block[3]]) as usize;
+        let mut out = Vec::new();
+        if level == 0 {
+            if count > 255 || 16 + count * 16 > BLOCK_SIZE as usize {
+                return Err(MountError::Format("extent 叶节点 count 越界"));
+            }
+            for i in 0..count {
+                let at = 16 + i * 16;
+                let logic = u32::from_le_bytes(block[at..at + 4].try_into().unwrap_or([0; 4]));
+                let p = u32::from_le_bytes(block[at + 4..at + 8].try_into().unwrap_or([0; 4]));
+                let len = u32::from_le_bytes(block[at + 8..at + 12].try_into().unwrap_or([0; 4]));
+                if len == 0 {
+                    return Err(MountError::Format("extent 长度为 0"));
+                }
+                out.push(Extent {
+                    logic,
+                    phys: p,
+                    len,
+                });
+            }
+        } else {
+            if count > 255 || 16 + count * 16 > BLOCK_SIZE as usize {
+                return Err(MountError::Format("extent 内部节点 count 越界"));
+            }
+            for i in 0..count {
+                let at = 16 + i * 16;
+                let child = u64::from_le_bytes(block[at + 4..at + 12].try_into().unwrap_or([0; 8]));
+                out.extend(self.read_extent_tree(child, depth + 1)?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn check_layout(layout: &Layout, body: &SuperblockBody) -> Result<(), MountError> {
+    let pairs: [(&str, u64, u64); 16] = [
+        ("inode_count", layout.inode_count, body.inode_count),
+        (
+            "inode_bitmap_start",
+            layout.inode_bitmap_start,
+            body.inode_bitmap_start,
+        ),
+        (
+            "inode_bitmap_blocks",
+            layout.inode_bitmap_blocks,
+            body.inode_bitmap_blocks,
+        ),
+        (
+            "block_bitmap_start",
+            layout.block_bitmap_start,
+            body.block_bitmap_start,
+        ),
+        (
+            "block_bitmap_blocks",
+            layout.block_bitmap_blocks,
+            body.block_bitmap_blocks,
+        ),
+        (
+            "inode_table_start",
+            layout.inode_table_start,
+            body.inode_table_start,
+        ),
+        (
+            "inode_table_blocks",
+            layout.inode_table_blocks,
+            body.inode_table_blocks,
+        ),
+        ("journal_start", layout.journal_start, body.journal_start),
+        ("journal_blocks", layout.journal_blocks, body.journal_blocks),
+        ("journal_frames", layout.journal_frames, body.journal_frames),
+        (
+            "nonce_area_start",
+            layout.nonce_area_start,
+            body.nonce_area_start,
+        ),
+        (
+            "nonce_area_blocks",
+            layout.nonce_area_blocks,
+            body.nonce_area_blocks,
+        ),
+        ("tag_area_start", layout.tag_area_start, body.tag_area_start),
+        (
+            "tag_area_blocks",
+            layout.tag_area_blocks,
+            body.tag_area_blocks,
+        ),
+        ("data_start", layout.data_start, body.data_start),
+        ("total_blocks", layout.total_blocks, body.total_blocks),
+    ];
+    for (name, want, got) in pairs {
+        if want != got {
+            let _ = name;
+            return Err(MountError::Layout("体里的区域参数与 §2 的算术不一致"));
+        }
+    }
+    if body.free_blocks > body.total_blocks {
+        return Err(MountError::Layout("free_blocks 超过 total_blocks"));
+    }
+    if body.root_inode >= body.inode_count {
+        return Err(MountError::Layout("root_inode 越界"));
+    }
+    Ok(())
+}
+
+fn unlock_any(
+    _block: &[u8; BLOCK_SIZE as usize],
+    header: &PlainHeader<'_>,
+    passphrase: &[u8],
+) -> Option<Key> {
+    for i in 0..qzsfs_format::KEY_SLOTS {
+        let Some(slot) = header.slot(i) else { continue };
+        if slot[0] != 0 {
+            continue; // 只处理口令槽；密钥文件槽要等 keyfile 支持
+        }
+        let arr: [u8; 128] = slot.try_into().ok()?;
+        if let Ok(dek) = open_slot(&arr, passphrase) {
+            return Some(dek);
+        }
+    }
+    None
+}
+
+fn read_block_raw(file: &mut File, block: u64) -> Result<[u8; BLOCK_SIZE as usize], MountError> {
+    file.seek(SeekFrom::Start(block * BLOCK_SIZE))?;
+    let mut buf = [0u8; BLOCK_SIZE as usize];
+    file.read_exact(&mut buf)?;
+    Ok(buf)
+}

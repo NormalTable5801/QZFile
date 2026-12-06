@@ -1,0 +1,143 @@
+//! inode（SPEC §6）：256 B 定长，15 个一页，**绝不跨块**。
+
+use qzsfs_format::BLOCK_SIZE;
+
+use crate::volume::MountError;
+
+/// 一个 inline extent：`logic u32 ‖ phys u32 ‖ len u32`，`len` 单位块。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    /// 逻辑块号。
+    pub logic: u32,
+    /// 数据区序号（不是镜像绝对块号）。
+    pub phys: u32,
+    /// 连续块数。
+    pub len: u32,
+}
+
+impl Extent {
+    /// 是否覆盖某个逻辑块。
+    #[must_use]
+    pub fn covers(&self, logic: u64) -> bool {
+        let end = u64::from(self.logic) + u64::from(self.len);
+        logic >= u64::from(self.logic) && logic < end
+    }
+
+    /// 逻辑块 → 数据区序号。
+    #[must_use]
+    pub fn map(&self, logic: u64) -> u64 {
+        u64::from(self.phys) + (logic - u64::from(self.logic))
+    }
+}
+
+/// inode 的只读视图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inode {
+    /// 权限位（含类型位）。
+    pub mode: u16,
+    /// 硬链接数。
+    pub nlink: u16,
+    /// 属主。
+    pub uid: u32,
+    /// 属组。
+    pub gid: u32,
+    /// 字节数。
+    pub size: u64,
+    /// 已分配块数（512 B 单位）。
+    pub blocks: u64,
+    /// 访问时间（100 ns since 1601）。
+    pub atime: u64,
+    /// 修改时间。
+    pub mtime: u64,
+    /// 状态变更时间。
+    pub ctime: u64,
+    /// 创建时间。
+    pub crtime: u64,
+    /// 必须为 0。
+    pub flags: u32,
+    /// 防 ABA 的代际。
+    pub generation: u32,
+    /// 前四个 extent（小文件全内联）。
+    pub inline_extents: Vec<Extent>,
+    /// 溢出 extent 树的根（数据区序号），0 表示没有。
+    pub extent_root: u64,
+}
+
+impl Inode {
+    /// 从 256 B 解出。
+    pub fn parse(raw: &[u8]) -> Result<Self, MountError> {
+        if raw.len() != 256 {
+            return Err(MountError::Format("inode 长度不是 256 B"));
+        }
+        let u16_at = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
+        let u32_at =
+            |at: usize| u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
+        let u64_at = |at: usize| {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&raw[at..at + 8]);
+            u64::from_le_bytes(b)
+        };
+
+        if u32_at(60) != 0 {
+            return Err(MountError::Format("inode flags 非 0"));
+        }
+        if raw[124..132].iter().any(|b| *b != 0) || raw[192..256].iter().any(|b| *b != 0) {
+            return Err(MountError::Format("inode 保留区非 0"));
+        }
+
+        let mut inline_extents = Vec::new();
+        for i in 0..4 {
+            let base = 68 + i * 12;
+            let len = u32_at(base + 8);
+            if len == 0 {
+                continue;
+            }
+            inline_extents.push(Extent {
+                logic: u32_at(base),
+                phys: u32_at(base + 4),
+                len,
+            });
+        }
+
+        Ok(Self {
+            mode: u16_at(0),
+            nlink: u16_at(2),
+            uid: u32_at(4),
+            gid: u32_at(8),
+            size: u64_at(12),
+            blocks: u64_at(20),
+            atime: u64_at(28),
+            mtime: u64_at(36),
+            ctime: u64_at(44),
+            crtime: u64_at(52),
+            flags: u32_at(60),
+            generation: u32_at(64),
+            inline_extents,
+            extent_root: u64_at(116),
+        })
+    }
+
+    /// 目录。
+    #[must_use]
+    pub fn is_dir(&self) -> bool {
+        self.mode & 0o170_000 == 0o040_000
+    }
+
+    /// 普通文件。
+    #[must_use]
+    pub fn is_file(&self) -> bool {
+        self.mode & 0o170_000 == 0o100_000
+    }
+
+    /// 符号链接。
+    #[must_use]
+    pub fn is_symlink(&self) -> bool {
+        self.mode & 0o170_000 == 0o120_000
+    }
+
+    /// 数据块数（4096 单位）。
+    #[must_use]
+    pub fn data_blocks(&self) -> u64 {
+        self.size.div_ceil(BLOCK_SIZE)
+    }
+}

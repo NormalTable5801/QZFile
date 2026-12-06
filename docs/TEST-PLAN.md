@@ -57,7 +57,7 @@
 | `qzsfs-format/tests/data/empty-64mib.header.hex` | 同上，最小卷 | 1096 B | `300a2c8a646ca21076789a186831e740641dd86ee9533d26303a5b62bee85664` | 同上 |
 | `qzsbox-format/tests/data/empty-capsule.prefix.hex` | 空胶囊 Header+Slot | 176 B | `3e7c720216798dfd78702b766117d948c45d58387270f98c412b63f56a586148` | 同上 |
 | `qzsbox-core/tests/data/empty-capsule.192.hex` | **整段**空胶囊（含 16 B tag） | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | 固定 `file_key`/ephemeral/`wrap_nonce` 重生成，文件不变 |
-| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **空卷 8 GiB 整镜像**（BLAKE3 全量哈希） | 8 809 504 768 B | BLAKE3 `d63ad2e590029739ceee3da6308de3e034ec462eda7a5aa38ca10498f79fc791` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
+| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **空卷 8 GiB 整镜像**（BLAKE3 全量哈希；`mini-mkfs` 支持测试文件后重新生成，nonce 派生标签带页号） | 8 809 504 768 B | BLAKE3 `c71215a57cd2b22d9a92b9a8106bac2b5a884fccdf9b239002af9533a727a9de` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
 
 **QZSFS 整镜像 golden 已落地（阶段 4）**：`mini-mkfs` 用 `ImageSpec::empty_8gib()`（seed = 32 × `0x5a`、口令 `qzsfs-test`、卷标 `qzsfs-empty-8gib`）建 8 GiB 稀疏镜像，再对 8 GiB 全量求 BLAKE3。整条链路只写 8 块（两份超级块、租约、两张位图各一、inode 表首块、根目录数据块、备份布局），其余是全零洞——所以"同一 seed 同一字节"在 4 秒内可复核，而不是要拷 8 GiB。
 

@@ -13,3 +13,8 @@ name = "qzsfs"
 path = "src/main.rs"
 
 [dependencies]
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
+
+[dev-dependencies]
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }

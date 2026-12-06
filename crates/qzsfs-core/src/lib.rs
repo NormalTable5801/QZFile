@@ -1,5 +1,22 @@
-//! 路径解析、inode、目录 B+tree、extent、分配器、块缓存、权限、锁表、statfs、fsck 引擎
+//! QZSFS 只读路径：开卷、选超级块、解槽、读 inode / 目录 / 文件。
 //!
-//! 见 docs/QZSFS-方案设计.md 与 docs/QZSBOX-方案设计.md 的 §9（工程结构）。
+//! 顺序按 SPEC §3.3 与 §10 固定，不可交换：
+//! ① 明文头校验（零密码学）→ ② 解锁拿 DEK → ③ 试解 A/B 取 `sb_seq` 最大者 →
+//! ④ 布局与算术比对 → ⑤ 才允许读元数据。
 //!
-//! 阶段 0 骨架：尚无实现。按 docs/开工计划.md 的顺序，本 crate 在阶段 5 填充。
+//! 这里没有写路径、没有缓存、没有并发：它是"能读对"的最小实现，
+//! FUSE 与写路径建在它之上（阶段 5、6）。
+
+mod dir;
+mod fsck;
+mod inode;
+mod volume;
+
+pub use dir::DirEntry;
+pub use fsck::{Issue, Report as FsckReport};
+pub use inode::{Extent, Inode};
+pub use qzsfs_format::SuperblockBody;
+pub use volume::{MountError, StatFs, Volume};
+
+/// 目录项查找键：`BLAKE3(SIV(fold(name)))[0..16]`（SPEC §7.1）。
+pub use qzsfs_crypto::dir_key;
