@@ -274,7 +274,11 @@ impl CreateForm {
     pub fn plan(&self) -> Result<CreatePlan, String> {
         let path_text = self.path.trim();
         if path_text.is_empty() {
-            return Err("先给镜像路径（例如 /home/me/qzsfs.bin）".to_string());
+            return Err(if cfg!(windows) {
+                r"先给镜像路径（例如 D:\vault.bin）".to_string()
+            } else {
+                "先给镜像路径（例如 /home/me/qzsfs.bin）".to_string()
+            });
         }
         let size_text = self.size.trim().to_string();
         let bytes = qzsfs_format::parse_size(&size_text).map_err(|e| format!("标称容量：{e}"))?;

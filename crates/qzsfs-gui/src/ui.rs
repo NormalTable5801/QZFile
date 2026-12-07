@@ -15,8 +15,9 @@
 //! | 挂载 / 卸载 | ✅ 真的起 `qzsfs mount`，控制通道盯着它（G0） |
 //! | 进度与取消 | ✅ 会话就绪/已挂载/已跑秒数；取消 = 让后端收手，不是杀进程 |
 //! | 会话列表 | ✅ 本机所有会话都能看、能附加、能卸载（含 CLI 起的那种） |
-//! | H3 禁 dump | ✅ Linux（`prctl`）；Windows 在 G2 |
-//! | H2 防截屏 / Windows 侧 | ⏳ 需要 Windows 真机，见 UI §6.1 |
+//! | 挂载 / 卸载（Windows） | ✅ G2b 之后与 Linux 同一条路（命名管道） |
+//! | H3 禁 dump | 🟡 Linux 有 `prctl`；Windows 无等价能力（文档记为限制） |
+//! | H2 防截屏（Windows） | ✅ `qzsfs-unlock` 调 `WDA_EXCLUDEFROMCAPTURE` |
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -93,7 +94,30 @@ fn install_cjk_font(ctx: &egui::Context) {
 
 /// 界面本体的状态。`App` 是模型，这里只放纯 UI 的东西。
 /// 默认挂载点：只在界面上做默认值，最终仍由 `qzsfs mount` 判。
-const DEFAULT_MOUNTPOINT: &str = "/mnt/qzsfs";
+///
+/// Windows 上没有 `/mnt`，默认值若照抄 Linux 就是"点一下必然失败"。
+/// 所以那边挑第一个没被占用的盘符（Q: 起往后找），找不到就留空让用户填。
+#[cfg(windows)]
+fn default_mountpoint() -> String {
+    for letter in b'Q'..=b'Z' {
+        let drive = format!("{}:", letter as char);
+        if !std::path::Path::new(&format!("{drive}\\")).exists() {
+            return drive;
+        }
+    }
+    String::new()
+}
+
+#[cfg(not(windows))]
+fn default_mountpoint() -> String {
+    "/mnt/qzsfs".to_string()
+}
+
+/// 输入框的路径提示按平台给：Linux 写 `/path/to/x`，Windows 写 `D:\x`。
+#[must_use]
+fn p_hint(unix: &'static str, win: &'static str) -> &'static str {
+    if cfg!(windows) { win } else { unix }
+}
 
 struct Gui {
     app: App,
@@ -142,7 +166,7 @@ impl Gui {
             selected: None,
             tools: Tools::discover(),
             new_path: String::new(),
-            mountpoint: DEFAULT_MOUNTPOINT.to_string(),
+            mountpoint: default_mountpoint(),
             mount_rw: false,
             last_fsck: None,
             last_cli: String::new(),
@@ -387,7 +411,7 @@ impl eframe::App for Gui {
                 ui.horizontal(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.new_path)
-                            .hint_text("/path/to/qzsfs.bin")
+                            .hint_text(p_hint("/path/to/qzsfs.bin", "D:\\vault.bin"))
                             .desired_width(170.0),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -535,7 +559,7 @@ impl Gui {
                 ui.label("镜像路径");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.app.create.path)
-                        .hint_text("/home/me/qzsfs.bin")
+                        .hint_text(p_hint("/home/me/qzsfs.bin", "D:\\vault.bin"))
                         .desired_width(420.0),
                 );
                 ui.end_row();
@@ -850,7 +874,7 @@ impl Gui {
                     ui.label("私钥");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.box_key)
-                            .hint_text("/path/to/me.key")
+                            .hint_text(p_hint("/path/to/me.key", "D:\\keys\\me.key"))
                             .desired_width(280.0),
                     );
                     ui.label("名字");
@@ -936,21 +960,21 @@ impl Gui {
                         ui.label("收件人公钥");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.box_seal_to)
-                                .hint_text("/path/to/friend.pub")
+                                .hint_text(p_hint("/path/to/friend.pub", "D:\\keys\\friend.pub"))
                                 .desired_width(320.0),
                         );
                         ui.end_row();
                         ui.label("明文文件");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.box_seal_in)
-                                .hint_text("/path/to/note.txt")
+                                .hint_text(p_hint("/path/to/note.txt", "D:\\note.txt"))
                                 .desired_width(320.0),
                         );
                         ui.end_row();
                         ui.label("输出胶囊");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.box_seal_out)
-                                .hint_text("/path/to/note.qzsbox")
+                                .hint_text(p_hint("/path/to/note.qzsbox", "D:\\note.qzsbox"))
                                 .desired_width(320.0),
                         );
                         ui.end_row();
@@ -996,21 +1020,21 @@ impl Gui {
                         ui.label("我的私钥");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.box_open_key)
-                                .hint_text("/path/to/me.key")
+                                .hint_text(p_hint("/path/to/me.key", "D:\\keys\\me.key"))
                                 .desired_width(320.0),
                         );
                         ui.end_row();
                         ui.label("胶囊");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.box_open_in)
-                                .hint_text("/path/to/in.qzsbox")
+                                .hint_text(p_hint("/path/to/in.qzsbox", "D:\\in.qzsbox"))
                                 .desired_width(320.0),
                         );
                         ui.end_row();
                         ui.label("输出到");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.box_open_out)
-                                .hint_text("/path/to/out.txt")
+                                .hint_text(p_hint("/path/to/out.txt", "D:\\out.txt"))
                                 .desired_width(320.0),
                         );
                         ui.end_row();
@@ -1051,7 +1075,7 @@ impl Gui {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.qzsbox_path)
-                    .hint_text("/path/to/x.qzsbox")
+                    .hint_text(p_hint("/path/to/x.qzsbox", "D:\\x.qzsbox"))
                     .desired_width(300.0),
             );
             if ui.button("检视").clicked() {
@@ -1200,20 +1224,11 @@ impl Gui {
                 }
             };
 
+            // 两个平台同一条路：G2a 之后口令通道是匿名管道（Unix pipe(2) / Windows CreatePipe），
+            // 不再有"Windows 不支持"这一说。
             let outcome: std::io::Result<(bool, String, String)> = if needs_pass {
-                #[cfg(unix)]
-                {
-                    qzsfs_gui::handshake::run_box_lines(&tools, &args, &mut on_line)
-                        .map(|h| (h.is_ok(), h.cli_stdout, h.cli_stderr))
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = &mut on_line;
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::Unsupported,
-                        "Windows 的口令句柄传递属 G2，本轮不做",
-                    ))
-                }
+                qzsfs_gui::handshake::run_box_lines(&tools, &args, &mut on_line)
+                    .map(|h| (h.is_ok(), h.cli_stdout, h.cli_stderr))
             } else {
                 run_qzsbox_lines(&tools.qzsbox, &args, &mut on_line)
             };
@@ -1328,7 +1343,7 @@ impl Gui {
             ui.label("挂载点");
             ui.add(
                 egui::TextEdit::singleline(&mut self.mountpoint)
-                    .hint_text("/mnt/qzsfs")
+                    .hint_text(p_hint("/mnt/qzsfs", "S:"))
                     .desired_width(220.0),
             );
             ui.checkbox(&mut self.mount_rw, "读写");
@@ -1340,20 +1355,13 @@ impl Gui {
         };
         let mnt_ok = !self.mountpoint.trim().is_empty();
         let busy = self.job.is_some() || mine_here;
-        // Windows 侧控制通道是命名管道那一版（G2），没有它 GUI 看不见挂载状态，
-        // 与其"挂上了但界面一直显示开卷中"，不如明说这一版在 Windows 上先走 CLI。
-        let control_ok = cfg!(unix);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
-                    mnt_ok && !busy && self.tools.complete() && control_ok,
+                    mnt_ok && !busy && self.tools.complete(),
                     egui::Button::new("挂载"),
                 )
-                .on_hover_text(if control_ok {
-                    "真起 qzsfs mount；口令仍由 qzsfs-unlock 写进管道"
-                } else {
-                    "Windows 版挂载等 G2 的命名管道控制通道；现在请用 qzsfs mount"
-                })
+                .on_hover_text("真起 qzsfs mount；口令仍由 qzsfs-unlock 写进管道")
                 .clicked()
                 && mnt_ok
             {
@@ -1381,9 +1389,7 @@ impl Gui {
                 self.app.log.push(format!("已复制：{}", mount_action.cli()));
             }
             ui.label(
-                RichText::new(if !control_ok {
-                    "Windows：控制通道（G2）未做，挂载请走 CLI"
-                } else if unlocked {
+                RichText::new(if unlocked {
                     "已解锁只是看过体摘要；挂载会再向你要一次口令"
                 } else {
                     "挂载要口令：小窗里输，GUI 不接触字节"
