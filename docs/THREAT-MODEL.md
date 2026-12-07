@@ -72,7 +72,7 @@ UI 不属于安全边界——安全边界是 `qzsfs-core` + `qzsfs mount` 进�
 | 栏 | 内容 |
 |---|---|
 | **防** | I1 GUI 全程不持有 DEK / KEK、不接触口令字节；I2 口令不落磁盘、不进 argv/env、不上 socket、不进剪贴板；I3 密钥材料不进入"你调度不到的进程"（WebView 渲染进程、IME、崩溃上报器）；I4 UI 不参与任何安全判定；I5 破坏性动作不能单次点击完成；I6 交付物不含自动更新与网络栈 |
-| **不防** | 系统级 dump 无法完全禁止（H3 只做 `PR_SET_DUMPABLE=0` / 关闭 WER 与 LocalDumps）；Linux 无 `WDA_EXCLUDEFROMCAPTURE` 等价能力，截图 / 录屏不防（H2）；GUI 依赖树本身（GPU 驱动、字体栈） |
+| **不防** | 系统级 dump 无法完全禁止（H3 只做 `PR_SET_DUMPABLE=0` / 关闭 WER 与 LocalDumps）；Windows 已用 `WDA_EXCLUDEFROMCAPTURE` 把口令窗口排除出截图/录屏（H2，2026-12-07）；Linux 无等价能力，截图 / 录屏不防；GUI 依赖树本身（GPU 驱动、字体栈） |
 | **剩下** | 无（"GUI 进程 dump 中口令命中数为 0"是 UI §8 的验收项，不是这里的承诺） |
 | **关键约束** | 口令只经过短命 `qzsfs-unlock` 与 mount 两个进程（H4）；口令框绕开 IME、只收 ASCII 可见字符、缓冲在 drop 时 `zeroize`（H1）；GUI 可被 `--features gui` 编译掉 |
 
@@ -137,7 +137,7 @@ T13 / T14 这两行的价值在于：**它们是"不做什么"的证明**。任�
 1. **QZSBOX 无签名**：冒名投递、通道替换、旧文件重放、公钥被换、事后否认，五个场景全部不防（§7）。
 2. **QZSFS 抗回滚只在本机**：删掉 `%LOCALAPPDATA%\qzsfs\<uuid>.json` 或换台机器就绕过，不提供跨机 / 硬件级保证。
 3. **无侧信道防护**：功耗、缓存计时、访问模式一律不防。
-4. **Linux 无截图保护**，系统级 dump 也无法完全禁止（UI H2 / H3）。
+4. **Windows 上的截图保护只覆盖口令小窗**（`WDA_EXCLUDEFROMCAPTURE`）；**Linux 无截图保护**，系统级 dump 也无法完全禁止（UI H2 / H3）。
 5. **字节锁是唯一非等价点**：Windows 内核拒绝违规并发写，Linux 放行（QZSFS §7.4.4）。
 6. **实现远落后于设计**：§4 的 15 条里只有 T3 / T4 有代码；其余全是"格式已定、代码未写"。当前最大的真实风险不是设计缺口，是**进度**。
 

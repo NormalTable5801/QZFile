@@ -295,7 +295,7 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 | 解锁→体摘要→体检 | 点"解锁"→ helper 窗口敲口令（不点框，直接进）→ Enter | ✅ 卷标/inode/已用块正确，窗口自行关闭 |
 | 撞车时 UI 不冻 | 解锁过程中看转圈计时 | ✅ 每帧刷新，可点"取消等待" |
 
-**不能在沙箱验的**：真挂载（无 `/dev/fuse`）、HiDPI 缩放、Windows 侧 H2/H3 与 `--passphrase-handle`。
+**不能在沙箱验的**：真挂载（无 `/dev/fuse`）、HiDPI 缩放、Windows 侧 H3 与 `--passphrase-handle`（H2 已于 2026-12-07 在 Windows 真机验过：`GetWindowDisplayAffinity` 读回 `0x11`）。
 
 ## 16. H4 口令通道用例（2026-12-07 新增）
 

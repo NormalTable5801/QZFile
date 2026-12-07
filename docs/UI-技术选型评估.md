@@ -335,7 +335,7 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 | 编号 | 措施 | 必要性 | 工期 |
 |---|---|---|---|
 | **H1** | 口令框**强制直通输入**：忽略 IME 组合事件、只接受 ASCII 可见字符、缓冲 `with_capacity` 复用、自定义 `TextBuffer` 在 drop 时 `zeroize` | 必做 | 0.5 天 |
-| **H2** | Windows 上口令窗口调用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 阻止截图/录屏；Linux 无等价能力，列为已知限制 | 必做 | 0.5 天 |
+| **H2** | Windows 上口令窗口调用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 阻止截图/录屏；Linux 无等价能力，列为已知限制 | ✅ 已做（2026-12-07，`qzsfs-unlock` 首帧调一次，真机读回 `0x11`） | 0.5 天 |
 | **H3** | 进程启动即抑制转储：Linux `prctl(PR_SET_DUMPABLE, 0)`；Windows 关闭 WER UI 与 LocalDumps；文档声明"无法完全禁止系统级 dump" | 必做 | 0.5 天 |
 | **H4** | 口令不进长驻 GUI：`qzsfs-unlock` 作为**独立最小二进制**持有输入窗口，把口令写入 mount 继承的管道句柄，写完即退出 | **必做**（设计见 §3.4） | 2 天 |
 
@@ -394,7 +394,7 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 - 拖拽：`.qzsbox`/`.bin` 同时填"开封"与"检视"，`.pub` 填收件人，其余按"① 是否为空"当私钥或明文；路由是纯函数 `classify_drop()` + 3 条单测。**窗口级真拖放未验**（合成 XDND 源没能让 winit 回 `XdndStatus`），留人工。
 - GUI 的 control 用例修了一个测试竞态（同秒两个测试撞同一临时目录）。
 
-**G2 已全做完（2026-12-07 拆成两刀）：G2a 口令通道跨平台**（匿名管道 + `--passphrase-fd=0`，设计里的 `--passphrase-handle` 因此作废）、**G2b 控制通道命名管道**（`qzsfs_control::session` 两个后端共用；Windows 上 `status`/`cancel`/`unmount`/GUI 挂载会话都通）。**仍未做**：H2（Windows 防截屏）、G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）已在两处补齐：Linux 真内核用 QEMU 客户机跑完（`scripts/qemu-smoke.sh`），Windows 用 WinFsp 真挂载跑完（含 1 GiB，见 `docs/WINFSP.md` §5）。详见 [开工计划](开工计划.md) §6.9。
+**G2 已全做完（2026-12-07 拆成两刀）：G2a 口令通道跨平台**（匿名管道 + `--passphrase-fd=0`，设计里的 `--passphrase-handle` 因此作废）、**G2b 控制通道命名管道**（`qzsfs_control::session` 两个后端共用；Windows 上 `status`/`cancel`/`unmount`/GUI 挂载会话都通）。**仍未做**：G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放（H2 已于同日补上，见 §6.1）。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）已在两处补齐：Linux 真内核用 QEMU 客户机跑完（`scripts/qemu-smoke.sh`），Windows 用 WinFsp 真挂载跑完（含 1 GiB，见 `docs/WINFSP.md` §5）。详见 [开工计划](开工计划.md) §6.9。
 
 
 ---
