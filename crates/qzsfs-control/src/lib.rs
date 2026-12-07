@@ -13,14 +13,15 @@
 //! 用它，GUI 也用它，三边共用同一份定义，避免"各写一套 JSON"。
 
 use std::fs;
-#[cfg(unix)]
 use std::io::{self, BufRead, BufReader, Read as _, Write};
-#[cfg(not(unix))]
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+/// 会话生命周期（后端侧）：建会话文件、接客户端、按协议回答。
+/// 两个挂载后端共用这一份，换载体不改协议。
+pub mod session;
 
 /// 协议版本。字段只增不改；不认识的 `ev` 客户端应当忽略而不是崩。
 pub const PROTOCOL: u32 = 1;
@@ -214,6 +215,23 @@ pub fn kernel_mounts() -> Vec<(String, String, bool)> {
 #[must_use]
 pub fn is_mounted(mountpoint: &str) -> bool {
     kernel_mounts().iter().any(|(m, _, _)| m == mountpoint)
+}
+
+/// Windows 没有 `/proc/self/mountinfo`：盘符还能打开就算挂着。
+///
+/// 判据刻意选"存在"而不是"可写"：只读挂载也是挂着的，而 `Q:` 这种
+/// 挂载点一旦被卸掉，`exists()` 立刻变 false（WinFsp 会删掉重定向点）。
+#[cfg(not(unix))]
+#[must_use]
+pub fn is_mounted(mountpoint: &str) -> bool {
+    std::path::Path::new(mountpoint).exists()
+}
+
+/// Windows 没有内核挂载表这一层：会话列表就是全部事实。
+#[cfg(not(unix))]
+#[must_use]
+pub fn kernel_mounts() -> Vec<(String, String, bool)> {
+    Vec::new()
 }
 
 /// 列出会话。坏文件跳过（别人半路 rename 失败也不该让界面炸）。
@@ -454,61 +472,223 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
     ))
 }
 
-// ── 非 Unix：留接口，不装样子 ────────────────────────────────────────
+// ── 非 Unix：命名管道（G2b） ──────────────────────────────────────────
+//
+// 同一套 JSONL 协议，载体换成 Windows 命名管道 `\\.\pipe\qzsfs-<会话 id>`。
+// 会话文件里的 `socket` 字段在 Windows 上存的就是这个管道名，所以上层
+// （CLI / GUI / 后端）不需要知道平台差异——它只把 `SessionInfo::socket` 传进来。
+//
+// 这一段与 Unix 那一段是**刻意的两份实现**，不是能合并却没合并：Unix 那条路
+// 已被 `security-check.sh` 钉住（目录 0700 / socket 0600 / `sudo -u nobody` 连不上），
+// 动它要重跑一整套验收；Windows 这边换载体必然换语义（没有文件、没有 chmod、
+// accept 不能 select），硬套一层抽象只会把两边的差异藏进 if。
 
 #[cfg(not(unix))]
-pub struct Conn;
+use interprocess::local_socket::{
+    ConnectOptions, GenericNamespaced, ListenerNonblockingMode, ListenerOptions, Stream,
+    prelude::*,
+};
+#[cfg(not(unix))]
+use interprocess::TryClone;
+
+/// Windows 命名管道的前缀。会话文件里存全名，方便人直接看。
+#[cfg(not(unix))]
+const PIPE_PREFIX: &str = r"\\.\pipe\";
+
+#[cfg(not(unix))]
+fn to_ns(flat: &str) -> io::Result<interprocess::local_socket::Name<'static>> {
+    flat.to_owned()
+        .to_ns_name::<GenericNamespaced>()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))
+}
+
+/// 会话目录下的 `<id>.sock` → 管道扁平名 `qzsfs-<id>`。
+#[cfg(not(unix))]
+fn flat_name(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("qzsfs");
+    format!("qzsfs-{stem}")
+}
+
+#[cfg(not(unix))]
+#[derive(Debug)]
+pub struct Conn {
+    reader: BufReader<Stream>,
+    writer: Stream,
+}
 
 #[cfg(not(unix))]
 impl Conn {
-    /// GUI 每帧都会调它；Windows 上要能编过，只报"没实现"。
-    pub fn send_command(&mut self, _cmd: &Command) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
-        ))
+    /// 用一条已连上的管道建 `Conn`（读写各持一份句柄）。
+    pub fn from_stream(stream: Stream) -> io::Result<Self> {
+        let writer = stream.try_clone()?;
+        Ok(Self {
+            reader: BufReader::new(stream),
+            writer,
+        })
     }
+
+    fn write_line<T: Serialize>(&mut self, v: &T) -> io::Result<()> {
+        let mut line = serde_json::to_vec(v).map_err(io::Error::other)?;
+        line.push(b'\n');
+        self.writer.write_all(&line)?;
+        self.writer.flush()
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<String>> {
+        // 与 Unix 同一条上限：一行最多 64 KiB，坏掉的对端不能把内存吃掉。
+        const MAX_LINE: u64 = 64 * 1024;
+        let mut line = String::new();
+        let n = (&mut self.reader).take(MAX_LINE).read_line(&mut line)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        if !line.ends_with('\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                if n as u64 >= MAX_LINE {
+                    "控制通道的一行超过 64 KiB"
+                } else {
+                    "控制通道的帧没有换行就结束了"
+                },
+            ));
+        }
+        Ok(Some(line))
+    }
+
+    /// 后端 → 客户端：发一条事件，立刻 flush。
+    pub fn send_event(&mut self, ev: &Event) -> io::Result<()> {
+        self.write_line(ev)
+    }
+
+    /// 客户端 → 后端：发一条命令。
+    pub fn send_command(&mut self, cmd: &Command) -> io::Result<()> {
+        self.write_line(cmd)
+    }
+
+    /// 读一条命令（后端用）。对端关掉返回 `Ok(None)`。
+    pub fn recv_command(&mut self) -> io::Result<Option<Command>> {
+        match self.read_line()? {
+            None => Ok(None),
+            Some(line) => serde_json::from_str(line.trim())
+                .map(Some)
+                .map_err(io::Error::other),
+        }
+    }
+
+    /// 读一条事件（客户端用）。
     pub fn recv_event(&mut self) -> io::Result<Option<Event>> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
-        ))
+        match self.read_line()? {
+            None => Ok(None),
+            Some(line) => serde_json::from_str(line.trim())
+                .map(Some)
+                .map_err(io::Error::other),
+        }
     }
+
+    /// 命名管道没有 `SO_RCVTIMEO` 那样的读超时：这里接受调用但**什么都不做**。
+    /// 需要"别被卡死的后端拖住"的调用方走 [`fetch_stat`]——它用一根线程 +
+    /// `recv_timeout` 实现超时，不依赖载体。
     pub fn set_read_timeout(&self, _dur: Option<std::time::Duration>) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
-        ))
+        Ok(())
     }
 }
 
+/// 后端侧的监听器。命名管道句柄一关就消失，不需要像 Unix 那样 `remove_file`。
 #[cfg(not(unix))]
-pub struct Listener;
+#[derive(Debug)]
+pub struct Listener {
+    inner: interprocess::local_socket::Listener,
+    shown: PathBuf,
+}
 
 #[cfg(not(unix))]
 impl Listener {
-    pub fn bind(_path: &Path) -> io::Result<Self> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
-        ))
+    /// 绑定一根管道。同名管道已存在时 `create_sync` 直接 `AddrInUse`——
+    /// 这正是 Unix 那边"先探活、别抢别人"的等价物，而且不需要探。
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            ensure_dir(parent)?;
+        }
+        let flat = flat_name(path);
+        let name = to_ns(&flat)?;
+        let inner = ListenerOptions::new().name(name).create_sync()?;
+        Ok(Self {
+            inner,
+            shown: PathBuf::from(format!("{PIPE_PREFIX}{flat}")),
+        })
     }
+
     pub fn accept(&self) -> io::Result<Conn> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "同上"))
+        let stream = self.inner.accept()?;
+        Conn::from_stream(stream)
     }
-    pub fn set_nonblocking(&self, _yes: bool) -> io::Result<()> {
-        Ok(())
+
+    /// 让"没有客户端"时 accept 能返回。命名管道只有 Accept 方向可设非阻塞。
+    pub fn set_nonblocking(&self, yes: bool) -> io::Result<()> {
+        self.inner.set_nonblocking(if yes {
+            ListenerNonblockingMode::Accept
+        } else {
+            ListenerNonblockingMode::Neither
+        })
     }
+
+    #[must_use]
     pub fn path(&self) -> &Path {
-        Path::new("")
+        &self.shown
+    }
+}
+
+/// 连一个会话。
+#[cfg(not(unix))]
+pub fn connect(info: &SessionInfo) -> io::Result<Conn> {
+    let flat = info
+        .socket
+        .strip_prefix(PIPE_PREFIX)
+        .unwrap_or(&info.socket)
+        .to_owned();
+    let name = to_ns(&flat)?;
+    let stream = ConnectOptions::new().name(name).connect_sync()?;
+    Conn::from_stream(stream)
+}
+
+/// 连上、要一份快照。`status` 与 GUI 的"附加"都走这条。
+///
+/// 与 Unix 版语义相同，只是"超时"换了个实现：命名管道没有读超时，就用一根线程
+/// 阻塞读、主线程 `recv_timeout`。线程可能在超时后仍然挂着，但它不持锁、不写盘，
+/// 进程退出即结束——比让 GUI 卡在一条死管道上强。
+#[cfg(not(unix))]
+pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Result<Stat> {
+    let info = info.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(fetch_stat_blocking(&info));
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(r) => r,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "后端没有在超时内回应",
+        )),
     }
 }
 
 #[cfg(not(unix))]
-pub fn connect(_info: &SessionInfo) -> io::Result<Conn> {
+fn fetch_stat_blocking(info: &SessionInfo) -> io::Result<Stat> {
+    let mut conn = connect(info)?;
+    conn.send_command(&Command::Ping)?;
+    for _ in 0..16 {
+        match conn.recv_event()? {
+            Some(Event::Stat { stat }) => return Ok(stat),
+            Some(_) => continue,
+            None => break,
+        }
+    }
     Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
+        io::ErrorKind::UnexpectedEof,
+        "后端没有给出快照",
     ))
 }
 
@@ -525,6 +705,56 @@ mod tests {
         ));
         ensure_dir(&dir).unwrap();
         dir
+    }
+
+    /// Windows 侧的控制通道：真起一根命名管道、真跑一问一答。
+    /// 钉的是"载体换了，JSONL 语义没换"。
+    #[cfg(not(unix))]
+    #[test]
+    fn named_pipe_roundtrip_carries_the_same_jsonl() {
+        let dir = tmpdir("pipe");
+        let path = dir.join("s1.sock");
+        let listener = Listener::bind(&path).unwrap();
+        let socket = listener.path().to_string_lossy().into_owned();
+        assert!(
+            socket.starts_with(r"\\.\pipe\qzsfs-"),
+            "会话文件里该存管道全名，实际 {socket}"
+        );
+
+        let info = SessionInfo {
+            protocol: PROTOCOL,
+            session: "s1".to_string(),
+            image: r"C:\v.img".to_string(),
+            mountpoint: "Q:".to_string(),
+            rw: false,
+            pid: std::process::id(),
+            socket,
+            started_at: 1,
+        };
+
+        let server = std::thread::spawn(move || {
+            let mut conn = listener.accept().unwrap();
+            assert!(matches!(conn.recv_command().unwrap(), Some(Command::Ping)));
+            conn.send_event(&Event::Stat {
+                stat: Stat {
+                    session: "s1".to_string(),
+                    image: r"C:\v.img".to_string(),
+                    mountpoint: "Q:".to_string(),
+                    rw: false,
+                    pid: 4242,
+                    uptime_secs: 7,
+                    mounted: false,
+                    cancel_requested: false,
+                },
+            })
+            .unwrap();
+        });
+
+        let stat = fetch_stat(&info, std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(stat.session, "s1");
+        assert_eq!(stat.uptime_secs, 7);
+        server.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     // Windows 侧还没有会话目录（命名管道版是 G2 之后的活）：`prune_stale` 那边
