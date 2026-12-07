@@ -73,6 +73,16 @@ sudo pacman -S noto-fonts-cjk          # Arch
 GUI 渲染走 OpenGL（eframe + glow），没有 GPU 的机器（虚拟机、远程桌面）靠
 llvmpipe 软渲染也能跑，只是帧率低。X11 与 Wayland 两个后端都编进去了。
 
+**GUI 必须带 feature 构建**，而且它会被 `cargo test --workspace` 覆盖：
+
+```powershell
+cargo build --release -p qzsfs-gui --features gui   # 7.4 MB，真界面
+```
+
+`cargo test --workspace` 会构建 bin target（不带 `gui`），把上一步的 exe 覆盖成
+约 129 KB 的**桩**——桩双击时在 Windows 上会弹框说"没有编译 GUI"，不会静默闪退。
+所以顺序是：**先测试，最后再编 GUI**。
+
 两处容易踩的：
 
 - Windows 侧 `winfsp-sys` 只接受 `msvc` / `gnullvm` 三元组，classic `windows-gnu` 会在 build 时 panic

@@ -40,3 +40,8 @@ eframe = { version = "0.38", optional = true, default-features = false, features
 [dev-dependencies]
 # 测试要造一个真卷（TEST 槽参数，秒级）；只在测试里用，不进产物。
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
+
+# 桩（无 `gui` feature）在 Windows 上要弹框说明"这个 exe 没编 GUI"，
+# 否则双击只有控制台闪一下。一条 MessageBoxW，别的什么都不用。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
