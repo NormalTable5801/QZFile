@@ -1,12 +1,18 @@
 //! GUI 侧的控制通道客户端：**一条后台线程管一条连接**，界面只收发消息。
 //!
-//! 为什么不直接在 UI 线程读：`recv` 是阻塞的，一读就得卡住整窗；而且
-//! `status` 类的调用要设超时才有意义。所以这里固定成"线程持有 `Conn`"：
+//! 为什么不直接在 UI 线程读：`recv` 是阻塞的，一读就得卡住整窗。所以这里
+//! 固定成"线程持有 `Conn`"，而且**读和写各占一半**：
 //!
 //! ```text
-//!   UI ──cmd_tx──> 线程 ──send──> socket
-//!   UI <──ev_rx─── 线程 <─recv──  socket      （读超时 200 ms，顺手每 500 ms 补一次 Ping）
+//!   UI ──cmd_tx──> 写线程 ──send──> socket          （顺手每 500 ms 补一次 Ping）
+//!   UI <──ev_rx─── 写线程 <─ev_rx── 读线程 <─recv── socket
 //! ```
+//!
+//! 为什么要拆两根：Unix 上可以用 `SO_RCVTIMEO` 让 `recv` 每 200 ms 返回一次，
+//! 一套循环"先发后读"就够了；**Windows 的命名管道没有读超时**（
+//! `Conn::set_read_timeout` 在那边是空操作），单循环就会卡死在 `recv`，
+//! 连上之后再也发不出 `Unmount`——实测症状就是"挂载成功，卸载按钮点了没反应"。
+//! 拆开之后两个平台同一条路径。
 //!
 //! 线程退出条件：收到 `Bye`、对端关连接、或 UI 丢掉 `Attach`（`cmd_tx` 断）。
 
@@ -83,11 +89,21 @@ impl Attach {
     }
 }
 
-/// 线程主体：只管搬运，不做判断。
+/// 写半边：把 UI 的命令写出去，把读线程收来的事件转给 UI，顺手补 Ping。
+///
+/// 这个循环**一次都不阻塞在读上**——读全在 [`read_loop`] 里。
 fn pump(mut conn: Conn, cmd_rx: Receiver<Command>, ev_tx: Sender<Event>) {
+    // 复制一份句柄给读线程：Unix 是 `dup`，Windows 是 `DuplicateHandle`。
+    let reader = match conn.try_clone() {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let (in_tx, in_rx) = channel::<Event>();
+    std::thread::spawn(move || read_loop(reader, in_tx));
+
     let mut last_ping = Instant::now();
     loop {
-        // 1) 先把 UI 想说的话发出去
+        // 1) 先把 UI 想说的话发出去（卸载/取消就靠这一步，不能被读挡住）
         loop {
             match cmd_rx.try_recv() {
                 Ok(cmd) => {
@@ -99,15 +115,44 @@ fn pump(mut conn: Conn, cmd_rx: Receiver<Command>, ev_tx: Sender<Event>) {
                 Err(TryRecvError::Disconnected) => return,
             }
         }
-        // 2) 再读一条事件；读超时就当"这一轮没消息"
+        // 2) 把读线程收到的事件转给 UI
+        loop {
+            match in_rx.try_recv() {
+                Ok(ev) => {
+                    let bye = matches!(ev, Event::Bye { .. });
+                    if ev_tx.send(ev).is_err() || bye {
+                        return;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                // 读线程退了（对端关连接）——这边也没有继续的意义
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        // 3) 定期要一份快照：界面上的"已挂载 / 已跑 N 秒"靠它刷新
+        if last_ping.elapsed() >= Duration::from_millis(500) {
+            if conn.send_command(&Command::Ping).is_err() {
+                return;
+            }
+            last_ping = Instant::now();
+        }
+        // 让出 CPU：50 ms 一轮，界面的手感远在这个量级之上。
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// 读半边：阻塞地收事件，收到就丢给 `pump`。
+fn read_loop(mut conn: Conn, tx: Sender<Event>) {
+    loop {
         match conn.recv_event() {
             Ok(Some(ev)) => {
                 let bye = matches!(ev, Event::Bye { .. });
-                if ev_tx.send(ev).is_err() || bye {
+                if tx.send(ev).is_err() || bye {
                     return;
                 }
             }
             Ok(None) => return,
+            // Unix 上留着的 200 ms 读超时到点就是这个，不是错误
             Err(e)
                 if matches!(
                     e.kind(),
@@ -116,13 +161,6 @@ fn pump(mut conn: Conn, cmd_rx: Receiver<Command>, ev_tx: Sender<Event>) {
                         | io::ErrorKind::Interrupted
                 ) => {}
             Err(_) => return,
-        }
-        // 3) 定期要一份快照：界面上的"已挂载 / 已跑 N 秒"靠它刷新
-        if last_ping.elapsed() >= Duration::from_millis(500) {
-            if conn.send_command(&Command::Ping).is_err() {
-                return;
-            }
-            last_ping = Instant::now();
         }
     }
 }

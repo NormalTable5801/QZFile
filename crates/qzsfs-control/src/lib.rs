@@ -383,6 +383,11 @@ impl Conn {
     pub fn set_read_timeout(&self, dur: Option<std::time::Duration>) -> io::Result<()> {
         self.reader.get_ref().set_read_timeout(dur)
     }
+
+    /// 再拿一份句柄：读一半进线程、写留在原地（GUI 的 pump 需要这个）。
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Self::from_stream(self.writer.try_clone()?)
+    }
 }
 
 /// 后端侧的监听器。`Drop` 会把 socket 文件删掉。
@@ -593,6 +598,15 @@ impl Conn {
     /// `recv_timeout` 实现超时，不依赖载体。
     pub fn set_read_timeout(&self, _dur: Option<std::time::Duration>) -> io::Result<()> {
         Ok(())
+    }
+
+    /// 再拿一份句柄：读一半进线程、写留在原地。
+    ///
+    /// 这条在 Windows 上不是"优化"，是**必需**：`set_read_timeout` 在这里是空操作，
+    /// 谁把阻塞读放在自己的主循环里，谁就再也发不出命令（GUI 的 pump 就这样栽过——
+    /// 连上之后点"卸载"永远没反应）。
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Self::from_stream(self.writer.try_clone()?)
     }
 }
 

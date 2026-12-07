@@ -30,9 +30,14 @@ os_pipe.workspace = true
 
 # 裁剪按 UI §5：关 image（不解析任意图片）、关 links/webbrowser（不发 URL）、
 # 关 persistence（不自动落盘 UI 状态）。只剩窗口 + 字体 + glow 渲染。
+#
+# `clipboard` 必须留：eframe 的 `default = false` 会顺手把 egui-winit 的剪贴板
+# 一起关掉，表现是输入框里 Ctrl+V 没反应、"复制等价命令"复制到空气里。
+# 它只依赖 arboard + windows-sys（Windows）/ x11 剪贴板（X11），不联网。
 eframe = { version = "0.38", optional = true, default-features = false, features = [
   "glow",
   "default_fonts",
+  "clipboard",
   "x11",
   "wayland",
 ] }
