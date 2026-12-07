@@ -1,8 +1,9 @@
 # Windows 挂载后端（M5 / WinFsp）
 
-> 状态：**代码完成、真机挂载跑通**（2026-12-06，本机 WinFsp 2.x + `Q:` 盘符）。
-> 建目录 / 写 32 MiB / 读回 / 改名覆盖 / 删除打开中的文件 / 卸载后 `fsck` 全过；
-> 还有 4 条没有自动化（Explorer 1 GiB、VS Code、git、断电恢复），见 §5。
+> 状态：**代码完成、真机挂载跑通**（2026-12-06 首轮，2026-12-07 补 1 GiB）。
+> 建目录 / 写 32 MiB / **写 1 GiB** / 读回 / 改名覆盖 / 删除打开中的文件 / 卸载后 `fsck` 全过；
+> 只剩 W4（VS Code 保存）要人点一次，见 §5。
+> 1 GiB 那条暴露了写吞吐随体积严重退化（0.44 MiB/s，见 §7-4），验收按"正确性"过、性能另记。
 > 三平台是**平等实现**：Windows 不是"抽检平台"，缺口照样记在 `TEST-PLAN.md` 欠账里。
 
 ---
@@ -147,7 +148,7 @@ cargo test --release -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 | # | 用例 | 判据 | 状态 |
 |---|---|---|---|
 | W1 | 挂载空卷、建目录/文件 | 出现盘符，`mkdir` / 写文件 / 读回都成功 | ✅ 自动化（2026-12-06） |
-| W2 | 顺序写大文件 | 32 MiB 写入 + 读回一致；release 下写 **8.6 s（3.7 MiB/s）**、读 **0.18 s（178 MiB/s）** | ◐ 32 MiB 已过；Explorer 1 GiB 未跑 |
+| W2 | 顺序写大文件 | 32 MiB 写入 + 读回一致；release 下写 **8.3 s（3.8 MiB/s）**、读 **0.17 s（181 MiB/s）**。**1 GiB**（1.5 GiB 卷）同样读回逐 MiB 校验通过：写 **2317.7 s（0.44 MiB/s）**、读 **5.6 s（181 MiB/s）** | ✅ 32 MiB 与 1 GiB 都自动化通过（1 GiB 耗时长，见 §7-4） |
 | W3 | 从盘里读出来逐字节比对 | 32 MiB 内容完全一致 | ✅ 自动化 |
 | W4 | VS Code 打开目录、改文件保存 | 保存成功、重新打开内容正确 | ⬜ 未跑 |
 | W5 | `git init && git add && git commit` 在盘里 | 提交成功、`status` 正常、不留 `index.lock` | ✅ 自动化（2026-12-06） |
@@ -198,12 +199,17 @@ qzsfs-core ──► winfsp crate（GPL-3.0，静态链进我们的 .exe）
 
 ## 7. 已知缺口（同步到 TEST-PLAN §13）
 
-1. W4（VS Code 保存）没自动化，需要人点一次；W2 的 1 GiB 也没跑（32 MiB 已过）。
+1. W4（VS Code 保存）没自动化，需要人点一次；W2 的 1 GiB 已于 2026-12-07 自动化跑过
+   （正确性过、吞吐见条目 4）。
 2. 符号链接、硬链接、命名流未支持。
 3. `creation_time` 不可写；ACL 不映射。
-4. release 写吞吐 3.7 MiB/s（debug 0.13 MiB/s，只适合功能验证）——比 Linux release
-   的 26 MiB/s 低，原因是 Windows 上每事务的 `FlushFileBuffers` 更贵，还没做
-   group commit / 并行加密；这条记进 M6 的后续。
+4. **写吞吐随体积退化**（2026-12-07 实测）：32 MiB 写 3.8 MiB/s，**1 GiB 写掉到 0.44 MiB/s**
+   （读一直是 ~181 MiB/s）。8.7 倍的差不是"多了 32 倍数据"能解释的线性项。
+   当前判断：`WRITE_BACK_CAP` 攒出的大块（1 GiB 那次平均每次落盘约 21 MiB）交给
+   `core::Volume::write_file_at`，它在新区域追加时的代价随"块数 × 已有 extent 数"增长；
+   Linux CLI 用 4 MiB 小块走同一条路，常数小得多，所以那边 1 GiB 只要 19 s。
+   要做的是给追加写也套一条"extent 平铺 + 二分"的快路径（0006 只修了整文件顺序写那条），
+   或把落盘块压到 4 MiB。**没动**：属于 M6 的性能项，先记数字。
 5. 调试开关：`QZSFS_WINFSP_DEBUG=1` 会在卸载时打印 write/flush 调用计数与缓存落盘次数。
 6. 断电只验到"进程被 kill"（W9）；真拔盘/断电的扇区级撕裂仍只有 Linux 的
    `crash-200.sh` 覆盖。

@@ -21,7 +21,7 @@
 | **L0** | 编译期偏移/尺寸自检（`const assert`） | 两端 | `cargo build` | ✅ 两类 crate 均已布 |
 | **L1** | 单元测试（访问器、拒绝路径、长度算术、密码学） | 两端 + CI | `cargo test` | ✅ 79 条单测（qzsfs 16 + qzsbox-format 18 + qzsbox-crypto 14 + qzsbox-core 31）+ 8 条 CLI 黑盒 + 7 条向量 |
 | **L2** | golden 向量（逐字节） | 两端 + CI | `cargo test` | ✅ 4 条（qzsfs 2 + qzsbox 明文前缀 1 + 空胶囊整段 1） |
-| **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 真机 | 手动脚本 | ◐ Linux 已跑；WinFsp 后端已建成，W1–W10 未跑（`docs/WINFSP.md` §5） |
+| **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 真机 | 手动脚本 | ◐ Linux 已跑；WinFsp W1–W10 已跑 9 条（含 1 GiB），只剩 W4（`docs/WINFSP.md` §5） |
 | **L4** | 崩溃与故障注入（`kill -9`、断电） | Linux 主 / Windows 仅进程内 | 手动 | ⬜ 阶段 8 |
 | **L5** | 性能基准（fio / 自研） | Linux NVMe | 手动 | ⬜ 阶段 8 |
 | **L6** | 两端比对（哈希、`info --json`、`fsck -n`） | 两端 | 手动 | ◑ 哈希已登记，Windows 侧未跑 |
@@ -90,7 +90,7 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 | 7 M5 | 开发者模式关闭 + 卷内建链接 | 成功（D9 已删该前置条件） | ⬜ 阶段 7 |
 | 7 | 提权启动 GUI | 拒绝挂载 | ⬜ 阶段 10 |
 | 8 M4 | 断电 200 次后 `fsck` | 零错误 | ✅ `scripts/crash-200.sh` 200/200 通过（修掉提交点缺失 bug 之后） |
-| 8 | Windows 侧断电冒烟（`scripts/crash-smoke.ps1`） | 强杀后 recover、fsck 干净、读回长度合法且全零 | ⬜ 脚本已写，本机未实跑（调用被环境拦截） |
+| 8 | Windows 侧断电冒烟（`scripts/crash-smoke.ps1`） | 强杀后 recover、fsck 干净、读回长度合法且全零 | ⬜ 脚本已写；2026-12-07 在本机被安全策略拦下（"建卷 + 强杀"被判定为高危，未执行），需人工跑一次 |
 | 8 | 写回缓存：四次相邻小块写 | 只落一次盘、刷前 `attr` 就看得到新长度 | ✅ 单测 |
 | 8 | 写回缓存：远距离 seek 写 | 自动分段，journal 不溢出 | ✅ 单测 |
 | 8 | 分配器连续 / 洞复用 | 同文件 extent 连续、删后先填空 | ✅ 单测 |
@@ -112,7 +112,7 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 **崩溃恢复（L3，已跑）**：`scripts/crash-recovery-smoke.sh`（只用 CLI，不需要 `/dev/fuse`）。写入进程被 `kill -9` 后：`fsck` 必须干净、`open_rw` 重放 journal 后仍干净、目标文件长度是 512 KiB 的整数倍、内容全零。写路径按 128 块一次事务提交，所以"崩在中间"表现为"最后若干个 512 KiB 块没进去"，不允许出现半块或越界尾巴。
 
-**Windows 挂载（L3，已真跑）**：`crates/qzsfs-winfsp` 实现了 `FileSystemContext`，`crates/qzsfs-winfsp/tests/mount_smoke.rs`（3 条 `#[ignore]` + 1 条普通用例）2026-12-06 在本机 WinFsp 2.x 上真挂载通过：建目录、写 32 MiB 读回逐字节一致、改名覆盖、删除打开中的文件（`set_delete` + `cleanup`）、git init/add/commit（无 `index.lock` 残留）、强杀挂载进程后 `open_rw` 自动重放 + `fsck` 干净、错口令不挂载。release 下写 3.7 MiB/s、读 178 MiB/s。第一次真挂载踩出两个坑并已修：手写安全描述符被 Windows 判 1338（改 SDDL 生成、owner 不能空）；`set_delete` 未实现导致错误 1（trait 默认返回 `STATUS_INVALID_DEVICE_REQUEST`）。**仍未跑**：W4（VS Code 保存）与 W2 的 1 GiB 大文件，见 `docs/WINFSP.md` §5。
+**Windows 挂载（L3，已真跑）**：`crates/qzsfs-winfsp` 实现了 `FileSystemContext`，`crates/qzsfs-winfsp/tests/mount_smoke.rs`（3 条 `#[ignore]` + 1 条普通用例）2026-12-06 在本机 WinFsp 2.x 上真挂载通过，2026-12-07 补跑 **1 GiB**：建目录、写 32 MiB 读回逐字节一致、**写 1 GiB（1.5 GiB 卷）读回逐 MiB 一致**、改名覆盖、删除打开中的文件（`set_delete` + `cleanup`）、git init/add/commit（无 `index.lock` 残留）、强杀挂载进程后 `open_rw` 自动重放 + `fsck` 干净、错口令不挂载。release 下 32 MiB 写 3.8 MiB/s、读 181 MiB/s；**1 GiB 写 2317.7 s（0.44 MiB/s）、读 5.6 s**——写吞吐随体积严重退化，已记到 `docs/WINFSP.md` §7-4，本轮不修。第一次真挂载踩出两个坑并已修：手写安全描述符被 Windows 判 1338（改 SDDL 生成、owner 不能空）；`set_delete` 未实现导致错误 1（trait 默认返回 `STATUS_INVALID_DEVICE_REQUEST`）。**仍未跑**：W4（VS Code 保存）与 Explorer 复制 1 GiB 的人工观察，见 `docs/WINFSP.md` §5。
 
 ## 6. 篡改矩阵
 
@@ -231,7 +231,8 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 2. **Windows 侧三个 golden 哈希未核**：L6 的"两端一致"目前只有 Linux 一侧的证据。
 3. **QZSFS 整卷 golden 已生成，但只有 Linux 一侧**：`empty-8gib.blake3` 是本机 8 亿字节算出来的；Windows 侧尚未复核（与第 2 条同一个欠账）。
 4. **fuzz 未建**：阶段 3 起建 harness，M0 不阻塞。
-5. **Windows 挂载只剩两条没验**：W4（VS Code 保存）与 W2 的 1 GiB 大文件；其余 8 条已自动化通过，见 `docs/WINFSP.md` §5。
+5. **Windows 挂载只剩一条没验**：W4（VS Code 保存）；W2 的 1 GiB 已于 2026-12-07 自动化通过
+   （正确性），写吞吐退化单独立账（`docs/WINFSP.md` §7-4）。
 6. **`scripts/crash-smoke.ps1` 未实跑**：同一条环境限制，本文 §5 记 ⬜，不能当已完成。
 7. ~~**`winfsp` / `winfsp-sys` 的 GPL-3.0 例外待拍板**~~ **已定（2026-12-06），不再是欠账**：项目仅个人学习与自用，不对外分发、不发布二进制，因此例外长期接受；将来开源时 GPL-3.0 本就兼容。见 `docs/WINFSP.md` §6 与 `deny.toml`。
 8. **Windows 写吞吐偏低**：release 3.7 MiB/s（Linux 26 MiB/s），差在每事务的 `FlushFileBuffers`，group commit / 并行加密未做。
