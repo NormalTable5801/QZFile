@@ -249,7 +249,7 @@ fn run(args: &[String]) -> Result<(), u8> {
 fn usage() {
     println!(
         "用法：
-  qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件]
+  qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件 | --passphrase-fd N]
       建空卷；--size 64M–16T（1024 进制、4 KiB 对齐），已存在要 --force
   qzsfs passwd <镜像> [--passphrase-file 旧] [--new-passphrase-file 新]
       改密：只换命中的那个槽，卷内数据不重新加密（同一把 DEK）
@@ -561,10 +561,10 @@ struct CreateArgs {
     pass: Option<Vec<u8>>,
 }
 
-/// `qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件]`
+/// `qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件 | --passphrase-fd N]`
 ///
 /// 只有一条建卷路径：`qzsfs-mkfs::create_image`（与 golden 共用布局代码）。
-/// 这里只做三件事——算容量、拒绝覆盖、把口令从文件/环境变量拿进来。
+/// 这里只做三件事——算容量、拒绝覆盖、把口令从文件 / fd（H4 管道）/ 环境变量拿进来。
 fn create(args: &[String]) -> Result<(), u8> {
     let a = parse_create(args)?;
 
@@ -632,6 +632,8 @@ fn parse_create(args: &[String]) -> Result<CreateArgs, u8> {
     let mut label: Option<String> = None;
     let mut force = false;
     let mut pass: Option<Vec<u8>> = None;
+    // H4：GUI 递过来的管道编号。建卷也要接，否则 GUI 的"新建卷"必失败。
+    let mut pass_fd: Option<i32> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -656,6 +658,31 @@ fn parse_create(args: &[String]) -> Result<CreateArgs, u8> {
             }
             "--force" => {
                 force = true;
+                i += 1;
+            }
+            "--passphrase-fd" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("--passphrase-fd 缺值");
+                    return Err(1);
+                };
+                match v.parse::<i32>() {
+                    Ok(n) if n >= 0 => pass_fd = Some(n),
+                    _ => {
+                        eprintln!("--passphrase-fd 要一个非负整数，而不是 {v:?}");
+                        return Err(1);
+                    }
+                }
+                i += 2;
+            }
+            other if other.starts_with("--passphrase-fd=") => {
+                let raw = &other["--passphrase-fd=".len()..];
+                match raw.parse::<i32>() {
+                    Ok(n) if n >= 0 => pass_fd = Some(n),
+                    _ => {
+                        eprintln!("--passphrase-fd 要一个非负整数，而不是 {raw:?}");
+                        return Err(1);
+                    }
+                }
                 i += 1;
             }
             "--passphrase-file" => {
@@ -686,6 +713,14 @@ fn parse_create(args: &[String]) -> Result<CreateArgs, u8> {
                 i += 1;
             }
         }
+    }
+    // 口令来源三条，与 `parse_common` 同一顺序：文件 / fd（H4 管道） / 环境变量。
+    // 建卷也要走 `--passphrase-fd`：GUI 触发的每一次带口令动作都是这条通道，
+    // 少了它，GUI 的"新建卷"会在 KDF 之前就被 CLI 判成"未知参数"退出。
+    if pass.is_none()
+        && let Some(fd) = pass_fd
+    {
+        pass = Some(read_pass_fd(fd)?);
     }
     if let Some(env) = std::env::var_os("QZSFS_PASSPHRASE")
         && pass.is_none()

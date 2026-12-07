@@ -284,6 +284,11 @@ impl CreateForm {
         if label.len() > 64 {
             return Err(format!("卷标 {} B，超过 64 B", label.len()));
         }
+        // 目标已存在就**别弹口令窗**：GUI 没有"覆盖"这个动作（CLI 的 `--force`）。
+        // 不拦的话，用户会先把口令敲完，再看到"目标已存在"——白输一次。
+        if Path::new(path_text).exists() {
+            return Err(format!("{path_text} 已存在；换个名字，或先手动删掉"));
+        }
         Ok(CreatePlan {
             path: PathBuf::from(path_text),
             size_text,

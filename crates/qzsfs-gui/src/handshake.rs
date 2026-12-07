@@ -103,7 +103,15 @@ impl Handshake {
             (Some(0), _) => "成功".to_string(),
             (Some(c), Some(3)) => format!("已取消（退出码 {c}）：口令窗口被关掉，没写任何字节"),
             (Some(c), Some(4)) => {
-                format!("口令没能送出去（退出码 {c}）：对端已经退出，helper 写管道失败")
+                // 干活的那个进程先退了，管道另一端已经不存在。**必须带上它的原话**：
+                // 只说"写管道失败"等于把真正的失败原因（未知参数 / 目标已存在 / 容量不合法）
+                // 全丢了——用户看到的是一句和操作对不上的话。
+                let detail = self.cli_stderr.trim();
+                if detail.is_empty() {
+                    format!("口令没能送出去（退出码 {c}）：对端已经退出，helper 写管道失败")
+                } else {
+                    format!("失败（退出码 {c}）：{detail}")
+                }
             }
             (Some(c), other) => {
                 let detail = self.cli_stderr.trim();
@@ -295,7 +303,7 @@ fn spawn_pair(
     spawn_pair_for(
         &tools.cli,
         tools,
-        "解锁",
+        qzsfs_action(cli_args),
         cli_args,
         helper_args,
         helper_stdin,
@@ -303,6 +311,16 @@ fn spawn_pair(
         cli_stderr,
         1,
     )
+}
+
+/// `qzsfs` 侧的动词。窗口标题与提示要说对用户在干什么：
+/// **建卷是"给新卷设一个口令"**，不是"解锁"——写成解锁会让人以为得先有口令才能建。
+fn qzsfs_action(cli_args: &[String]) -> &'static str {
+    match cli_args.first().map(String::as_str) {
+        Some("create") => "新建卷",
+        Some("passwd") => "改口令",
+        _ => "解锁",
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -341,7 +359,10 @@ fn spawn_pair_for(
         .arg("--title")
         .arg(format!("{action} · {}", title_arg(cli_args)))
         .arg("--prompt")
-        .arg("口令")
+        .arg(match action {
+            "新建卷" => "新卷口令",
+            _ => "口令",
+        })
         // 窗口里的按钮与提示都用同一个动词：生成密钥不该写成"解锁"。
         .arg("--action")
         .arg(action);
