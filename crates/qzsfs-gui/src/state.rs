@@ -626,14 +626,13 @@ pub fn spawn_create(plan: CreatePlan, tools: Tools) -> Job {
 
 /// 一次**挂载会话**：和 [`Job`] 不同，它不是"跑完就完"，而是可能活几小时。
 ///
-/// 生命周期：起一对子进程（`qzsfs mount` + `qzsfs-unlock`）→ 等后端把 socket 建出来
-/// → 连上去看它 → 用户点卸载/取消 → 后端退出、会话文件消失。
+/// 生命周期：起一对子进程（`qzsfs mount` + `qzsfs-unlock`）→ 等后端把会话文件写出来
+/// （`--control` 那一侧就绪）→ 连上去看它 → 用户点卸载/取消 → 后端退出、会话文件消失。
 ///
 /// 口令依旧不过 GUI 的手：`qzsfs-unlock` 直接写给 `qzsfs mount` 的 fd 0。
 pub struct MountJob {
     pub session: String,
     pub dir: PathBuf,
-    pub socket: PathBuf,
     pub image: PathBuf,
     pub mountpoint: PathBuf,
     pub rw: bool,
@@ -644,6 +643,8 @@ pub struct MountJob {
     pub stat: Option<qzsfs_control::Stat>,
     pub progress: Option<(String, u64, u64)>,
     pub last_err: Option<String>,
+    /// 上次尝试连接控制通道的时刻（节流用：别每帧都去读会话目录）。
+    last_try: Option<Instant>,
     /// 后端退出码。`None` 表示还活着。
     pub exit: Option<i32>,
 }
@@ -669,7 +670,6 @@ impl MountJob {
     ) -> Result<Self, String> {
         let dir = qzsfs_control::session_dir();
         let session = format!("gui-{}-{}", std::process::id(), qzsfs_control::now_secs());
-        let socket = dir.join(format!("{session}.sock"));
         let mut args = vec![
             "mount".to_string(),
             image.display().to_string(),
@@ -684,7 +684,6 @@ impl MountJob {
         Ok(Self {
             session,
             dir,
-            socket,
             image,
             mountpoint,
             rw,
@@ -695,6 +694,7 @@ impl MountJob {
             stat: None,
             progress: None,
             last_err: None,
+            last_try: None,
             exit: None,
         })
     }
@@ -719,26 +719,29 @@ impl MountJob {
         }
     }
 
-    /// 收一条快照/进度/错误。UI 每帧调一次；内部自己节流（socket 出现才连）。
+    /// 收一条快照/进度/错误。UI 每帧调一次；内部自己节流。
     pub fn poll(&mut self) {
-        // 1) 后端要跑完 KDF 才会建 socket；在那之前"连不上"是正常的，不是错误。
-        if self.attach.is_none() && self.exit.is_none() && self.socket.exists() {
-            match Attach::connect(&qzsfs_control::SessionInfo {
-                protocol: qzsfs_control::PROTOCOL,
-                session: self.session.clone(),
-                image: self.image.display().to_string(),
-                mountpoint: self.mountpoint.display().to_string(),
-                rw: self.rw,
-                pid: self.cli.id(),
-                socket: self.socket.display().to_string(),
-                started_at: qzsfs_control::now_secs(),
-            }) {
-                Ok(a) => {
-                    // 刚连上就要一份现状：Ready 之外第一帧要是 stat。
-                    let _ = a.send(qzsfs_control::Command::Stat);
-                    self.attach = Some(a);
+        // 1) 后端要跑完 KDF 才会**写出会话文件**；在那之前"连不上"是正常的，不是错误。
+        //
+        //    判据刻意不用"socket 文件存在"：Unix 上那是真文件，Windows 上
+        //    socket 只是个管道名（`\\.\pipe\...`），`Path::exists()` 恒 false——
+        //    按文件判会让 Windows 的 GUI 永远停在"开卷中"。会话文件两边都有，用它。
+        if self.attach.is_none() && self.exit.is_none() {
+            let due = self
+                .last_try
+                .map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(200));
+            if due {
+                self.last_try = Some(Instant::now());
+                if let Some(info) = qzsfs_control::find_by_id(&self.dir, &self.session) {
+                    match Attach::connect(&info) {
+                        Ok(a) => {
+                            // 刚连上就要一份现状：Ready 之外第一帧要是 stat。
+                            let _ = a.send(qzsfs_control::Command::Stat);
+                            self.attach = Some(a);
+                        }
+                        Err(e) => self.last_err = Some(format!("连控制通道失败：{e}")),
+                    }
                 }
-                Err(e) => self.last_err = Some(format!("连控制通道失败：{e}")),
             }
         }
         // 2) 取事件

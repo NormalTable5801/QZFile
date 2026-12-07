@@ -112,7 +112,7 @@ QZSBOX 的 192 B 整段已落地（阶段 3）：三件输入（`file_key`、eph
 
 **崩溃恢复（L3，已跑）**：`scripts/crash-recovery-smoke.sh`（只用 CLI，不需要 `/dev/fuse`）。写入进程被 `kill -9` 后：`fsck` 必须干净、`open_rw` 重放 journal 后仍干净、目标文件长度是 512 KiB 的整数倍、内容全零。写路径按 128 块一次事务提交，所以"崩在中间"表现为"最后若干个 512 KiB 块没进去"，不允许出现半块或越界尾巴。
 
-**Windows 挂载（L3，已真跑）**：`crates/qzsfs-winfsp` 实现了 `FileSystemContext`，`crates/qzsfs-winfsp/tests/mount_smoke.rs`（3 条 `#[ignore]` + 1 条普通用例）2026-12-06 在本机 WinFsp 2.x 上真挂载通过，2026-12-07 补跑 **1 GiB**：建目录、写 32 MiB 读回逐字节一致、**写 1 GiB（1.5 GiB 卷）读回逐 MiB 一致**、改名覆盖、删除打开中的文件（`set_delete` + `cleanup`）、git init/add/commit（无 `index.lock` 残留）、强杀挂载进程后 `open_rw` 自动重放 + `fsck` 干净、错口令不挂载。release 下 32 MiB 写 3.8 MiB/s、读 181 MiB/s；**1 GiB 写 2317.7 s（0.44 MiB/s）、读 5.6 s**——写吞吐随体积严重退化，已记到 `docs/WINFSP.md` §7-4，本轮不修。第一次真挂载踩出两个坑并已修：手写安全描述符被 Windows 判 1338（改 SDDL 生成、owner 不能空）；`set_delete` 未实现导致错误 1（trait 默认返回 `STATUS_INVALID_DEVICE_REQUEST`）。**仍未跑**：W4（VS Code 保存）与 Explorer 复制 1 GiB 的人工观察，见 `docs/WINFSP.md` §5。
+**Windows 挂载（L3，已真跑）**：`crates/qzsfs-winfsp` 实现了 `FileSystemContext`，`crates/qzsfs-winfsp/tests/mount_smoke.rs`（4 条 `#[ignore]` + 1 条普通用例）2026-12-06 在本机 WinFsp 2.x 上真挂载通过，2026-12-07 补跑 **1 GiB**：建目录、写 32 MiB 读回逐字节一致、**写 1 GiB（1.5 GiB 卷）读回逐 MiB 一致**、改名覆盖、删除打开中的文件（`set_delete` + `cleanup`）、git init/add/commit（无 `index.lock` 残留）、强杀挂载进程后 `open_rw` 自动重放 + `fsck` 干净、错口令不挂载。release 下 32 MiB 写 48 MiB/s、读 191 MiB/s；**1 GiB 写 10.05 s（约 102 MiB/s）、读 5.63 s（约 182 MiB/s）**——2026-12-07 复核，之前记的 0.44 MiB/s 未能复现，见 `docs/WINFSP.md` §7-4。第一次真挂载踩出两个坑并已修：手写安全描述符被 Windows 判 1338（改 SDDL 生成、owner 不能空）；`set_delete` 未实现导致错误 1（trait 默认返回 `STATUS_INVALID_DEVICE_REQUEST`）。**仍未跑**：W4（VS Code 保存）与 Explorer 复制 1 GiB 的人工观察，见 `docs/WINFSP.md` §5。
 
 ## 6. 篡改矩阵
 
@@ -331,7 +331,7 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 | GUI 真点·附加外部会话 | 同上 | CLI 起 `--control-only` → 左栏出现"外部"条目 → 点"附加" → 顶部卡片显示"会话就绪（未挂载）"+秒数；点"结束会话"后端退出、卡片自行撤掉、左栏条目消失 |
 | GUI 真点·QZSBOX 检视 | 同上 | 输入 `.qzsbox` → 检视 → 字段表（格式/版本/类型/分段/明文长度/胶囊大小/收件人指纹…）；**界面上没有任何口令框** |
 
-**已知未覆盖**：真挂载（无 `/dev/fuse`）、`/proc/<pid>/mem` 实际不可读的端到端验证（只有 `PR_GET_DUMPABLE` 单测）、Windows 命名管道（G2）。
+**已知未覆盖**：真挂载（无 `/dev/fuse`）、`/proc/<pid>/mem` 实际不可读的端到端验证（只有 `PR_GET_DUMPABLE` 单测）。Windows 命名管道已于 2026-12-07 用 G2b 补上（`control/src/lib.rs` 的 `named_pipe_roundtrip_carries_the_same_jsonl` + 真机 `control-only → status → cancel` 实测）。
 
 ---
 
@@ -450,6 +450,6 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 **已知未覆盖**：XDND 窗口级真拖（合成源仍让 winit 不回 `XdndStatus`）、cargo-fuzz 覆盖引导（现为确定性畸形输入烟测）、Windows 全段。
 
 **已关闭的一条**："三种 transport 跑同一套契约测试"不再成立——v1 只有一个 transport：
-Linux 走 AF_UNIX socket（已验），Windows 走命名管道（G2 验），stdio 被裁掉。
+Linux 走 AF_UNIX socket（已验），Windows 走命名管道（2026-12-07 G2b 已验：命名管道往返单测 + 真机 `control-only → status → cancel → unmount`），stdio 被裁掉。
 理由与口径见 [控制通道 v1](控制通道-v1.md) §1。
 

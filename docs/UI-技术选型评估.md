@@ -349,7 +349,7 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 
 | 阶段 | 范围 | 验收标准 | 工期 |
 |---|---|---|---|
-| **G0** | `ControlTransport`（Linux socket / Windows 命名管道；stdio 已裁）、`--events=jsonl`、口令首帧、会话目录、`CancellationToken`、错误码表 | 契约测试钉 JSONL 语义（Linux socket 已验）；`qzsfs status --json` 能查到守护会话；`cancel` 后 `fsck` 1 s 内停且无脏状态 | 3–4 天 |
+| **G0** | `ControlTransport`（Linux socket / Windows 命名管道；stdio 已裁）、`--events=jsonl`、口令首帧、会话目录、`CancellationToken`、错误码表 | 契约测试钉 JSONL 语义（Linux socket 与 Windows 命名管道都已验）；`qzsfs status --json` 能查到守护会话；`cancel` 后 `fsck` 1 s 内停且无脏状态 | 3–4 天 |
 | **G1** | egui 管理台：建卷、挂载、密钥槽、`info`、日志面板、进度/取消；**含 H4 解锁子进程与管道握手** | 完成"建卷（默认 8 GiB，可改标称容量）→ 挂载 → 写 1 GiB → 卸载"；容量范围/对齐校验由 core 返回，GUI 不自定义；GUI 与 CLI 走同一份 core；GUI 进程 dump 中口令命中数为 0 | 10–12 天 |
 | **G2** | Windows 侧：WinFsp 检测、盘符、非提权校验、150% DPI、Job Object 语义 | 提权时拒绝挂载并给指引；Explorer 可见盘符；GUI 崩溃后卷仍可访问 | 3–4 天 |
 | **G3** | 打包：NSIS/MSI、deb（22.04 基线）、PKGBUILD、AppImage、`--features gui` | 各平台干净机器安装即用；README 写明分发形态与 snap / Flatpak 的冲突 | 3–4 天 |
@@ -394,7 +394,7 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 - 拖拽：`.qzsbox`/`.bin` 同时填"开封"与"检视"，`.pub` 填收件人，其余按"① 是否为空"当私钥或明文；路由是纯函数 `classify_drop()` + 3 条单测。**窗口级真拖放未验**（合成 XDND 源没能让 winit 回 `XdndStatus`），留人工。
 - GUI 的 control 用例修了一个测试竞态（同秒两个测试撞同一临时目录）。
 
-**仍未做**：H2（Windows 防截屏）、G2 全段（命名管道、`--passphrase-handle`、WinFsp 挂载态、GUI 在 Windows 上挂载）、G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）在 Linux 上"除写 1 GiB 与真挂载外"全部走通：真实挂载只能在有 `/dev/fuse` 的机器上补一次。详见 [开工计划](开工计划.md) §6.9。
+**G2 已全做完（2026-12-07 拆成两刀）：G2a 口令通道跨平台**（匿名管道 + `--passphrase-fd=0`，设计里的 `--passphrase-handle` 因此作废）、**G2b 控制通道命名管道**（`qzsfs_control::session` 两个后端共用；Windows 上 `status`/`cancel`/`unmount`/GUI 挂载会话都通）。**仍未做**：H2（Windows 防截屏）、G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）已在两处补齐：Linux 真内核用 QEMU 客户机跑完（`scripts/qemu-smoke.sh`），Windows 用 WinFsp 真挂载跑完（含 1 GiB，见 `docs/WINFSP.md` §5）。详见 [开工计划](开工计划.md) §6.9。
 
 
 ---
@@ -446,7 +446,7 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 - [ ] `egui_kittest` 快照覆盖：挂载列表、密钥槽表、错误提示、进度态
 - [x] 控制协议 golden 事件流逐字节比对
   （`crates/qzsfs-control/tests/contract.rs`，11 条）
-- [x] 控制协议与 transport 无关（v1.8 收敛为单一 transport：Linux socket 已验；Windows 命名管道留 G2；stdio 已裁，不再是验收项）
+- [x] 控制协议与 transport 无关（Linux socket 与 Windows 命名管道都已验，同一份 JSONL 契约测试；stdio 已裁，不再是验收项）
 
 ---
 
