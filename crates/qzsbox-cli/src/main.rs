@@ -210,10 +210,20 @@ fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
             return Err(BoxError::Usage("--passphrase-fd 要一个非负整数".into()));
         }
         // 只有 fd 0 能直接当读端；1/2 是写端，要按路径重开（`Stdout` 没实现 `Read`）。
+        // Windows 没有 /proc/self/fd（G2）：那边只认 0——GUI 递过来的通道就是 0。
         let mut reader: Box<dyn Read> = if fd == 0 {
             Box::new(std::io::stdin())
         } else {
-            Box::new(File::open(format!("/proc/self/fd/{fd}"))?)
+            #[cfg(unix)]
+            {
+                Box::new(File::open(format!("/proc/self/fd/{fd}"))?)
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(BoxError::Usage(format!(
+                    "--passphrase-fd={fd}：Windows 上只支持 0（stdin）"
+                )));
+            }
         };
         let bytes = qzsfs_format::pass_frame::read_frame(&mut reader)
             .map_err(|e| BoxError::Io(std::io::Error::other(format!("读口令帧失败：{e}"))))?;

@@ -69,23 +69,37 @@ impl Drop for Secret {
     }
 }
 
-/// 往继承来的 fd 写一帧。`/proc/self/fd/<n>` 重开同一个管道对象——
+/// 往继承来的 fd 写一帧。Unix 上 `open("/proc/self/fd/<n>")` 重开同一个管道对象——
 /// 不用 `from_raw_fd`（要 unsafe，本仓禁用），所有权也清楚。
+///
+/// Windows 没有 `/proc/self/fd`（G2）：GUI 递过来的写端就是本进程的 **stdout**，
+/// 所以那边只认 `--fd=1`；别的编号直接报错，不猜。
 fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
-    // fd 1 直接写标准输出：调用方可能塞的是 socketpair（`/proc/self/fd` 对 socket 打不开）。
+    // fd 1 直接写标准输出：调用方塞的是匿名管道（Unix `pipe(2)` / Windows `CreatePipe`），
+    // 两个平台的 std 都把标准句柄接在它上面。
     if fd == 1 {
         let stdout = std::io::stdout();
         let mut lock = stdout.lock();
         qzsfs_format::pass_frame::write_frame(&mut lock, pass).map_err(|e| e.to_string())?;
         return lock.flush().map_err(|e| e.to_string());
     }
-    let path = format!("/proc/self/fd/{fd}");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .map_err(|e| format!("打不开 {path}：{e}"))?;
-    qzsfs_format::pass_frame::write_frame(&mut f, pass).map_err(|e| e.to_string())?;
-    f.flush().map_err(|e| e.to_string())
+    #[cfg(unix)]
+    {
+        let path = format!("/proc/self/fd/{fd}");
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("打不开 {path}：{e}"))?;
+        qzsfs_format::pass_frame::write_frame(&mut f, pass).map_err(|e| e.to_string())?;
+        f.flush().map_err(|e| e.to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pass;
+        Err(format!(
+            "--fd={fd}：Windows 上只支持 1（stdout）——GUI 递过来的写端就是 stdout"
+        ))
+    }
 }
 
 fn main() -> ExitCode {
@@ -409,10 +423,17 @@ impl eframe::App for UnlockApp {
 
 fn install_cjk_font(ctx: &egui::Context) {
     use std::sync::Arc;
+    // 先 Linux 发行版常见路径，再 Windows 自带字体（G2：Windows 上不给会变方块）。
+    // 单 face 的 .ttf 排在 .ttc 前面：ttc 是字体集合，解析器只取第 0 个 face，
+    // 取错了就是"中文全变方块"或"字宽全错"，能避开就避开。
     const CANDIDATES: &[&str] = &[
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/usr/share/fonts/truetype/arphic/uming.ttc",
+        r"C:\Windows\Fonts\simhei.ttf",
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\msyhl.ttc",
+        r"C:\Windows\Fonts\simsun.ttc",
     ];
     for path in CANDIDATES {
         if let Ok(bytes) = std::fs::read(path) {

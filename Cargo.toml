@@ -75,6 +75,11 @@ hmac = "0.12"
 # 测试专用
 hex = "0.4"
 
+# G2：H4 的口令通道要跨平台。Unix 是 `pipe(2)`、Windows 是 `CreatePipe`，
+# 两边的 `unsafe` 都封在 os_pipe 里（本仓 `unsafe_code = "deny"`）。
+# 它本来就在 eframe 的依赖树里（锁文件已有 1.2.4），提到直接依赖不新增任何下载。
+os_pipe = "1.2"
+
 # ── lint 基线 ──────────────────────────────────────────────────────
 # 用 deny 而不是 forbid：forbid 不能被任何子 crate 覆盖，而两个挂载后端在
 # 接入 FFI 时可能需要一处带注释的例外（QZSFS §3 禁的是"unsafe 裸指针转型"，

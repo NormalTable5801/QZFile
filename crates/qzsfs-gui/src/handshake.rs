@@ -8,13 +8,19 @@
 //!        └──spawn──> qzsfs-unlock  ┘  写 fd 1 的一帧口令
 //! ```
 //!
-//! 两个子进程拿到的是同一对匿名通道的两端；GUI 在 `spawn` 之后**不再持有任何一端**
-//! ——它手里从头到尾只有一个"已经交出去的 `OwnedFd`"，没有写过一次字节。
+//! 两个子进程拿到的是同一根匿名管道的两端；GUI 在 `spawn` 之后**不再持有任何一端**
+//! ——它手里从头到尾只有一个"已经交出去的句柄"，没有写过一次字节。
 //! 这就是"口令是否可能残留在 GUI 里"从概率问题变成结构问题的落点。
 //!
-//! 用 `UnixStream::pair()`（socketpair）而不是 `pipe(2)`：前者在 std 里是安全 API，
-//! 不需要 `unsafe`（本仓 `unsafe_code = "deny"`），而语义一样——匿名、无文件名、
-//! 只存在于内核缓冲。两端按 fd 0 / fd 1 交给子进程，子进程走标准流读写。
+//! 通道本身跨平台同一套语义（G2）：
+//! - Unix：`pipe(2)`
+//! - Windows：`CreatePipe`，句柄带 `HANDLE_FLAG_INHERIT` 交给子进程
+//!
+//! 两边的 `unsafe` 都封在 `os_pipe` 里（本仓 `unsafe_code = "deny"`），
+//! 这里拿到的 `PipeReader` / `PipeWriter` 再转成子进程的标准流：读端当 CLI 的
+//! stdin（`--passphrase-fd=0`），写端当 helper 的 stdout（`--fd=1`）。
+//! 因此**下游三个二进制一行都没变**：CLI 照样从 fd 0 读帧，helper 照样往 fd 1 写帧，
+//! 差别只在"这根管道是谁造的"。
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -114,7 +120,6 @@ impl Handshake {
 
 /// 一对已经起来的进程。给"要一直活着"的动作（挂载）用：
 /// 调用方自己决定什么时候等它们，GUI 不在这里阻塞。
-#[cfg(unix)]
 #[derive(Debug)]
 pub struct Spawned {
     pub cli: std::process::Child,
@@ -125,7 +130,6 @@ pub struct Spawned {
 ///
 /// stdout 丢掉（挂载后端只往 stderr 说话），stderr 继承——出错时用户能在
 /// 启动终端的日志里看到原话，而不是"GUI 说它失败了"。
-#[cfg(unix)]
 pub fn spawn(tools: &Tools, cli_args: &[String]) -> io::Result<Spawned> {
     let (cli, helper) = spawn_pair(
         tools,
@@ -139,7 +143,6 @@ pub fn spawn(tools: &Tools, cli_args: &[String]) -> io::Result<Spawned> {
 }
 
 /// 跑一次带口令的动作：`cli_args` 里**不含**口令，`--passphrase-fd=0` 由这里加。
-#[cfg(unix)]
 pub fn run(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     run_with(tools, cli_args, &[], Stdio::inherit())
 }
@@ -148,7 +151,6 @@ pub fn run(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
 ///
 /// 与 [`run`] 唯一的区别是"干活的那个进程"换成 `qzsbox`；通道、帧格式、
 /// helper 窗口、丢 `Stdio` 的顺序全部一样——口令照样只从小窗流向 qzsbox。
-#[cfg(unix)]
 pub fn run_box(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     let (cli_child, helper_child) = spawn_pair_for(
         &tools.qzsbox,
@@ -175,7 +177,6 @@ pub fn run_box(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
 ///
 /// stdout 单独一根线程读完再汇合：只读 stderr 不读 stdout，输出稍多就会把
 /// 子进程堵在写管道上——这是"看起来卡住"的经典死锁，别省这根线程。
-#[cfg(unix)]
 pub fn run_box_lines<F>(
     tools: &Tools,
     cli_args: &[String],
@@ -233,7 +234,6 @@ where
 ///
 /// 生产路径只走 [`run`]（helper 从窗口吃输入）；测试走这里，让 helper 用
 /// `--from-stdin` 吃一份固定口令——验的是同一条管道、同一帧格式。
-#[cfg(unix)]
 pub fn run_with(
     tools: &Tools,
     cli_args: &[String],
@@ -253,7 +253,6 @@ pub fn run_with(
 }
 
 /// 改口令：同一个 fd 上两帧（旧、新）。CLI 侧按同样顺序读。
-#[cfg(unix)]
 pub fn run_passwd(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     let (cli_child, helper_child) = spawn_pair_for(
         &tools.cli,
@@ -269,7 +268,6 @@ pub fn run_passwd(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     collect(cli_child, helper_child)
 }
 
-#[cfg(unix)]
 fn collect(
     cli_child: std::process::Child,
     helper_child: std::process::Child,
@@ -285,8 +283,7 @@ fn collect(
     })
 }
 
-/// 真正的"接线"：一对 socketpair，两端分别塞给 CLI 的 stdin 与 helper 的 stdout。
-#[cfg(unix)]
+/// 真正的"接线"：一根匿名管道，两端分别塞给 CLI 的 stdin 与 helper 的 stdout。
 fn spawn_pair(
     tools: &Tools,
     cli_args: &[String],
@@ -308,7 +305,6 @@ fn spawn_pair(
     )
 }
 
-#[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 fn spawn_pair_for(
     program: &std::path::Path,
@@ -321,10 +317,9 @@ fn spawn_pair_for(
     cli_stderr: Stdio,
     frames: usize,
 ) -> io::Result<(std::process::Child, std::process::Child)> {
-    use std::os::fd::OwnedFd;
-    use std::os::unix::net::UnixStream;
-
-    let (cli_end, helper_end) = UnixStream::pair()?;
+    // 匿名管道：Unix 是 `pipe(2)`，Windows 是 `CreatePipe`（句柄可继承）。
+    // 不用"临时文件"或"环境变量"：前者要收拾残局，后者会进子进程的环境块。
+    let (cli_end, helper_end) = os_pipe::pipe()?;
 
     let mut cli = Command::new(program);
     cli.args(cli_args).arg("--passphrase-fd=0");
@@ -333,8 +328,8 @@ fn spawn_pair_for(
         cli.arg("--new-passphrase-fd=0");
     }
     cli
-        // 通道交给 CLI 当 stdin；`Stdio::from` 把 fd 转成子进程的 0 号，CLOEXEC 由 std 清掉。
-        .stdin(Stdio::from(OwnedFd::from(cli_end)))
+        // 通道交给 CLI 当 stdin；`Stdio::from` 把句柄转成子进程的 0 号。
+        .stdin(Stdio::from(cli_end))
         .stdout(cli_stdout)
         .stderr(cli_stderr);
 
@@ -356,7 +351,7 @@ fn spawn_pair_for(
     }
     helper
         // 写端交给 helper 当 stdout：它只写这一帧（两段时写两帧，顺序=旧、新）。
-        .stdout(Stdio::from(OwnedFd::from(helper_end)))
+        .stdout(Stdio::from(helper_end))
         .stderr(Stdio::null());
 
     // 先起 helper（窗口先出现），再起干活的进程：用户输完之前 CLI 一直阻塞在读帧上。
@@ -396,56 +391,6 @@ fn title_arg(cli_args: &[String]) -> String {
     Path::new(raw)
         .file_name()
         .map_or_else(|| raw.clone(), |n| n.to_string_lossy().into_owned())
-}
-
-#[cfg(not(unix))]
-pub fn run(_tools: &Tools, _cli_args: &[String]) -> io::Result<Handshake> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "H4 的 fd 传递这一版只在 POSIX 上实现；Windows 走 --passphrase-handle（G2）",
-    ))
-}
-
-#[cfg(not(unix))]
-pub fn run_passwd(_tools: &Tools, _cli_args: &[String]) -> io::Result<Handshake> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "改口令要一次递两帧口令，同样走 fd；Windows 版等 G2 的 --passphrase-handle",
-    ))
-}
-
-#[cfg(not(unix))]
-pub fn run_box_lines<F>(_tools: &Tools, _args: &[String], _on_line: &mut F) -> io::Result<Handshake>
-where
-    F: FnMut(&str),
-{
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "QZSBOX 的口令走 fd，Windows 版等 G2",
-    ))
-}
-
-#[cfg(not(unix))]
-pub fn run_box(_tools: &Tools, _cli_args: &[String]) -> io::Result<Handshake> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "QZSBOX 的口令走 fd，Windows 版等 G2",
-    ))
-}
-
-#[cfg(not(unix))]
-pub fn spawn(_tools: &Tools, _cli_args: &[String]) -> io::Result<Spawned> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "挂载要先把口令递进子进程，Windows 版等 G2 的 --passphrase-handle",
-    ))
-}
-
-#[cfg(not(unix))]
-#[derive(Debug)]
-pub struct Spawned {
-    pub cli: std::process::Child,
-    pub helper: std::process::Child,
 }
 
 #[cfg(test)]

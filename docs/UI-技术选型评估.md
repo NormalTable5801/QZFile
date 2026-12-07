@@ -176,15 +176,24 @@ GNOME 默认不显示托盘图标，KDE 需用户放行。因此：
 
 ```
 1. GUI 建匿名管道 (r, w)，两端可继承
-2. GUI spawn mount：--passphrase-fd=<r>（POSIX）/ --passphrase-handle=<hex>（Windows）
+2. GUI spawn mount：--passphrase-fd=0（两端一样：管道读端直接当 CLI 的 stdin）
    控制通道用 --control=socket（stdin 空闲，不承担控制流）
-3. GUI spawn qzsfs-unlock：--fd=<w> / --handle=<hex>，带窗口标题与提示语
+3. GUI spawn qzsfs-unlock：--fd=1（管道写端直接当 helper 的 stdout）
 4. GUI 立刻关闭自己持有的 r 与 w —— 否则 EOF 永远不到达
 5. 用户输入 → helper 写 [u32 LE len][UTF-8 bytes] → zeroize → 退出
 6. mount 读首帧 → zeroize → 派生 KEK/DEK → 关闭 fd → 回 ready
 ```
 
-关键点：**GUI 只持有两个整数（fd / handle 编号），从头到尾没有向管道写过一次字节。**"编号不是秘密"正是它能走命令行参数的原因。
+> **v1.9 落地说明（G2a，2026-12-07）**：上面第 2/3 步最终**没有**走"编号传给子进程"
+> 那套（`--passphrase-fd=<r>` / `--passphrase-handle=<hex>`），而是把握手的两端直接
+> 塞成子进程的 **stdin（0）/ stdout（1）**。理由：编号走廊反而要多做两件事
+> （Unix `dup2` 到固定 fd、Windows `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`），而 std 的
+> `Stdio` 已经把"这个句柄交给子进程当标准流"做得又对又安全，`os_pipe` 再把
+> `pipe(2)` / `CreatePipe` 的 `unsafe` 收在依赖里（本仓禁 unsafe）。于是 CLI 侧只剩
+> `--passphrase-fd=0` 一个**常量**参数，三个二进制跨平台零分叉。表格里"传句柄"那行
+> 是设计推演，不代表实现。
+
+关键点：**GUI 只持有两个句柄（交出去就不再持有），从头到尾没有向管道写过一次字节。**
 
 **为什么 helper 必须是独立的最小二进制**
 
@@ -194,9 +203,9 @@ GNOME 默认不显示托盘图标，KDE 需用户放行。因此：
 
 | 项 | Linux | Windows |
 |---|---|---|
-| 传句柄 | `--passphrase-fd=<n>`，spawn 前 `dup2` 到固定 fd | `--passphrase-handle=<hex>`，句柄置为可继承 |
-| 限制继承范围 | `CLOEXEC` 默认 + 显式放行 | `STARTUPINFOEX` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`，只放行这一个句柄 |
-| EOF 语义 | 父进程关闭写端即 EOF | 同上，父进程必须 `CloseHandle` |
+| 传句柄 | `--passphrase-fd=0`（管道读端就是 stdin，`pipe(2)`） | `--passphrase-fd=0`（`CreatePipe` 读端就是 stdin，句柄可继承） |
+| 限制继承范围 | `CLOEXEC` 由 std 处理；GUI 交出去即不再持有 | 只以 stdio 形式交出（`Stdio::from(PipeReader/PipeWriter)`），其余句柄不继承 |
+| EOF 语义 | 父进程关闭写端即 EOF | 同上，父进程 `drop` 掉那个 `PipeWriter` 即 `CloseHandle` |
 
 **失败矩阵（H4 的真正成本在这里）**
 

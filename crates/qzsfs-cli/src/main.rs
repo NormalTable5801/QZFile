@@ -321,28 +321,40 @@ fn read_pass_file(f: &str) -> Result<Vec<u8>, u8> {
 /// **但普通文件不能这样做**：`open("/proc/self/fd/3")` 对普通文件是"按路径重新打开"，
 /// 偏移从 0 起，读第二帧会又读到第一帧（实测过：改密后"新口令"其实等于旧口令）。
 /// 所以两帧同 fd 时必须**只打开一次**，用同一个句柄连续读——见 `read_two_frames`。
-#[cfg(unix)]
+///
+/// 跨平台（G2）：`fd == 0` 两个平台都走标准流——GUI 把匿名管道的读端塞成子进程的
+/// stdin，Unix 的 `pipe(2)` 与 Windows 的 `CreatePipe` 在这条路上没有差别。
+/// Windows 没有 `/proc/self/fd`，所以 v1 只认 0；需要更多编号时再走 handle 传递。
 fn open_pass_fd(fd: i32) -> Result<Box<dyn std::io::Read>, u8> {
     if fd < 0 {
         eprintln!("--passphrase-fd 不能是负数：{fd}");
         return Err(1);
     }
-    // fd 0/1/2 直接用标准流：调用方可能塞的是 socketpair（`/proc/self/fd` 对
-    // socket 打不开），标准流这条路两种都吃得下。
+    // fd 0 直接用标准流：调用方塞的是管道（Unix socketpair / Windows 匿名管道），
+    // `/proc/self/fd` 对 socket 打不开，标准流这条路两边都吃得下。
     if fd == 0 {
         return Ok(Box::new(std::io::stdin()));
     }
-    let path = format!("/proc/self/fd/{fd}");
-    match std::fs::File::open(&path) {
-        Ok(f) => Ok(Box::new(f)),
-        Err(e) => {
-            eprintln!("--passphrase-fd={fd} 打不开（{path}）：{e}");
-            Err(2)
+    #[cfg(unix)]
+    {
+        let path = format!("/proc/self/fd/{fd}");
+        match std::fs::File::open(&path) {
+            Ok(f) => Ok(Box::new(f)),
+            Err(e) => {
+                eprintln!("--passphrase-fd={fd} 打不开（{path}）：{e}");
+                Err(2)
+            }
         }
+    }
+    #[cfg(not(unix))]
+    {
+        eprintln!(
+            "--passphrase-fd={fd}：Windows 上只支持 0（stdin）——GUI 递过来的通道就是 0"
+        );
+        Err(2)
     }
 }
 
-#[cfg(unix)]
 fn read_one_frame(fd: i32, r: &mut dyn std::io::Read) -> Result<Vec<u8>, u8> {
     match qzsfs_format::pass_frame::read_frame(&mut *r) {
         Ok(buf) => {
@@ -356,33 +368,17 @@ fn read_one_frame(fd: i32, r: &mut dyn std::io::Read) -> Result<Vec<u8>, u8> {
     }
 }
 
-#[cfg(unix)]
 fn read_pass_fd(fd: i32) -> Result<Vec<u8>, u8> {
     let mut r = open_pass_fd(fd)?;
     read_one_frame(fd, &mut *r)
 }
 
 /// 同一个 fd 上读两帧：旧口令、新口令。只打开一次，避免普通文件偏移被重置。
-#[cfg(unix)]
 fn read_two_frames(fd: i32) -> Result<(Vec<u8>, Vec<u8>), u8> {
     let mut r = open_pass_fd(fd)?;
     let old = read_one_frame(fd, &mut *r)?;
     let new = read_one_frame(fd, &mut *r)?;
     Ok((old, new))
-}
-
-#[cfg(not(unix))]
-fn read_pass_fd(fd: i32) -> Result<Vec<u8>, u8> {
-    eprintln!("--passphrase-fd 这一版只在 POSIX 上实现（Windows 走 --passphrase-handle，G2）");
-    let _ = fd;
-    Err(1)
-}
-
-#[cfg(not(unix))]
-fn read_two_frames(fd: i32) -> Result<(Vec<u8>, Vec<u8>), u8> {
-    let _ = fd;
-    eprintln!("--passphrase-fd 这一版只在 POSIX 上实现（Windows 走 --passphrase-handle，G2）");
-    Err(1)
 }
 
 fn parse_common(args: &[String]) -> Result<Args, u8> {

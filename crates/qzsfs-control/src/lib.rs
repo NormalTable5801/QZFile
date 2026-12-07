@@ -13,7 +13,10 @@
 //! 用它，GUI 也用它，三边共用同一份定义，避免"各写一套 JSON"。
 
 use std::fs;
+#[cfg(unix)]
 use std::io::{self, BufRead, BufReader, Read as _, Write};
+#[cfg(not(unix))]
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -524,6 +527,9 @@ mod tests {
         dir
     }
 
+    // Windows 侧还没有会话目录（命名管道版是 G2 之后的活）：`prune_stale` 那边
+    // 判"进程是否还活着"靠 POSIX 语义，这里不假装它成立。
+    #[cfg(unix)]
     #[test]
     fn session_roundtrip_and_prune() {
         let dir = tmpdir("session");

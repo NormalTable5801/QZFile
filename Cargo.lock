@@ -2490,6 +2490,7 @@ name = "qzsfs-gui"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "os_pipe",
  "qzsfs-control",
  "qzsfs-crypto",
  "qzsfs-format",

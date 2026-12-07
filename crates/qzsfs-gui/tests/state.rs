@@ -6,11 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::PathBuf;
-#[cfg(unix)]
 use std::process::Stdio;
 
 use qzsfs_gui::actions::Action;
-#[cfg(unix)]
 use qzsfs_gui::handshake::{Tools, run_with};
 use qzsfs_gui::state::{App, CreateForm, VolumeView, parse_fsck, parse_kv};
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
@@ -196,21 +194,48 @@ fn app_collects_created_and_unlocked_views() {
     assert!(app.notice.as_ref().unwrap().0, "解锁成功要给绿色提示");
 }
 
-/// 真跑一遍 H4：helper 写一帧、`qzsfs` 读一帧。需要先 `cargo build --workspace`。
-/// 只在 Unix 上跑：H4 走 socketpair 递 fd，Windows 侧是 G2（命名管道）尚未实现。
-#[cfg(unix)]
-#[test]
-fn handshake_delivers_one_frame_between_helper_and_cli() {
+/// `target/<profile>/` 下找兄弟二进制：**优先当前 profile**。
+///
+/// 不能无条件先找 debug：那个目录里可能躺着上一轮的旧产物，用它测出来的结论是假的
+/// （踩过：12-06 的 `qzsfs.exe` 不认 `--porcelain`，测试报"未知参数"，其实是跑错了二进制）。
+fn sibling_bin(name: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap()
         .to_path_buf();
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let current = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let first = root.join("target").join(current).join(&exe);
+    if first.exists() {
+        return first;
+    }
+    for profile in ["debug", "release"] {
+        let cand = root.join("target").join(profile).join(&exe);
+        if cand.exists() {
+            return cand;
+        }
+    }
+    first
+}
+
+/// 真跑一遍 H4：helper 写一帧、`qzsfs` 读一帧。需要先构建 `qzsfs` / `qzsfs-unlock`。
+/// 两个平台同一条路径：匿名管道 + stdin/stdout，G2 之后不再分叉。
+#[test]
+fn handshake_delivers_one_frame_between_helper_and_cli() {
     let tools = Tools {
-        cli: root.join("target/debug/qzsfs"),
-        helper: root.join("target/debug/qzsfs-unlock"),
-        qzsbox: root.join("target/debug/qzsbox"),
+        cli: sibling_bin("qzsfs"),
+        helper: sibling_bin("qzsfs-unlock"),
+        qzsbox: sibling_bin("qzsbox"),
     };
     if !tools.complete() {
         eprintln!(

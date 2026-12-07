@@ -213,3 +213,26 @@ qzsfs-core ──► winfsp crate（GPL-3.0，静态链进我们的 .exe）
 5. 调试开关：`QZSFS_WINFSP_DEBUG=1` 会在卸载时打印 write/flush 调用计数与缓存落盘次数。
 6. 断电只验到"进程被 kill"（W9）；真拔盘/断电的扇区级撕裂仍只有 Linux 的
    `crash-200.sh` 覆盖。
+
+## 8. GUI 口令通道（G2a，2026-12-07）
+
+`qzsfs-gui` 不再"Windows 上不支持带口令的动作"。实现是**匿名管道**，不是句柄编号：
+
+```text
+qzsfs-gui ── 管道读端 → qzsfs.exe mount 的 stdin      --passphrase-fd=0
+          └─ 管道写端 → qzsfs-unlock 的 stdout        --fd=1
+```
+
+- `os_pipe` 在 Unix 走 `pipe(2)`、Windows 走 `CreatePipe`，两端句柄可继承；GUI 用
+  `Stdio::from()` 交出去之后自己不再持有任何一端（`drop(command)` 就是 `CloseHandle`）。
+- `qzsfs-winfsp` 新增 `--passphrase-fd=0`，优先级 **管道 > 位置参数 > `QZSFS_PASSPHRASE`**。
+  读帧之后它**不再碰 stdin**：那根管道已经 EOF，再 `read_line` 会立刻返回、进程当场退出、
+  挂载一闪而过。改为常驻，由 GUI 结束进程或 `net use X: /delete` 卸载。
+- 实测（2026-12-07）：`qzsfs.exe mount ... --passphrase-fd=0` → winfsp 挂上 `S:` →
+  写 `from-cli.txt`、建目录、写子文件 → 卸载 → `fsck` 0 问题（3 目录 4 文件）；
+  GUI 那条 `handshake_delivers_one_frame_between_helper_and_cli` 在 Windows 上真跑通。
+
+**一个实测坑（不是本项目的问题）**：用 `cmd /c "echo pass | qzsfs-unlock ... | qzsfs mount ..."`
+这种 shell 管道串联，WinFsp 挂载返回 `0xC0000022 (ACCESS_DENIED)`；同样的参数从
+`Process.Start`（stdin 重定向成管道）或 GUI 启动就正常。判断是 cmd 所在 Job Object /
+窗口站限制。写自动化脚本时别用 cmd 的 `|` 去串挂载，直接 `Process.Start` + 写帧。

@@ -24,6 +24,9 @@ qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
 qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
 # QZSBOX 检视：把 `inspect --json` 拆成字段表给用户看（纯展示，不碰密钥）。
 serde_json.workspace = true
+# G2：H4 的通道要用匿名管道。Unix 是 pipe(2)、Windows 是 CreatePipe，
+# 两边都给 cross-platform 的安全封装（Clone 是 OsPipe 的 handle 语义，不放宽任何约束）。
+os_pipe.workspace = true
 
 # 裁剪按 UI §5：关 image（不解析任意图片）、关 links/webbrowser（不发 URL）、
 # 关 persistence（不自动落盘 UI 状态）。只剩窗口 + 字体 + glow 渲染。

@@ -8,7 +8,11 @@
 //! 2. 半包：一行分两次写，读端仍能拼出一条完整命令；
 //! 3. 粘包：一次写入两行，读端要分两次读出两条；
 //! 4. 坏帧：没换行的尾巴、超过 64 KiB 的行、坏 JSON —— 都是**错误**，不是 panic。
+//!
+//! 整文件只在 Unix 上编译：会话目录与 `Conn` 走 Unix domain socket，
+//! Windows 侧的控制通道（命名管道版）是 G2 之后的活，本版还没有。
 
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::io::Write;
