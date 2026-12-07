@@ -1,0 +1,653 @@
+//! 控制通道 v1（G0）：挂载后端与"想知道它在干什么"的人之间的那条线。
+//!
+//! 设计口径见 `docs/控制通道-v1.md`。三条硬约束：
+//!
+//! 1. **只在本机**：Unix socket（权限 0600，在 `$XDG_RUNTIME_DIR` 或临时目录下），
+//!    不监听任何网络地址；
+//! 2. **不碰密钥**：协议里没有任何口令 / KEK / DEK 字段，`--control` 与
+//!    `--passphrase-fd` 是两条互不相交的路（`--control` 永不接受 `--passphrase-stdin`）；
+//! 3. **一问一答可退化**：客户端随时可以掉线，后端不因为它卡住；所有事件都是
+//!    独立的一行 JSON，读一半崩掉不会污染下一条。
+//!
+//! 这里只放"协议 + 会话目录"，不放任何挂载逻辑——`qzsfs-fuse` 用它，`qzsfs` CLI
+//! 用它，GUI 也用它，三边共用同一份定义，避免"各写一套 JSON"。
+
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read as _, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+/// 协议版本。字段只增不改；不认识的 `ev` 客户端应当忽略而不是崩。
+pub const PROTOCOL: u32 = 1;
+
+/// 客户端 → 后端。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    /// 活着吗？回一条 `stat`。
+    Ping,
+    /// 要一份快照。
+    Stat,
+    /// 请求中止当前长操作（KDF 之后的都算）。后端可以不接。
+    Cancel { reason: Option<String> },
+    /// 请求优雅卸载。后端回 `bye` 再退出。
+    Unmount,
+}
+
+/// 后端 → 客户端。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ev", rename_all = "snake_case")]
+pub enum Event {
+    /// 会话就绪：挂载点、只读/读写、进程号都在这儿。
+    Ready {
+        protocol: u32,
+        session: String,
+        image: String,
+        mountpoint: String,
+        rw: bool,
+        pid: u32,
+        backend: String,
+    },
+    /// 一份快照。
+    Stat { stat: Stat },
+    /// 长操作进度。`total == 0` 表示"总量未知"。
+    Progress { op: String, done: u64, total: u64 },
+    /// 可恢复的错误说明（会话还活着）。
+    Error { code: i32, msg: String },
+    /// 收尾。收到它就可以关连接了。
+    Bye { code: i32 },
+}
+
+/// 一份快照。字段都是"后端自己知道的事"，不猜。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stat {
+    pub session: String,
+    pub image: String,
+    pub mountpoint: String,
+    pub rw: bool,
+    pub pid: u32,
+    pub uptime_secs: u64,
+    pub mounted: bool,
+    pub cancel_requested: bool,
+}
+
+/// 会话目录里的一个文件。GUI/CLI 靠它找到 socket，不需要扫 `/proc`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub protocol: u32,
+    pub session: String,
+    pub image: String,
+    pub mountpoint: String,
+    pub rw: bool,
+    pub pid: u32,
+    pub socket: String,
+    pub started_at: u64,
+}
+
+/// 会话文件放哪：`QZSFS_SESSION_DIR` 优先（测试与 CI 用），
+/// 其次 `$XDG_RUNTIME_DIR/qzsfs`，最后退回临时目录。
+#[must_use]
+pub fn session_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("QZSFS_SESSION_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        return PathBuf::from(runtime).join("qzsfs");
+    }
+    std::env::temp_dir().join("qzsfs-sessions")
+}
+
+/// 建目录（0700）。已经存在就算了。
+pub fn ensure_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// 会话 id：`<pid>-<启动秒>`，人能读，唯一性够用（同一进程不可能挂两次）。
+#[must_use]
+pub fn make_session_id(pid: u32) -> String {
+    format!("{pid}-{}", now_secs())
+}
+
+/// Unix 秒。时钟回拨时给 0，不 panic。
+#[must_use]
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn session_file(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.json"))
+}
+
+/// 写会话文件（先写临时文件再改名，读的人不会看到半个 JSON）。
+pub fn write_session(dir: &Path, info: &SessionInfo) -> io::Result<PathBuf> {
+    ensure_dir(dir)?;
+    let final_path = session_file(dir, &info.session);
+    let tmp = dir.join(format!(".{}.json.tmp", info.session));
+    let body = serde_json::to_vec_pretty(info).map_err(io::Error::other)?;
+    fs::write(&tmp, body)?;
+    fs::rename(&tmp, &final_path)?;
+    Ok(final_path)
+}
+
+/// 删会话文件；不存在不算错。
+pub fn remove_session(dir: &Path, id: &str) -> io::Result<()> {
+    match fs::remove_file(session_file(dir, id)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// 内核里真挂着的 QZSFS：`(挂载点, 镜像, 是否读写)`。
+///
+/// 两种形态都要认——
+/// - 非 root 走 `fusermount3` 时，它是 `-o fsname=qzsfs,subtype=qzsfs`，
+///   `/proc/self/mountinfo` 里写成 `fuse.qzsfs qzsfs`；
+/// - root 直接 `mount(2)`（initramfs / 容器 / CI）时没有 subtype，写成 `fuse qzsfs`。
+///
+/// 只认第一种是**在 QEMU 客户机里实测才发现的**：真挂上的卷在 `status` 里显示"未挂载"。
+#[cfg(unix)]
+#[must_use]
+pub fn kernel_mounts() -> Vec<(String, String, bool)> {
+    fn unescape(s: &str) -> String {
+        // 内核把空格写成 `\040`、制表符 `\011`、换行 `\012`、反斜杠 `\134`。
+        let bytes = s.as_bytes();
+        let mut out = String::with_capacity(s.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 3 < bytes.len() {
+                let oct = &s[i + 1..i + 4];
+                if let Ok(v) = u8::from_str_radix(oct, 8) {
+                    out.push(char::from(v));
+                    i += 4;
+                    continue;
+                }
+            }
+            out.push(char::from(bytes[i]));
+            i += 1;
+        }
+        out
+    }
+
+    let Ok(text) = fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let Some((pre, post)) = line.split_once(" - ") else {
+            continue;
+        };
+        let post_fields: Vec<&str> = post.split(' ').collect();
+        if post_fields.len() < 2 {
+            continue;
+        }
+        let (fstype, source) = (post_fields[0], post_fields[1]);
+        let ours = fstype == "fuse.qzsfs" || (fstype == "fuse" && source == "qzsfs");
+        if !ours {
+            continue;
+        }
+        let pre_fields: Vec<&str> = pre.split(' ').collect();
+        if pre_fields.len() < 6 {
+            continue;
+        }
+        let rw = !pre_fields[5].split(',').any(|o| o == "ro");
+        rows.push((unescape(pre_fields[4]), unescape(source), rw));
+    }
+    rows
+}
+
+/// 这个挂载点现在在内核里挂着吗？（后端用它把 `mounted` 翻真）
+#[cfg(unix)]
+#[must_use]
+pub fn is_mounted(mountpoint: &str) -> bool {
+    kernel_mounts().iter().any(|(m, _, _)| m == mountpoint)
+}
+
+/// 列出会话。坏文件跳过（别人半路 rename 失败也不该让界面炸）。
+#[must_use]
+pub fn list_sessions(dir: &Path) -> Vec<SessionInfo> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<SessionInfo> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| fs::read(e.path()).ok())
+        .filter_map(|bytes| serde_json::from_slice::<SessionInfo>(&bytes).ok())
+        .filter(|s| s.protocol == PROTOCOL)
+        .collect();
+    out.sort_by_key(|s| s.started_at);
+    out
+}
+
+/// 这个 pid 还活着吗？Linux 看 `/proc`，其他平台一律当作活着（宁可多连一次）。
+#[must_use]
+pub fn pid_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// 清掉"进程已经没了"的会话文件，返回清掉几个。
+pub fn prune_stale(dir: &Path) -> usize {
+    let mut n = 0;
+    for s in list_sessions(dir) {
+        if !pid_alive(s.pid) && remove_session(dir, &s.session).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// 按挂载点找会话（`unmount /mnt/x` 用）。
+#[must_use]
+pub fn find_by_mountpoint(dir: &Path, mountpoint: &str) -> Option<SessionInfo> {
+    list_sessions(dir)
+        .into_iter()
+        .rev()
+        .find(|s| s.mountpoint == mountpoint)
+}
+
+/// 按 id 精确找（允许只给前缀，方便手打）。
+#[must_use]
+pub fn find_by_id(dir: &Path, id: &str) -> Option<SessionInfo> {
+    let all = list_sessions(dir);
+    all.iter()
+        .find(|s| s.session == id)
+        .or_else(|| all.iter().find(|s| s.session.starts_with(id)))
+        .cloned()
+}
+
+// ── 传输 ──────────────────────────────────────────────────────────────
+
+/// 一条连接。读是逐行 JSON，写是逐条刷。
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct Conn {
+    reader: BufReader<std::os::unix::net::UnixStream>,
+    writer: std::os::unix::net::UnixStream,
+}
+
+#[cfg(unix)]
+impl Conn {
+    /// 用一条已连上的流建 `Conn`（读写各持一份 fd）。
+    ///
+    /// 复制失败只可能是 fd 用尽——这属于"环境坏了"，不是协议错误，所以返回 `io::Result`
+    /// 让调用方决定怎么报，而不是在这里 panic（库里 `expect` 一律不写）。
+    pub fn from_stream(stream: std::os::unix::net::UnixStream) -> io::Result<Self> {
+        let writer = stream.try_clone()?;
+        Ok(Self {
+            reader: BufReader::new(stream),
+            writer,
+        })
+    }
+
+    fn write_line<T: Serialize>(&mut self, v: &T) -> io::Result<()> {
+        let mut line = serde_json::to_vec(v).map_err(io::Error::other)?;
+        line.push(b'\n');
+        self.writer.write_all(&line)?;
+        self.writer.flush()
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<String>> {
+        // 一行最多 64 KiB：协议里最长的一条是 `error.msg`，正常不到 1 KiB。
+        // 不设上限的话，一个坏掉（或被换掉）的对端发一条无换行的长串就能把
+        // 后端的内存吃掉——本机 socket 0600 也不该赌"对端一定讲道理"。
+        const MAX_LINE: u64 = 64 * 1024;
+        let mut line = String::new();
+        let n = (&mut self.reader).take(MAX_LINE).read_line(&mut line)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        if !line.ends_with('\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                if n as u64 >= MAX_LINE {
+                    "控制通道的一行超过 64 KiB"
+                } else {
+                    "控制通道的帧没有换行就结束了"
+                },
+            ));
+        }
+        Ok(Some(line))
+    }
+
+    /// 后端 → 客户端：发一条事件，立刻 flush（攒着就等于"界面不动"）。
+    pub fn send_event(&mut self, ev: &Event) -> io::Result<()> {
+        self.write_line(ev)
+    }
+
+    /// 客户端 → 后端：发一条命令。
+    pub fn send_command(&mut self, cmd: &Command) -> io::Result<()> {
+        self.write_line(cmd)
+    }
+
+    /// 读一条命令（后端用）。对端关掉返回 `Ok(None)`——正常收尾，不是错误。
+    pub fn recv_command(&mut self) -> io::Result<Option<Command>> {
+        match self.read_line()? {
+            None => Ok(None),
+            Some(line) => serde_json::from_str(line.trim())
+                .map(Some)
+                .map_err(io::Error::other),
+        }
+    }
+
+    /// 读一条事件（客户端用）。不认识的 `ev` 返回错误，调用方自行决定忽略。
+    pub fn recv_event(&mut self) -> io::Result<Option<Event>> {
+        match self.read_line()? {
+            None => Ok(None),
+            Some(line) => serde_json::from_str(line.trim())
+                .map(Some)
+                .map_err(io::Error::other),
+        }
+    }
+
+    /// 给读设个超时：`status` 这类"问一句就走"的调用方不该被一个卡死的后端拖住。
+    pub fn set_read_timeout(&self, dur: Option<std::time::Duration>) -> io::Result<()> {
+        self.reader.get_ref().set_read_timeout(dur)
+    }
+}
+
+/// 后端侧的监听器。`Drop` 会把 socket 文件删掉。
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct Listener {
+    inner: std::os::unix::net::UnixListener,
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+impl Listener {
+    /// 绑定一个 socket。文件已存在时先删（上一个后端崩溃留下的），
+    /// 但**不删别人正在用的**：先探一下能否连上，能连就报"已经在跑"。
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            ensure_dir(parent)?;
+        }
+        if path.exists() {
+            match std::os::unix::net::UnixStream::connect(path) {
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        format!("{} 已经有后端在监听", path.display()),
+                    ));
+                }
+                Err(_) => {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        let inner = std::os::unix::net::UnixListener::bind(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        Ok(Self {
+            inner,
+            path: path.to_path_buf(),
+        })
+    }
+
+    pub fn accept(&self) -> io::Result<Conn> {
+        let (stream, _) = self.inner.accept()?;
+        Conn::from_stream(stream)
+    }
+
+    /// 设超时，让"没有客户端"时 accept 能返回而不是永远阻塞。
+    pub fn set_nonblocking(&self, yes: bool) -> io::Result<()> {
+        self.inner.set_nonblocking(yes)
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// 连一个会话。
+#[cfg(unix)]
+pub fn connect(info: &SessionInfo) -> io::Result<Conn> {
+    let stream = std::os::unix::net::UnixStream::connect(&info.socket)?;
+    Conn::from_stream(stream)
+}
+
+/// 连上、要一份快照。`status` 与 GUI 的"附加"都走这条。
+#[cfg(unix)]
+pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Result<Stat> {
+    let mut conn = connect(info)?;
+    conn.set_read_timeout(Some(timeout))?;
+    conn.send_command(&Command::Ping)?;
+    for _ in 0..16 {
+        match conn.recv_event()? {
+            Some(Event::Stat { stat }) => return Ok(stat),
+            Some(_) => continue,
+            None => break,
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::UnexpectedEof,
+        "后端没有给出快照",
+    ))
+}
+
+// ── 非 Unix：留接口，不装样子 ────────────────────────────────────────
+
+#[cfg(not(unix))]
+pub struct Conn;
+
+#[cfg(not(unix))]
+impl Conn {
+    /// GUI 每帧都会调它；Windows 上要能编过，只报"没实现"。
+    pub fn send_command(&mut self, _cmd: &Command) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
+        ))
+    }
+    pub fn recv_event(&mut self) -> io::Result<Option<Event>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
+        ))
+    }
+    pub fn set_read_timeout(&self, _dur: Option<std::time::Duration>) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
+        ))
+    }
+}
+
+#[cfg(not(unix))]
+pub struct Listener;
+
+#[cfg(not(unix))]
+impl Listener {
+    pub fn bind(_path: &Path) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
+        ))
+    }
+    pub fn accept(&self) -> io::Result<Conn> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "同上"))
+    }
+    pub fn set_nonblocking(&self, _yes: bool) -> io::Result<()> {
+        Ok(())
+    }
+    pub fn path(&self) -> &Path {
+        Path::new("")
+    }
+}
+
+#[cfg(not(unix))]
+pub fn connect(_info: &SessionInfo) -> io::Result<Conn> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "控制通道这一版只有 Unix socket；Windows 走命名管道（G2）",
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "qzsfs-control-test-{}-{}-{tag}",
+            std::process::id(),
+            now_secs()
+        ));
+        ensure_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn session_roundtrip_and_prune() {
+        let dir = tmpdir("session");
+        let info = SessionInfo {
+            protocol: PROTOCOL,
+            session: "4242-1".to_string(),
+            image: "/tmp/v.img".to_string(),
+            mountpoint: "/mnt/x".to_string(),
+            rw: false,
+            pid: std::process::id(),
+            socket: "/tmp/x.sock".to_string(),
+            started_at: 1,
+        };
+        write_session(&dir, &info).unwrap();
+        let got = list_sessions(&dir);
+        assert_eq!(got, vec![info.clone()]);
+        assert_eq!(find_by_mountpoint(&dir, "/mnt/x"), Some(info.clone()));
+        assert_eq!(find_by_id(&dir, "4242"), Some(info.clone()));
+
+        // 死 pid 会被清掉；本进程的不会
+        let mut dead = info.clone();
+        dead.session = "999999-1".to_string();
+        dead.pid = 999_999;
+        write_session(&dir, &dead).unwrap();
+        assert_eq!(prune_stale(&dir), 1);
+        assert_eq!(list_sessions(&dir).len(), 1);
+
+        remove_session(&dir, &info.session).unwrap();
+        assert!(list_sessions(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_and_event_are_one_json_line() {
+        let cmd: Command = serde_json::from_str(r#"{"cmd":"cancel","reason":"user"}"#).unwrap();
+        assert_eq!(
+            cmd,
+            Command::Cancel {
+                reason: Some("user".to_string())
+            }
+        );
+        let ev = Event::Progress {
+            op: "write".to_string(),
+            done: 3,
+            total: 10,
+        };
+        let line = serde_json::to_string(&ev).unwrap();
+        assert!(line.starts_with(r#"{"ev":"progress""#), "{line}");
+        // 不认识的 ev 让客户端忽略，而不是解析失败
+        let err = serde_json::from_str::<Event>(r#"{"ev":"cache_hit","rate":0.5}"#).unwrap_err();
+        assert!(err.to_string().contains("unknown variant"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listener_refuses_second_bind_and_serves_ping() {
+        let dir = tmpdir("sock");
+        let path = dir.join("s.sock");
+        let listener = Listener::bind(&path).unwrap();
+        // 第二个 bind 必须报占用，而不是把第一个的 socket 删掉
+        let err = match Listener::bind(&path) {
+            Err(e) => e,
+            Ok(_) => panic!("第二个 bind 不该成功"),
+        };
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+
+        // 后端：一直服务到有人发 Unmount。注意 bind 时那次"探活连接"也会进 backlog，
+        // 它会以 EOF 收场，不能因此就把监听器关掉。
+        let handle = std::thread::spawn(move || {
+            loop {
+                let Ok(mut conn) = listener.accept() else {
+                    break;
+                };
+                loop {
+                    match conn.recv_command() {
+                        Ok(Some(Command::Ping)) => {
+                            conn.send_event(&Event::Stat {
+                                stat: Stat {
+                                    session: "s".to_string(),
+                                    image: "/i".to_string(),
+                                    mountpoint: "/m".to_string(),
+                                    rw: true,
+                                    pid: std::process::id(),
+                                    uptime_secs: 1,
+                                    mounted: true,
+                                    cancel_requested: false,
+                                },
+                            })
+                            .unwrap();
+                        }
+                        Ok(Some(Command::Unmount)) => {
+                            conn.send_event(&Event::Bye { code: 0 }).unwrap();
+                            return;
+                        }
+                        Ok(Some(_)) => {}
+                        // 客户端不打招呼就走（fetch_stat 问完即断）是正常的
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+            }
+        });
+
+        let info = SessionInfo {
+            protocol: PROTOCOL,
+            session: "s".to_string(),
+            image: "/i".to_string(),
+            mountpoint: "/m".to_string(),
+            rw: true,
+            pid: std::process::id(),
+            socket: path.display().to_string(),
+            started_at: 0,
+        };
+        let stat = fetch_stat(&info, std::time::Duration::from_secs(2)).unwrap();
+        assert!(stat.mounted && stat.rw);
+
+        let mut conn = connect(&info).unwrap();
+        conn.send_command(&Command::Unmount).unwrap();
+        assert!(matches!(
+            conn.recv_event(),
+            Ok(Some(Event::Bye { code: 0 }))
+        ));
+        drop(conn);
+        handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

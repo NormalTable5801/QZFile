@@ -1,0 +1,27 @@
+[package]
+name = "qzsfs-unlock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qzsfs-unlock"
+path = "src/main.rs"
+
+[dependencies]
+# 只为了"写一帧"和"读一帧"的布局：不链 qzsfs-core / qzsfs-crypto，
+# 这个二进制不派生任何密钥（见 docs/UI-技术选型评估.md §5、§3.4）。
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+zeroize.workspace = true
+
+# 最小 egui：只要窗口 + 文字 + 一个自绘输入框。没有 egui_extras / egui_plot / rfd。
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "x11",
+    "wayland",
+] }

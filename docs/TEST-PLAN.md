@@ -254,3 +254,202 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 | §13 | — | **本文新增**：欠账清单，随阶段更新 |
 
 **不覆盖**：具体命令与脚本（阶段 3 起随 crate 落地）、CI 的 YAML 结构（`.github/workflows/ci.yml`）、性能调优手段（QZSFS §8.2）。
+
+## 14. M5 与 CLI 生命周期用例（2026-12-06 新增）
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| `create_image_differs_from_golden_only_in_three_inputs` | `qzsfs-mkfs/tests/mkfs.rs` | 两次建卷的 uuid 与字节必须不同；槽参数是 v1；`created_at > 0`；其余字段与 golden 同一份算术 |
+| `change_passphrase_switches_slots_and_keeps_data` | `qzsfs-core/tests/slots.rs` | 旧口令 → 5、新口令可读、原文件还在、fsck 干净 |
+| `change_passphrase_survives_later_writes` | 同上 | 改密后再写一笔、再开卷，新口令仍然有效（盯 `sb_raw` 没把旧槽写回去） |
+| `destroy_clears_every_slot_and_keeps_format_valid` | 同上 | 槽区全零、任何口令都 5、明文头仍可解析 |
+| `empty_new_passphrase_is_rejected` | 同上 | 空口令拒绝，且不留半个改完的槽 |
+| `create_builds_a_volume_that_fsck_accepts` | `qzsfs-cli/tests/cli.rs` | 进程边界：建卷 → fsck 干净 → 已存在 7 → `--force` → 参数不合法一律不落盘 |
+| `doctor_reports_healthy_and_refuses_garbage` | 同上 | 健康卷 0 且"结论：健康"；无口令只跑结构段；垃圾文件 6 |
+| `passwd_switches_slots_through_cli` | 同上 | 旧口令 5；新口令能把原文件 `cat` 出来 |
+| `destroy_needs_yes_and_makes_unlock_impossible` | 同上 | 无 `--yes` → 1；销毁后 → 5；`info` 仍可读 |
+| `status_never_lies_about_mounts` | 同上 | 没有挂载就如实说没有，不编会话 |
+
+两处只能手动，理由写在这里：`bench`（一次几十秒，进 CI 不划算）、`mount`（沙箱没有 `/dev/fuse`，只在 QEMU 客户机里验）。
+
+## 15. GUI 用例（2026-12-06 新增，G1 第一个切片；2026-12-07 随 H4 重写）
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| `create_form_validation_comes_from_core` | `qzsfs-gui/tests/state.rs` | 8G → 2 097 152 块；非 4 KiB 对齐、低于 64 MiB、超 16 TiB、卷标 65 B、路径空、尺寸不可解析各自报错——**校验结论来自 core，不是 GUI 自己的正则** |
+| `actions_echo_equivalent_cli` | 同上 | 每个动作都能回显 CLI：带空格路径加单引号、`--rw`、`destroy --yes`、口令走 `--passphrase-file` |
+| `header_summary_reports_real_values_without_passphrase` | 同上 | 只读明文头就能拿 ver / 块数 / uuid / 槽数，且**不需要口令**；`unlocked` 必须为空 |
+| `porcelain_info_fills_body_summary` | 同上 | 喂一段真实 `info --porcelain` 文本 → 体摘要（卷标 / inode / 已用块 / journal / write_ops）全对 |
+| `porcelain_parsers_reject_garbage_instead_of_defaulting` | 同上 | 缺 `inodes`、值不是整数、fsck 缺键都必须报错，**不许默认 0**；解析失败不留半个摘要 |
+| `app_collects_created_and_unlocked_views` | 同上 | 建卷与解锁的结果都能进 `App` 状态、日志带等价命令、成功提示是绿色 |
+| `handshake_delivers_one_frame_between_helper_and_cli` | 同上 | 真起两个进程：helper 写一帧、`qzsfs info` 读一帧 → 输出含卷标；取消路径 → helper 3、CLI 非 0 |
+
+口令相关的旧用例（`secret_filters_and_wipes`、`jobs_unlock_and_fsck_without_the_ui_thread`、`job_with_wrong_passphrase_reports_and_keeps_nothing`）随 `secret.rs` 一起删掉了：GUI 里已经不存在口令类型，也就不存在"它的过滤与擦除"。
+
+手动（沙箱只能这样验）：
+
+| 项 | 怎么验 | 结果 |
+|---|---|---|
+| 窗口能起、中文能显示 | `Xvfb :99` + `DISPLAY=:99.0 qzsfs-gui`，`import` 抓图 | ✅ 中文正常，无方框 |
+| 建卷→进列表→看头 | GUI 里填 64M 路径，点"建卷"→ helper 小窗输口令 | ✅ 日志与顶栏都回显等价命令 |
+| 解锁→体摘要→体检 | 点"解锁"→ helper 窗口敲口令（不点框，直接进）→ Enter | ✅ 卷标/inode/已用块正确，窗口自行关闭 |
+| 撞车时 UI 不冻 | 解锁过程中看转圈计时 | ✅ 每帧刷新，可点"取消等待" |
+
+**不能在沙箱验的**：真挂载（无 `/dev/fuse`）、HiDPI 缩放、Windows 侧 H2/H3 与 `--passphrase-handle`。
+
+## 16. H4 口令通道用例（2026-12-07 新增）
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| 帧往返 | `qzsfs-format/tests`（`pass_frame` 单测） | 空串、上限 1024 B、普通口令三种往返一致 |
+| 超长拒写 | 同上 | 1025 B 直接 `TooLong`，**且一个字节都不写出去**（不留半帧） |
+| EOF 与截断可区分 | 同上 | 空管道报 `Eof`；只写 3 字节报 `Truncated{want,got}`——两者对用户是两句话 |
+| 长度前缀不可信 | 同上 | `u32::MAX` 前缀先判上限再分配，不预分配 4 GiB |
+| helper → CLI 一帧 | `qzsfs-gui/tests/state.rs::handshake_delivers_one_frame_between_helper_and_cli` | 两个真进程、一根 socketpair；成功路 CLI 0 且 stdout 含卷标，取消路 helper 3 且 CLI 非 0 |
+| CLI fd 路径 | 手动 | `printf 'demo-pass\n' \| qzsfs-unlock --fd=1 --from-stdin \| qzsfs info vol --porcelain --passphrase-fd=0` → 正确输出；空 stdin → helper 3 / CLI 2；`999999` 长度前缀 → 拒绝退出 2 |
+| fd 编号校验 | 手动 | `--passphrase-fd=-1` 退出 1；不存在的 fd → 退出 2 并打印路径 |
+| GUI 零字节 | 代码结构 + `cargo tree` | `qzsfs-gui` 不再有 `Secret`、不再写管道；`qzsfs-unlock` 的依赖树里没有 `qzsfs-core` / `qzsfs-crypto` |
+
+**已知未覆盖**：`mount` 这一路在沙箱只能验到"后端被正确调起并报缺 `/dev/fuse`"；Windows 的句柄继承（`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`）留到 G2。
+
+---
+
+## 17. 控制通道与 GUI 挂载用例（2026-12-07 新增）
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| 会话文件往返 + 清死会话 | `qzsfs-control` 单测 | 写入→读回字段一致；`/proc/<pid>` 不存在的会话被 `prune_stale` 清掉 |
+| 未知事件必须报错 | 同上 | 未知 `ev` 不解码成"空事件"（否则将来加字段会静默丢语义） |
+| 二次 bind 报占用 | 同上 | 同一 socket 路径第二次 `bind` 返回 `AddrInUse`，**不删**在用的那个；随后 ping/stat/unmount 全链路通 |
+| 禁 dump | `qzsfs-device` 单测 | `deny_dump()` 后 `PR_GET_DUMPABLE` 为 0，测试自己还原 |
+| GUI 客户端挂载/卸载链路 | `qzsfs-gui/tests/control.rs`（假后端） | 连上 → 收到 `stat`（`mounted`、`uptime_secs` 对得上）→ 发 `unmount` → 收 `bye` → `closed()` 为真 |
+| 死 socket 拒连 | 同上 | 路径不存在时 `Attach::connect` 返回错误，而不是假装连上 |
+| CLI 双线 status | 手动 | `--control-only` 后端在跑时 `status` 显示"控制会话 1 个…未挂载 只读"；`status --json` 的 `sessions[].reachable` 为真、`kernel[]` 为空 |
+| cancel 回执 | 手动 | `qzsfs cancel <id>` 打印"取消已受理"，随后 `stat.cancel_requested=true`、后端退出、会话文件消失 |
+| GUI 真点·开卷中 | Xvfb + xdotool | 点"挂载"→ helper 输口令 → 面板出现"会话 gui-… 开卷中 N s"+卸载/取消/关闭小窗 |
+| GUI 真点·如实失败 | 同上 | 沙箱无 `/dev/fuse`：面板变"已结束"+「后端已退出（2）」+「清掉这条记录」，日志有 `挂载失败：No such file or directory` |
+| GUI 真点·附加外部会话 | 同上 | CLI 起 `--control-only` → 左栏出现"外部"条目 → 点"附加" → 顶部卡片显示"会话就绪（未挂载）"+秒数；点"结束会话"后端退出、卡片自行撤掉、左栏条目消失 |
+| GUI 真点·QZSBOX 检视 | 同上 | 输入 `.qzsbox` → 检视 → 字段表（格式/版本/类型/分段/明文长度/胶囊大小/收件人指纹…）；**界面上没有任何口令框** |
+
+**已知未覆盖**：真挂载（无 `/dev/fuse`）、`/proc/<pid>/mem` 实际不可读的端到端验证（只有 `PR_GET_DUMPABLE` 单测）、Windows 命名管道（G2）。
+
+---
+
+## 18. QEMU 真内核用例（2026-12-07 新增，`scripts/qemu-smoke.sh`）
+
+宿主沙箱没有 `CAP_SYS_ADMIN`，`/dev/fuse` 建得出来也挂不上；这一节把"真内核"这一格用虚拟机补上。
+客户机是最小 initramfs + 宿主内核（TCG，无 KVM），**里面没有 `fusermount3`**——这一点本身就是要验的。
+
+| 阶段 | 做什么 | 盯的是什么 |
+|---|---|---|
+| 1 | `qzsfs create --size 128M`，Argon2id 256 MiB×3 | 生产参数在客户机里能跑通（不是 `mini-mkfs` 的捷径） |
+| 2 | `mount --rw` + `status` | `/proc/mounts` 有 `qzsfs /mnt fuse rw`；`status` 报"挂载中"；`mounted` 由内核状态决定 |
+| 3 | 32 MiB 顺序写 + 200 个小文件 + 改名/删除 | 走内核路径的读写；`md5` 与读出比对 |
+| 4 | `qzsfs unmount` | **判据是 `/proc/mounts`**：摘掉了才算成功；会话文件同时被清 |
+| 5 | 卸载后 `fsck` → 重挂 → 读回 | 干净；重挂后 `md5` 一致（落盘不是缓存幻觉） |
+| 6 | `kill -9` 后端 | `status` 仍列出"内核里 1 个"死挂载；读它报 `ENOTCONN`；`fsck` 干净（不脏） |
+| 7 | `umount -l` 死挂载 → 重挂 | 崩溃后能恢复服务，内容 `md5` 仍一致 |
+| 8 | `cancel --all` | 0.2 s 级摘掉挂载点（`t0 mounted → t1 gone`）；收尾 `fsck` 干净 |
+
+**已知限制**：TCG 下 32 MiB 写约 31 s（≈1 MB/s），脚本不跑 1 GiB；`deny_dump`（H3）只有单测
+（客户机里我们是 root + `CAP_SYS_PTRACE`，`dumpable=0` 挡不住 root，验不出差别）；Windows 全段留 G2。
+
+---
+
+## 19. QZSBOX 工作台用例（2026-12-07 新增）
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| 口令帧走 fd | 手动（`qzsbox keygen --passphrase-fd=0` + 管道喂帧） | 两种写法（`--passphrase-fd=0` / `--passphrase-fd 0`）都认，帧格式与 `qzsfs` 完全一致 |
+| 动词不上错窗口 | 手动（GUI 真点） | 标题/按钮是「生成密钥 · gui2.key」而不是「解锁」 |
+| GUI 真点·生成密钥对 | Xvfb + xdotool | 小窗输口令 → 私钥落盘 → 面板底部三行（路径 / 指纹 / 下一步命令） |
+| GUI 真点·导出公钥 | 同上 | 公钥两行进只读框（带「复制」），"最近一次动作"给指纹；**公钥来自 stdout、指纹来自 stderr**，两者不混 |
+| GUI 真点·封装 | 同上 | 不弹小窗（只要收件人公钥）：填公钥/明文/输出 → 提示"已生成胶囊：…（339 B，明文 55 B）" |
+| GUI 真点·开封 | 同上 | 弹小窗 → 输口令 → "认证通过 · 内容完整, 未做修改 (55 B)"；`cmp` 与原文**逐字节一致** |
+| GUI 真点·检视 | 同上 | 字段表：格式/版本/分段/明文长度/胶囊大小/收件人指纹/临时公钥/来源 |
+| GUI 真点·目标已存在 | 同上 | 不勾「覆盖」→ 状态栏红字拦下、**不弹小窗**（否则 CLI 先退，窗口成孤儿） |
+| GUI 真点·源文件不存在 | 同上 | `export-pub` 指向不存在的私钥 → 状态栏拦下，不弹窗 |
+| 口令零接触 | 代码审阅 + `cargo tree -p qzsfs-unlock` | `ui.rs` 里没有口令类型的变量；helper 不链 `qzsfs-core` / `qzsbox-crypto` |
+
+| 进度条·封装 | Xvfb 真点（24 MiB） | 面板顶 `◔ 封装 3.9 s [13.8 MiB / 24.0 MiB]` 随块前进；跑着时四个动作按钮全灰 |
+| 进度条·开封 | 同上 | `开封 21.7 s [4.4 MiB / 24.0 MiB]`；**KDF 段没有百分比**，只显示"进行中"（Argon2id 不可分） |
+| 大文件往返 | `cmp` | 24 MiB：`seal` → `open` → `cmp` 逐字节一致（md5 `ac63c2f9…`） |
+| 拖拽落点分类 | `qzsfs-gui` 单测（`drop_tests`） | `.qzsbox`/`.bin`→胶囊、`.pub`→收件人、① 空时其余→私钥、否则→明文 |
+
+**已知未覆盖**：拖拽的自动化真拖（要一个真的 XDND 源，目前只有分类函数单测）、
+> 1 GiB 胶囊的界面流畅度、Windows（G2）。
+
+---
+
+## 20. 1 GiB 写路径与打包用例（2026-12-07 新增）
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| `put` 1 GiB 单文件 | `qzsfs put`（release，2 GiB 卷） | 19.0 s（≈56 MiB/s）；进程峰值 RSS 258 MiB（不是"文件多大就吃多少内存"） |
+| `cat` 1 GiB 回读 | `qzsfs cat` | 4.4 s，md5 与源文件一致 |
+| `fsck` 1 GiB 卷 | `qzsfs fsck` | 0.7 s，262146 块、0 项问题 |
+| 大文件进度 | `qzsfs put` stderr | 每 256 MiB 一行 `已写 N MiB / M MiB`，不再黑屏 |
+| `seal/open --progress=jsonl` | `qzsbox` | 每块一行 `t=progress`、`done`、`total`；末条必是 100% |
+| GUI 进度条 | Xvfb + xdotool（200 MB 封装） | 状态栏出现 `10.9 MiB / 190.7 MiB` → `33.2 MiB / 190.7 MiB` → "封装 完成" |
+| 拖拽路由 | `cargo test -p qzsfs-gui` | 3 条：`.qzsbox` → 胶囊、`.pub` → 公钥、其余按"① 是否为空"分流 |
+| 拖拽窗口级 | —（**决定不做自动化**） | 合成 XDND 源（python-xlib）目标能读 `XdndAware=5`，但 winit 不回 `XdndStatus`；再往下要么改 winit 内部、要么写一个真 Wayland 拖放源，成本远超收益。改为**人工验收一次**并留截图，代码路径由 `classify_drop` 单测兜底 |
+| deb 打包 | `scripts/package-deb.sh --release` | 产物 37 MB；`dpkg-deb -x` 解包后 `qzsfs version` / `qzsbox version` 正常；`ldd` 只依赖 libc/libm/libgcc；`Depends: libc6 (>= 2.35), fuse3`（下限按 `objdump -T` 实测：qzsfs 2.34 / gui 2.35） |
+| deb 拦截桩 | 同上 | GUI 二进制若是"没有 GUI"的桩，脚本直接失败 |
+| AppImage 打包 | `scripts/package-appimage.sh --out …` | 产物 `QZFile-0.1.0-x86_64.AppImage`（50 MB）；AppRun/desktop/图标/六个二进制齐全，`ldd` 只到 libc/libgcc/libm |
+| AppImage 实跑 | `APPIMAGE_EXTRACT_AND_RUN=1 ./QZFile-…AppImage` | 沙箱无 `/dev/fuse`，靠 runtime 的"解包再 exec"跑通；Xvfb :98 上起 `QZSFS 管理台` 全量界面 |
+| AppImage 缺工具 | 把 `appimagetool` 移出 PATH | 脚本**明确失败**并给装法，不产空壳 |
+| PKGBUILD 语法 | `bash -n packaging/PKGBUILD` | 通过 |
+| PKGBUILD `package()` | `scripts/check-pkgbuild.sh` | 假 `$pkgdir` 里调一遍：六二进制全在且 755、README 在、GUI 不是桩、无 libfuse/libssl 误链 |
+| makepkg 真跑 | —（未做） | 机器非 Arch；这一格只能留给 Arch 环境 |
+
+**已知未覆盖**：真机 FUSE 的 1 GiB 吞吐、`makepkg -f` 真跑、Windows（G2）；窗口级拖放改为人工验收，不再列自动化待办。
+
+---
+
+## 21. 安全面 / 红线 / 契约用例（2026-12-07 新增，第六刀）
+
+这些用例的共同点：**判据在脚本里，不在人眼里**。命令都能直接跑，输出以 `== PASS` 收尾。
+
+| 用例 | 位置 | 盯的是什么 |
+|---|---|---|
+| 会话目录权限 | `scripts/security-check.sh` §2 | 0700；socket 0600 |
+| 同用户可连（对照） | 同上 §3 | `ping` → `ready`，证明下一节不是"谁连都拒" |
+| 跨用户拒绝 | 同上 §4 | `sudo -u nobody` → `DENIED 13`；逐层 `chmod 711` 后仍拒，排除"路径不可达"这个替代解释 |
+| H3 禁 dump | 同上 §5 | 同机 `sleep` 的 maps 可读、后端的被拒 |
+| 响应字段白名单 | 同上 §6 | `info` 体里无 `key/kek/dek/passphrase/secret/master` |
+| 收尾不残留 | 同上 §7 | `cancel --all` 后后端退出、socket 消失 |
+| GUI 依赖红线 | `scripts/policy-check.sh` §1 | 无 `reqwest/hyper/ureq/curl/isahc/attohttpc/self_update/rfd/webbrowser/tinyfiledialogs`；`image` 只许由 eframe 带入 |
+| 小窗依赖红线 | 同上 §2 | `qzsfs-unlock` 不链 core/crypto/egui 插件 |
+| 文件名规则唯一 | 同上 §3 | GUI 源码无 `Regex` |
+| 无 URL 字面量 | 同上 §4 | 三个二进制里搜不到 `http(s)://` |
+| 真 GUI 二进制 | 同上 §5 | `target/debug/qzsfs-gui` 不是桩（防被 `--workspace` 覆盖） |
+| 命令/事件 golden | `cargo test -p qzsfs-control --test contract` | 逐字节；改格式不改测试就红 |
+| 分帧与残帧 | 同上 | 半包重组、粘包拆分、残帧报错、坏 JSON 报错、未知事件报错、EOF → `None` |
+| 行长度上限 | 同上 | >64 KiB 一行 → `InvalidData`（对端不发换行也喂不满后端） |
+| porcelain 键集 | `cargo test -p qzsfs-cli --test cli info_porcelain` | 恰好 18 个键、无重复、无空值 |
+| porcelain 无密钥字样 | 同上 | 输出里无 `passphrase/kek/dek/secret/master_key/slot_key` |
+| QEMU 64 MiB 往返 | `scripts/qemu-smoke.sh` | 192 MiB 卷、64 MiB 文件，真内核读写 + 重挂 md5 一致 |
+| QEMU 偏移写 | 同上 §3b | 往 24–31 MiB 写 8 MiB 随机数据、读回比对一致，整份 md5 再供重挂比对 |
+| QEMU 全流程耗时 | 同上 | 8 阶段 99 s（TCG，无 KVM） |
+
+## 20a. 会话/桌面环境实测（2026-12）
+
+无 GPU 的沙箱里逐个换合成器跑同一份 `target/debug/qzsfs-gui`，判据是"界面完整出现 + 中文字形正常 + 持续出帧无错"。
+
+| 环境 | 起法 | 结果 |
+|---|---|---|
+| X11（Xvfb + openbox） | `Xvfb :98` + `openbox`，`DISPLAY=:98` | ✅ 1080×720，解锁、改口令、QZSBOX 面板全流程真点通过 |
+| Wayland / sway | `WLR_BACKENDS=headless WLR_RENDERER=pixman sway --unsupported-gpu`，`1280×800` 虚拟输出；客户端 `WINIT_UNIX_BACKEND=wayland LIBGL_ALWAYS_SOFTWARE=1` | ✅ `grim` 截图，界面与 X11 一致（中文正常、布局无错位） |
+| GNOME（mutter 42） | `dbus-run-session mutter --headless --wayland --no-x11 --virtual-monitor 1280x800 --wayland-display wayland-mutter` | ✅ 客户端存活 12 s，`WAYLAND_DEBUG=1` 里 `wl_surface@N.attach(wl_buffer)+commit` 连续出帧，无 error/panic |
+| KDE（KWin virtual） | `kwin_wayland --virtual`（Plasma 5.24 virtual 后端） | ⚠️ 本沙箱跑不了，原因与本项目无关：容器禁止执行带 capability 的二进制（`cap_sys_resource=ep`），execve 直接 `Operation not permitted`；去掉 cap 后 Qt 私有 QPA 插件初始化失败 |
+
+**说明两件事**：
+- mutter 42 没有 `wlr-screencopy`（GNOME 46 才加），所以 GNOME 那格拿不到截图，只能靠协议帧日志证明"真的在渲染"，不靠"进程没崩"。
+- 这四个环境走的是**同一条** EGL/GLES 客户端路径（eframe+glow，无 GTK/Qt 依赖），差异只在窗口装饰与缩放策略；所以"能不能跑"对 DE 不敏感，对"有没有 GL 和 XDG-Shell"敏感。
+
+**已知未覆盖**：XDND 窗口级真拖（合成源仍让 winit 不回 `XdndStatus`）、cargo-fuzz 覆盖引导（现为确定性畸形输入烟测）、Windows 全段。
+
+**已关闭的一条**："三种 transport 跑同一套契约测试"不再成立——v1 只有一个 transport：
+Linux 走 AF_UNIX socket（已验），Windows 走命名管道（G2 验），stdio 被裁掉。
+理由与口径见 [控制通道 v1](控制通道-v1.md) §1。
+

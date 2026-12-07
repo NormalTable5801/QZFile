@@ -17,6 +17,8 @@ path = "src/main.rs"
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
 blake3.workspace = true
+# 真实建卷（`qzsfs create`）的种子来自系统熵源；mini-mkfs 的确定性路径不用它。
+getrandom.workspace = true
 
 [dev-dependencies]
 hex.workspace = true

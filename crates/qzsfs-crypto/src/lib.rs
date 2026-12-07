@@ -19,7 +19,7 @@ pub use block::{
 };
 pub use kdf::{KEY_LEN, NONCE_LEN, SALT_LEN, argon2id, hkdf32};
 pub use name::{SIV_TAG_LEN, dir_key, fold_ascii, open_name, seal_name};
-pub use slot::{SLOT_LEN, SlotParams, WRAPPED_DEK_LEN, open_slot, seal_slot};
+pub use slot::{SLOT_LEN, SlotParams, WRAPPED_DEK_LEN, open_slot, seal_slot, slot_params};
 pub use superblock::{SB_BODY_PLAIN_LEN, open_superblock, seal_superblock};
 
 /// 32 B 密钥。出作用域擦除。

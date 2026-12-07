@@ -17,11 +17,15 @@ members = [
   "crates/qzsfs-device",
   "crates/qzsfs-journal",
   "crates/qzsfs-core",
+  "crates/qzsfs-control",
   "crates/qzsfs-fuse",
   "crates/qzsfs-winfsp",
   "crates/qzsfs-cli",
   "crates/qzsfs-mkfs",
   "crates/qzsfs-tests",
+  # GUI（默认不编，`--features gui` 才有窗口）
+  "crates/qzsfs-gui",
+  "crates/qzsfs-unlock",
   # QZSBOX（公钥信封）
   "crates/qzsbox-format",
   "crates/qzsbox-crypto",
@@ -60,6 +64,8 @@ argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 ed25519-dalek = "3"
 bech32 = "0.11"
 getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 # QZSFS 加密层（阶段 4）。aes-gcm / aes-siv 在 §3 白名单内；hmac 是第一次新增，见依赖清单。
 aes-gcm = "0.10"

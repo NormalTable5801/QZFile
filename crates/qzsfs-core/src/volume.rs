@@ -138,6 +138,13 @@ pub struct Volume {
     /// 镜像 uuid。
     pub image_uuid: [u8; 16],
     pub(crate) keys: ImageKeys,
+    /// 数据加密密钥。改密 / 销毁槽要用它重封；只在内存里，出作用域即擦除。
+    pub(crate) dek: Key,
+    /// 解锁命中的槽下标（0..`KEY_SLOTS`）。改密只动这一个槽，别的槽保持原样。
+    pub(crate) slot_index: usize,
+    /// 胜出的超级块所在块号（0 = A、1 = B）。改槽之后要同步 `sb_raw`，
+    /// 否则下一次写超级块会把旧槽原样写回去、把刚改的口令又"恢复"成旧的。
+    pub(crate) sb_block: u64,
 }
 
 impl Volume {
@@ -184,15 +191,15 @@ impl Volume {
         }
 
         // 解锁：先 A 后 B，8 个槽里第一个解得开的就是它。
-        let mut unlocked: Option<([u8; 16], Key)> = None;
+        let mut unlocked: Option<([u8; 16], usize, Key)> = None;
         for (raw, header) in [(&sb_a, ha.as_ref()), (&sb_b, hb.as_ref())] {
             let Some(h) = header else { continue };
-            if let Some(dek) = unlock_any(raw, h, passphrase) {
-                unlocked = Some((h.image_uuid(), dek));
+            if let Some((slot_index, dek)) = unlock_any(raw, h, passphrase) {
+                unlocked = Some((h.image_uuid(), slot_index, dek));
                 break;
             }
         }
-        let (uuid, dek) = unlocked.ok_or(MountError::Unlock)?;
+        let (uuid, slot_index, dek) = unlocked.ok_or(MountError::Unlock)?;
 
         // 两份头的 uuid 必须一致，否则 B 的体解不开（k_meta 的派生盐不同）——直接拒。
         if let Some(b) = hb.as_ref()
@@ -269,6 +276,9 @@ impl Volume {
             seq,
             image_uuid: uuid,
             keys,
+            dek,
+            slot_index,
+            sb_block,
         })
     }
 
@@ -502,12 +512,16 @@ impl Volume {
 
     /// 逻辑块 → 数据区序号；没有覆盖就是洞。
     pub fn map_block(&mut self, node: &Inode, logic: u64) -> Result<Option<u64>, MountError> {
-        for ext in self.collect_extents(node)? {
-            if ext.covers(logic) {
-                return Ok(Some(ext.map(logic)));
-            }
+        // 单个逻辑块 → 物理块。`collect_extents` 保证按 `logic` 升序，
+        // 所以先按"最后一个起点 ≤ logic 的 extent"二分，再判是否覆盖：
+        // 顺序读时这是 O(log n)，而旧实现是每次 O(extent 数)。
+        let extents = self.collect_extents(node)?;
+        let at = extents.partition_point(|e| u64::from(e.logic) <= logic);
+        if at == 0 {
+            return Ok(None);
         }
-        Ok(None)
+        let ext = &extents[at - 1];
+        Ok(ext.covers(logic).then(|| ext.map(logic)))
     }
 
     /// 汇总 inline extent 与 extent 树。树只走一层叶子（内部节点递归）。
@@ -634,7 +648,7 @@ fn unlock_any(
     _block: &[u8; BLOCK_SIZE as usize],
     header: &PlainHeader<'_>,
     passphrase: &[u8],
-) -> Option<Key> {
+) -> Option<(usize, Key)> {
     for i in 0..qzsfs_format::KEY_SLOTS {
         let Some(slot) = header.slot(i) else { continue };
         if slot[0] != 0 {
@@ -642,7 +656,7 @@ fn unlock_any(
         }
         let arr: [u8; 128] = slot.try_into().ok()?;
         if let Ok(dek) = open_slot(&arr, passphrase) {
-            return Some(dek);
+            return Some((i, dek));
         }
     }
     None

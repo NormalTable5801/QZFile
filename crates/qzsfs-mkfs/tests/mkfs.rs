@@ -8,10 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
-use qzsfs_crypto::{ImageKeys, Key, open_slot, open_superblock};
+use qzsfs_crypto::{ImageKeys, Key, SlotParams, open_slot, open_superblock, slot_params};
 use qzsfs_format::header::off;
-use qzsfs_format::{BLOCK_SIZE, Layout, PlainHeader, SB_HEADER_LEN};
-use qzsfs_mkfs::{ImageSpec, build, image_hash, read_root_names};
+use qzsfs_format::{BLOCK_SIZE, Layout, PlainHeader, SB_HEADER_LEN, SuperblockBody};
+use qzsfs_mkfs::{CreateOptions, ImageSpec, build, create_image, image_hash, read_root_names};
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("qzsfs-mkfs-{}-{tag}", std::process::id()));
@@ -240,4 +240,52 @@ fn layout_matches_spec_table() {
     assert_eq!(l.image_blocks, 2_150_758);
     assert_eq!(l.image_bytes(), 8_809_504_768);
     assert_eq!(l.overhead_bytes(), 219_570_176);
+}
+
+/// 真实建卷（`qzsfs create` 走这条）：与 golden 路径的差别只有三处输入。
+#[test]
+fn create_image_differs_from_golden_only_in_three_inputs() {
+    let a = scratch("create-a");
+    let b = scratch("create-b");
+    let opts = CreateOptions {
+        total_blocks: 16_384,
+        passphrase: b"pw".to_vec(),
+        label: "real".to_string(),
+    };
+    let ra = create_image(&a, &opts).unwrap();
+    let rb = create_image(&b, &opts).unwrap();
+
+    // 1. 种子来自熵源：两次建卷的 uuid 与字节都必须不同
+    assert_ne!(ra.image_uuid, rb.image_uuid, "两次建卷的 uuid 必须不同");
+    assert_ne!(
+        image_hash(&a).unwrap(),
+        image_hash(&b).unwrap(),
+        "两次建卷的字节必须不同"
+    );
+
+    // 结构与 golden 路径一致：头能过、槽能解、错口令解不开
+    let head = read_block(&a, 0);
+    let header = PlainHeader::parse(&head).unwrap();
+    header.validate().unwrap();
+    let slot: &[u8; qzsfs_crypto::SLOT_LEN] = header.slot(0).unwrap().try_into().unwrap();
+    // 2. 槽参数是 v1（256 MiB / 3 / 4），不是测试小参数
+    assert_eq!(slot_params(slot).unwrap(), SlotParams::V1);
+    let dek = open_slot(slot, b"pw").unwrap();
+    assert!(open_slot(slot, b"wrong").is_err());
+
+    // 3. created_at 写当下（golden 是 0），其余字段来自同一份算术
+    let keys = ImageKeys::derive(&dek, &header.image_uuid());
+    let (body, seq) = open_superblock(&keys.k_meta, &head).unwrap();
+    let body = SuperblockBody::parse(&body).unwrap();
+    assert_eq!(seq, 1);
+    assert!(body.created_at > 0, "created_at 必须写当下");
+    assert_eq!(body.total_blocks, 16_384);
+    assert_eq!(body.volume_label, "real");
+    assert_eq!(
+        body.free_blocks,
+        16_384 - Layout::from_total_blocks(16_384).unwrap().data_start - 1
+    );
+
+    std::fs::remove_dir_all(a.parent().unwrap()).ok();
+    std::fs::remove_dir_all(b.parent().unwrap()).ok();
 }

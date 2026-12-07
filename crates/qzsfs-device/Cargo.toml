@@ -9,3 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# H3：`prctl(PR_SET_DUMPABLE)` 只有 libc 能给；本仓其它地方不需要裸 FFI。
+libc = "0.2"

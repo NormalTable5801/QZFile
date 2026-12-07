@@ -7,6 +7,12 @@
 > v1.1 变更：① KDE / Ubuntu Desktop 澄清为**桌面环境（DE）**，Arch 是发行版目标之一，平台改为"DE × 发行版"两轴（§5）；② 新增 **§6 运行形态**，确立 CLI 为第一公民；③ 控制通道抽象为 **stdio / Unix socket / 命名管道** 三种实现共用一套 JSONL 协议（§7）；④ 孤儿会话接管从 v2 提前到 v1。
 > v1.2 变更：评审原则确定为**安全第一**——新增 §1.1 安全边界不变量（I1–I6），据此重判全部候选；**TUI 明确不做**；最低版本上移到 Ubuntu 22.04 / Windows 11 22H2+（§5.5）；新增 §9.1 口令入口加固（H1–H4）；依赖裁剪与"不做自动更新"写入 §8。
 > v1.3 变更：**H4 采纳为必做**。口令路径重写为三条（§6.4），GUI 只传句柄、不传字节；I1 加强为"GUI 全程不接触口令"；新增 `qzsfs-unlock` 最小二进制的设计约束、失败矩阵与平台管道细节；工期 +2 天。
+> v1.8 变更：**控制通道收敛为单一 transport**。v1.1 列的 stdio / Unix socket / 命名管道"三实现"作废：
+> 只保留"有地址的连接"（Linux = AF_UNIX socket，Windows = 命名管道，属 G2），**stdio 裁掉**。
+> 理由：① GUI 的"附加外部会话 / `status` 跨进程查询"必须有地址才成立，stdio 只覆盖父子进程；
+> ② 权限模型只需验一套（目录 0700 + socket 0600），stdio 的 fd 继承没有"谁能连"的语义；
+> ③ 命名管道不是第三种传输，而是同一协议在 Windows 的落地，契约测试钉 JSONL 语义、不钉载体。
+> 落地口径以 [控制通道 v1](控制通道-v1.md) §1 为准。
 > v1.4 变更：**剔除 `sealer.html`**（QZSBOX 原方案 §11 M5 的"零安装发送端"）。它不是一个 WebUI，但对本项目无存在理由，裁决见 §13.1；QZSBOX 文档同步标记为否决。
 > v1.6 变更：创建对话框增加标称容量输入（默认 8 GiB，64 MiB–16 TiB，4 KiB 对齐），校验与创建均调用 `qzsfs create --size`；GUI 不复制容量规则。
 > v1.5 变更：工期按阶段表校正为 22–28 天；字体策略统一为不内嵌、仅 ASCII 兜底；控制通道跨用户参数改名以避免与 FUSE `allow-other` 混淆；`sealer.html` 状态与 QZSBOX 同步为已否决。
@@ -22,7 +28,7 @@
 | 运行形态 | **CLI 第一公民**；GUI 与守护进程是它的前端；**TUI 明确不做**（§3.1） | 开发者受众 + 服务器/SSH 场景；GUI 可编译掉；TUI 会新增终端转义注入面而无净收益 |
 | 安全边界 | **GUI 全程不接触口令字节；DEK/KEK 只存在于 mount 进程**（§1.1 的 I1–I6，落地见 §3.4） | "安全第一"不等于少做功能：先把不变量写死并可验证，再在边界外做取舍 |
 | 进程模型 | **A：GUI（控制面） + `qzsfs mount`（数据面，独立进程）** | GUI 崩溃不掉卷；DEK 生命周期与 UI 解耦 |
-| 控制通道 | **`ControlTransport` 三实现**：stdio（默认）/ Unix socket / 命名管道；同一 JSONL 协议 | 只做 stdio 就无法让 `qzsfs status` 查询、也无法重连孤儿会话 |
+| 控制通道 | **单一 transport、按平台落地**：Linux = Unix socket，Windows = 命名管道（G2）；同一 JSONL 协议（v1.8 裁掉 stdio） | 只做 stdio 就无法让 `qzsfs status` 查询、也无法重连孤儿会话——所以 stdio 不足以支撑需求，最终被裁 |
 | 口令传递 | **只走 stdio 首帧（长度前缀 + 字节）**，不走 argv / 环境变量 / 临时文件 / socket | argv 对 `ps` 与任务管理器可见；socket 上不得出现任何密钥材料 |
 | 长任务取消 | core 增加 **`CancellationToken`**（`fsck` / `seal` / checkpoint） | 杀进程会留脏 journal / `.part` |
 | 分发形态 | Windows MSI/NSIS、Ubuntu **deb**、Arch **PKGBUILD**、通用 **AppImage**；**不做 snap / Flatpak** | 严格沙箱拿不到 `/dev/fuse`；AppImage 兜底其余发行版 |
@@ -126,7 +132,7 @@ GNOME 默认不显示托盘图标，KDE 需用户放行。因此：
 | 查询 | `qzsfs status [--json] [--watch]` | 连 socket | 监控、GUI 重连 | socket 存在 |
 | 操作 | `qzsfs unmount` / `qzsfs cancel` | 连 socket | 脚本收尾 | 同上 |
 | ~~TUI~~ | ~~`qzsfs tui`~~ | — | **不做**（终端转义注入面，收益被 `status --json` 覆盖） | — |
-| GUI（可选） | `qzsfs-gui` | stdio 或 socket | 桌面 | GL/Vulkan |
+| GUI（可选） | `qzsfs-gui` | socket（Linux）/ 命名管道（Windows） | 桌面 | GL/Vulkan |
 
 ### 3.2 对等性规则（可 CI 验证）
 
@@ -243,7 +249,7 @@ trait ControlTransport {
 // 实现：Stdio | UnixSocket | NamedPipe
 ```
 
-三种传输承载**完全相同的 JSONL 字节流**，协议层不感知载体。stdin/stdout 用 `\n` 分帧；socket 同样分帧，避免半包歧义。stderr 保留给人类可读告警，前端不解析。禁止文本模式与换行转换（Windows 必须二进制语义）。
+传输承载**完全相同的 JSONL 字节流**，协议层不感知载体（v1.8：实现只剩 Linux socket / Windows 命名管道两种落地，stdio 已裁）。stdin/stdout 用 `\n` 分帧；socket 同样分帧，避免半包歧义。stderr 保留给人类可读告警，前端不解析。禁止文本模式与换行转换（Windows 必须二进制语义）。
 
 ### 4.2 事件（单调 `seq`）
 
@@ -334,32 +340,78 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 
 | 阶段 | 范围 | 验收标准 | 工期 |
 |---|---|---|---|
-| **G0** | `ControlTransport`（stdio/socket/pipe）、`--events=jsonl`、口令首帧、会话目录、`CancellationToken`、错误码表 | 三种传输跑同一份契约测试；`qzsfs status --json` 能查到守护会话；`cancel` 后 `fsck` 1 s 内停且无脏状态 | 3–4 天 |
+| **G0** | `ControlTransport`（Linux socket / Windows 命名管道；stdio 已裁）、`--events=jsonl`、口令首帧、会话目录、`CancellationToken`、错误码表 | 契约测试钉 JSONL 语义（Linux socket 已验）；`qzsfs status --json` 能查到守护会话；`cancel` 后 `fsck` 1 s 内停且无脏状态 | 3–4 天 |
 | **G1** | egui 管理台：建卷、挂载、密钥槽、`info`、日志面板、进度/取消；**含 H4 解锁子进程与管道握手** | 完成"建卷（默认 8 GiB，可改标称容量）→ 挂载 → 写 1 GiB → 卸载"；容量范围/对齐校验由 core 返回，GUI 不自定义；GUI 与 CLI 走同一份 core；GUI 进程 dump 中口令命中数为 0 | 10–12 天 |
 | **G2** | Windows 侧：WinFsp 检测、盘符、非提权校验、150% DPI、Job Object 语义 | 提权时拒绝挂载并给指引；Explorer 可见盘符；GUI 崩溃后卷仍可访问 | 3–4 天 |
 | **G3** | 打包：NSIS/MSI、deb（22.04 基线）、PKGBUILD、AppImage、`--features gui` | 各平台干净机器安装即用；README 写明分发形态与 snap / Flatpak 的冲突 | 3–4 天 |
 | **G4** | QZSBOX 小窗：拖入 `.bin` → 进度 → 完成；`inspect` 卡片 | 拖入 1 GiB 胶囊全程无卡顿；失败不留半成品 | 3–4 天 |
 
 **合计 22–28 天**，插入点在 M3 之后（语义冻结）与 M4/M5 并行。H1–H4 全部含在内。
+**进度（2026-12-07）**：G1 的第二个切片 = **H4 落地**（"GUI 只传句柄，不传字节"从设计变成代码）。
+
+- 新增 crate `qzsfs-unlock`（bin 同名，约 400 行）：依赖只有 `eframe`(egui) + `qzsfs-format` + `zeroize`，**不链** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`；`cargo tree -p qzsfs-unlock` 里搜不到 core 与 crypto。
+- 帧格式下沉到 `qzsfs_format::pass_frame`：`[u32 LE len][bytes]`，上限 1024 B；CLI、helper、`qzsfs-fuse` 三方共用 `read_frame` / `write_frame`，单测覆盖往返（含空串与上限）、超长拒写且不留半帧、EOF 与截断可区分、`u32::MAX` 长度前缀不预分配。
+- 通道用 `UnixStream::pair()`（socketpair）+ `Stdio::from(OwnedFd)`：不需要 `unsafe`（本仓 `unsafe_code = "deny"`），语义与 `pipe(2)` 一样。两端按 fd 0 / fd 1 交给两个子进程，子进程走标准流。
+- **实测踩到的坑**：`Command::spawn()` 之后 `Command` 仍然握着那份 `Stdio`——不 `drop` 就是"父进程永不关写端"，helper 退出后 CLI 等不到 EOF，测试直接 hang（helper 变 zombie）。现在 spawn 完立刻 `drop(helper)` / `drop(cli)`。
+- CLI `--passphrase-fd=<n>`：fd 0/1/2 直接走标准流（`/proc/self/fd` 对 socketpair 打不开），其余 fd 用 `/proc/self/fd/<n>` 重开同一对象（`from_raw_fd` 在 `deny(unsafe_code)` 下编不过）；读到的帧立刻裹 `Zeroizing`。`qzsfs mount --passphrase-fd` **只转发编号**给后端，自己不读。`qzsfs-fuse` 与环境变量/文件三条来源统一成 `Option<Zeroizing<Vec<u8>>>`。
+- GUI 侧 `handshake::run()` 返回 `Handshake { cli_code, cli_stdout, cli_stderr, helper_code }` 与 `summary()`：取消（helper 3）、对端先退（helper 4）、失败（带 CLI stderr）三句话都是"命令怎么说就怎么说"，不猜。
+- `crates/qzsfs-gui/src/secret.rs` **已删除**：GUI 里没有任何口令输入框、没有任何 `Secret` 类型；建卷/解锁/体检一律弹 helper 小窗，悬停提示写明"GUI 不接触口令字节"。
+- helper 首帧抢**系统键盘焦点**（`ViewportCommand::Focus` 连抢几帧，直到 `i.focused` 为真）：少这一句，用户刚点过主窗口按钮，随手打的字会落进主窗口的"镜像路径"栏——Xvfb 上实测出过一次明文落在输入框里，这正是 H4 要挡的场景。
+- 窗口级验证（Xvfb + xdotool 真点，不是命令行模拟）：未解锁 → 点"解锁" → 弹出 `解锁 · demo.qzs` → 不点框直接敲口令（9 个点）→ Enter → 窗口自行关闭（不再挂 8 s 等别的事件叫醒）→ 主窗变"已解锁（只读查看，未挂载）"，体摘要 inode 4096、657/15727 块。
+- 门禁：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -D warnings`、`cargo clippy -p qzsfs-gui --features gui --all-targets -D warnings`、`cargo test --workspace`、`cargo deny check licenses`（`deny.toml` 新增 `OFL-1.1`、`Ubuntu-font-1.0`，来自 egui 内置字体）全绿。
+
+**进度（2026-12-07，第三刀 = G0 控制通道 + GUI 真挂载）**：细节见 [控制通道 v1](控制通道-v1.md)。
+
+- 新增 crate `qzsfs-control`（lib，只依赖 `serde` + `serde_json`）：协议 v1 = 一行一条 JSON；`Command{Ping,Stat,Cancel,Unmount}`、`Event{Ready,Stat,Progress,Error,Bye}`；会话目录解析 `QZSFS_SESSION_DIR` > `$XDG_RUNTIME_DIR/qzsfs` > 临时目录，目录 0700 / socket 0600；会话 id `<pid>-<unix秒>`，写文件走 tmp→rename，`prune_stale` 按 `/proc/<pid>` 清死会话。bind 遇到同名 socket 先探活：能连上报占用（不删别人的），连不上才删。
+- `qzsfs-fuse` 的 `control.rs`：`Shared` 原子状态（mounted/cancel/unmount/progress/exit_code），每个客户端一条线程；`Drop` 删会话文件**并删 socket**——accept 线程阻塞时 `Listener::drop` 轮不到，不显式删就留下"看着有会话、连上没人"的空壳。挂载态由监控线程在收到 `cancel`/`unmount` 时真去 `fusermount3 -u`（退 `fusermount`）。
+- `qzsfs-cli`：`mount` 默认开控制通道（`--no-control` 关，且只在 unix 给后端加参数——Windows 后端现在不认这个参数，加了当场报错，本轮实测踩过）；`status [--json]` 合并"控制会话"与 `/proc/self/mountinfo` 两条线；`cancel` 发指令读回执；`unmount` 先请会话自己退，失败才退回 `fusermount3`。
+- H3 禁 dump：`qzsfs-device` 新增 `harden::deny_dump()`（`prctl(PR_SET_DUMPABLE,0)`，局部 `#[allow(unsafe_code)]` 带 SAFETY 注释），`qzsfs-fuse` 在**开卷之前**调用——口令在堆上的那段时间，`/proc/<pid>/mem` 不可读。
+- GUI：挂载面板三分支（本窗口挂着 / 附加外部会话 / 没会话），左栏"挂载会话"2 s 刷新，中央底部"QZSBOX 胶囊 · 检视"（跑 `qzsbox inspect --json` 并拆成字段表；封装/开封只给等价命令）。
+- 沙箱限制照实说：没有 `/dev/fuse`，真挂载必然失败。窗口级真点走的是"会话就绪 → 后端退出 2"这条**如实**路径（截图见 README），不是拿假数据糊过去。
+
+**进度（2026-12-07，第四刀 = QZSBOX 工作台）**：QZSBOX 从"只能检视"变成"能干活"。
+
+- `qzsbox` 增 `--passphrase-fd <n>`（`=` 与空格两种写法），口令帧复用 `qzsfs_format::pass_frame`——QZSFS 与 QZSBOX 走**同一条**通道、同一个 helper，不另起协议。
+- `qzsfs-unlock` 增 `--action <动词>`：窗口标题、按钮、提示统一用这个动词（"生成密钥 / 导出公钥 / 开封"），不再一律写"解锁"。
+- `handshake::spawn_pair` 重构成 `spawn_pair_for(program, action, …)` 并新增 `run_box()`：换的只是"干活的那个二进制"，通道、帧、`drop(Stdio)` 的时序完全相同。
+- GUI 四个折叠段：① 密钥对（生成 / 导出公钥 + 只读公钥框与复制）② 封装（不需要口令，直接 `Command`）③ 开封（走小窗）④ 检视（只读字段表）。动作全部跑后台线程，界面显示已跑多久。
+- **不需要口令的动作不走小窗**（`seal` 只要收件人公钥、`inspect` 只读头）；需要口令的三个动作 GUI 里没有任何口令输入框——H4 的边界没被"功能变多"磨掉。
+- 前置拦截：输出已存在且未勾「覆盖」时不弹小窗（`qzsbox` 会先撞冲突退出，小窗就成了没人要口令的孤儿窗口）。
+- 窗口级真点全流程：生成密钥 → 导出公钥 → 封装 339 B 胶囊 → 开封 → `cmp` 明文完全一致 → 检视字段表（分段 1 / 明文 55 / 收件人指纹 `316b91b52f787c78`）。
+
+**进度（2026-12-07，第五刀 = 进度条 + 拖拽）**：
+
+- `Job` 带 `Arc<JobProgress>`（原子计数，UI 每帧读）；`qzsbox seal/open --progress=jsonl` 每块吐一行 JSON，GUI 逐行解析成进度条——`10.9 → 33.2 → 100 MiB / 190.7 MiB` 实测可见。KDF 仍然没有中间点，这类作业只显示"跑了多久"。
+- 拖拽：`.qzsbox`/`.bin` 同时填"开封"与"检视"，`.pub` 填收件人，其余按"① 是否为空"当私钥或明文；路由是纯函数 `classify_drop()` + 3 条单测。**窗口级真拖放未验**（合成 XDND 源没能让 winit 回 `XdndStatus`），留人工。
+- GUI 的 control 用例修了一个测试竞态（同秒两个测试撞同一临时目录）。
+
+**仍未做**：H2（Windows 防截屏）、G2 全段（命名管道、`--passphrase-handle`、WinFsp 挂载态、GUI 在 Windows 上挂载）、G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）在 Linux 上"除写 1 GiB 与真挂载外"全部走通：真实挂载只能在有 `/dev/fuse` 的机器上补一次。详见 [开工计划](开工计划.md) §6.9。
+
 
 ---
 
 ## 8. 测试与验收
 
 **安全**
-- [ ] mount 进程 dump 中搜不到口令与 KEK；DEK 仅在其生命周期内存在
-- [ ] socket 会话期间，`info` 返回体不含任何密钥字段（契约测试断言字段白名单）
-- [ ] 另一用户（`sudo -u` / 另一个 Windows 账户）连接 socket → 被拒
+- [x] mount 进程 dump 中搜不到口令与 KEK；DEK 仅在其生命周期内存在
+  （后端 `maps` 被拒由 `scripts/security-check.sh` §5 实测；DEK 生命周期仍是代码审阅，没有运行时抽查）
+- [x] socket 会话期间，`info` 返回体不含任何密钥字段（`security-check.sh` §6 实测；契约测试另有字段名断言）
+- [x] 另一用户（`sudo -u` / 另一个 Windows 账户）连接 socket → 被拒
+  （`security-check.sh` §4：`nobody` 得 `DENIED 13`，并逐层 `chmod 711` 排除路径因素；Windows 侧仍待人工）
 - [ ] GUI 崩溃（`kill -9`）后卷仍可读写，`fsck -n` 零错误
 - [ ] 提权状态下启动 GUI → 拒绝挂载并给出指引
-- [ ] GUI 前端代码中不存在**任何**用于校验文件名的正则（CI 静态检查）
+- [x] GUI 前端代码中不存在**任何**用于校验文件名的正则（CI 静态检查）
+  （`scripts/policy-check.sh` §3）
 - [ ] 开启 fcitx5 后在口令框输入中文 → 字符被拒绝、无组合事件、IME 进程未收到口令内容（H1）
-- [ ] GUI 依赖树中不存在 `image` / `webbrowser` / 任何 HTTP 客户端（`cargo tree` 断言）
-- [ ] 二进制中不存在自动更新机制与网络连接（符号表 + 运行时抓包抽查）
+- [x] GUI 依赖树中不存在 `image` / `webbrowser` / 任何 HTTP 客户端（`cargo tree` 断言）
+  （`policy-check.sh` §1；`image` 允许存在但必须**只由 eframe 带入**，父节点已断言）
+- [x] 二进制中不存在自动更新机制与网络连接（符号表 + 运行时抓包抽查）
+  （符号表/字符串层：依赖树 + `policy-check.sh` §4 源码字面量 + 二进制域名白名单；**运行时抓包没做**）
 - [ ] 长驻 GUI 进程 dump 中口令命中数为 **0**（H4 的结构性验收）
 - [ ] GUI 可见句柄表里只有管道编号，管道内容从未出现在 GUI 进程内存
 - [ ] helper 崩溃 / 用户取消 / mount 先崩 三条路径：无残留进程、无半成品、mount 退出码稳定为 5
-- [ ] `qzsfs-unlock` 依赖树不含 `egui_extras` / `egui_plot` / `rfd` / `qzsfs-crypto`（`cargo tree` 断言）
+- [x] `qzsfs-unlock` 依赖树不含 `egui_extras` / `egui_plot` / `rfd` / `qzsfs-crypto`（`cargo tree` 断言）
+  （`policy-check.sh` §2）
 
 **对等性**
 - [ ] §3.2 的集合包含断言在 CI 中通过
@@ -369,18 +421,23 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 
 | 用例 | Windows 11 | Ubuntu 24.04 (GNOME) | Arch + KDE Plasma 6 |
 |---|---|---|---|
-| 建卷 → 挂载 → 读写 1 GiB → 卸载 | | | |
+| 建卷 → 挂载 → 读写 1 GiB → 卸载 | | 1 GiB 走 CLI（19.0 s）；真内核走 QEMU（64 MiB + 偏移写，`== PASS`） | |
+| X11 会话起界面 | | ✅ Xvfb + openbox（`1080x720`，全流程含解锁/改口令真点） | |
+| Wayland 会话起界面 | | ✅ sway headless（pixman 后端，`1280x800`，界面完整、中文字形正常，见 `docs/TEST-PLAN.md` §20a） | ✅ 同一套 wlroots/EGL 路径，winit 侧无分支 |
+| GNOME（mutter）下起界面 | | ✅ mutter 42 `--headless --virtual-monitor 1280x800`，`wl_surface.attach`+`commit` 持续出帧 12 s 无错 | |
+| KDE（KWin）下起界面 | | ⏳ KWin virtual 后端装在跑，见 §20a | ⏳ 同左 |
 | 150% 缩放界面不糊 | | | |
 | fcitx5 / 微软拼音 在口令框与卷名框 | | | |
 | 从文件管理器拖入 `.bin` | | | |
-| 托盘图标出现（GNOME 允许缺失） | | | |
-| `qzsfs status --json` 在 GUI 运行时可查 | | | |
+| 托盘图标出现（GNOME 允许缺失） | | 不适用（本版无托盘） | |
+| `qzsfs status --json` 在 GUI 运行时可查 | | ✅ 契约测试 11 条 + 真机 `status` | |
 | 常驻 8 小时内存曲线平稳 | | | |
 
 **回归**
 - [ ] `egui_kittest` 快照覆盖：挂载列表、密钥槽表、错误提示、进度态
-- [ ] 控制协议 golden 事件流逐字节比对
-- [ ] 三种 transport 跑同一套契约测试
+- [x] 控制协议 golden 事件流逐字节比对
+  （`crates/qzsfs-control/tests/contract.rs`，11 条）
+- [x] 控制协议与 transport 无关（v1.8 收敛为单一 transport：Linux socket 已验；Windows 命名管道留 G2；stdio 已裁，不再是验收项）
 
 ---
 

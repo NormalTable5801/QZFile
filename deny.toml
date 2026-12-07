@@ -33,6 +33,11 @@ allow = [
   "CC0-1.0",
   "Unicode-3.0",
   "MPL-2.0",
+  # egui 内置字体（`epaint_default_fonts`）：OFL-1.1 的 Ubuntu / Noto 字体，
+  # 与 Ubuntu-font-1.0 是同一条"字体作为数据随二进制带走"的路径，
+  # 不产生对源码的传染，也不影响将来的 GPL-3.0 开源路径。
+  "OFL-1.1",
+  "Ubuntu-font-1.0",
 ]
 
 [bans]

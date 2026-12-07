@@ -180,6 +180,30 @@ pub fn seal<R: Read, W: Write>(
     meta: Option<&Meta>,
     secrets: &SealSecrets,
 ) -> Result<(), BoxError> {
+    seal_with_progress(
+        source,
+        sink,
+        recipient,
+        plaintext_len,
+        meta,
+        secrets,
+        |_, _| {},
+    )
+}
+
+/// 同 [`seal`]，但每写完一块回报 `(已写, 总数)`。
+///
+/// 回调是"纯通知"：抛不出去、也不影响结果；GUI 用它画进度条。
+/// 只在**块边界**回调，所以 1 GiB 只有 256 次（CHUNK_SIZE = 4 MiB）。
+pub fn seal_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
+    source: &mut R,
+    sink: &mut W,
+    recipient: &Recipient,
+    plaintext_len: u64,
+    meta: Option<&Meta>,
+    secrets: &SealSecrets,
+    mut progress: F,
+) -> Result<(), BoxError> {
     // ── 1. meta 段：先算长度，因为它要进头
     let meta_bytes = meta.map(|m| m.to_json().into_bytes());
     let meta_plain_len = meta_bytes.as_ref().map_or(0usize, Vec::len);
@@ -254,6 +278,7 @@ pub fn seal<R: Read, W: Write>(
         let aad = chunk_aad(&prefix, index, index + 1 == n_chunks);
         let sealed = qzsbox_crypto::seal(&k_chunk, &chunk_nonce(index), &aad, &buf[..len])?;
         sink.write_all(&sealed)?;
+        progress(written, plaintext_len);
     }
 
     // 声明长度必须与实读一致；源更长说明文件在过程中被追加过
@@ -303,6 +328,17 @@ pub fn open<R: Read, W: Write>(
     sealed_len: u64,
     sink: &mut W,
     identity: &Identity,
+) -> Result<OpenSummary, BoxError> {
+    open_with_progress(source, sealed_len, sink, identity, |_, _| {})
+}
+
+/// 同 [`open`]，但每解完一块回报 `(已写, 总数)`。总数来自头里的明文长度。
+pub fn open_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
+    source: &mut R,
+    sealed_len: u64,
+    sink: &mut W,
+    identity: &Identity,
+    mut progress: F,
 ) -> Result<OpenSummary, BoxError> {
     // ── 第 1–5 步：明文前缀 + 长度核对（不碰密码学）
     if sealed_len < PREFIX_LEN as u64 {
@@ -366,6 +402,7 @@ pub fn open<R: Read, W: Write>(
     let n_chunks = chunk_count(header.plaintext_len());
     let plaintext_len = header.plaintext_len();
     let mut remaining = plaintext_len;
+    progress(0, plaintext_len);
 
     for index in 0..n_chunks {
         let len = chunk_len(plaintext_len, index);
@@ -379,6 +416,7 @@ pub fn open<R: Read, W: Write>(
         }
         sink.write_all(&plain)?;
         remaining -= len as u64;
+        progress(plaintext_len - remaining, plaintext_len);
     }
 
     if remaining != 0 {

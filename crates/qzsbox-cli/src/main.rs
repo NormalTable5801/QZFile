@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use qzsbox_core::{
     BoxError, KeyFile, Meta, Params, SealSecrets, decode_enc, decode_sign, encode_enc, encode_sign,
-    fingerprint, identity_tag, inspect, open, seal,
+    fingerprint, identity_tag, inspect, open_with_progress, seal_with_progress,
 };
 use qzsbox_format::PREFIX_LEN;
 use rand_chacha::ChaCha20Rng;
@@ -25,14 +25,19 @@ qzsbox 0.1.0 — 公钥信封（QZSBOX v1）
 用法：
   qzsbox keygen   --out <私钥文件> [--name <名字>] [--force]
   qzsbox export-pub --key <私钥文件> [--json]
-  qzsbox seal     --to <收件人公钥文件> --in <文件> --out <胶囊> [--force]
-  qzsbox open     --key <私钥文件> --in <胶囊> --out <文件> [--force]
+  qzsbox seal     --to <收件人公钥文件> --in <文件> --out <胶囊> [--force] [--progress=jsonl]
+  qzsbox open     --key <私钥文件> --in <胶囊> --out <文件> [--force] [--progress=jsonl]
   qzsbox inspect  <胶囊> [--json]
   qzsbox version | help
 
 口令：
-  用 --passphrase-file <文件>（取第一行），或环境变量 QZSBOX_PASSPHRASE。
-  不接受命令行参数，避免口令进入 ps 与 shell 历史。
+  用 --passphrase-fd <n>（读一帧 [u32 LE len][bytes]，GUI 走这条）、
+  --passphrase-file <文件>（取第一行），或环境变量 QZSBOX_PASSPHRASE。
+  不接受把口令写进命令行参数，避免口令进入 ps 与 shell 历史。
+
+进度：
+  --progress=jsonl 时，每块往 stderr 写一行 JSON：t=progress、done、total（节流 200 ms）。
+  GUI 解析这些行画进度条；其余 stderr 行照旧是给人看的提示。
 
 退出码：0 成功 / 1 用法 / 2 I/O / 3 认证失败 / 4 密钥不匹配 / 5 解锁失败 / 6 格式 / 7 状态冲突
 ";
@@ -77,6 +82,45 @@ fn run(argv: &[String]) -> Result<(), BoxError> {
     }
 }
 
+// ── 进度 ────────────────────────────────────────────────────────────────
+
+/// 机器可读的进度行：**只有一行一条 JSON**，GUI 认 `t=progress` 的行，
+/// 其余 stderr 仍当作人话展示。
+///
+/// 节流 200 ms：4 MiB 一块，1 GiB 是 256 块；不节流的话小文件也会刷出一屏。
+/// 最后一块（`done == total`）无条件写，保证 GUI 能收到 100%。
+struct JsonProgress {
+    enabled: bool,
+    last: std::time::Instant,
+}
+
+impl JsonProgress {
+    fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            last: std::time::Instant::now(),
+        }
+    }
+
+    fn report(&mut self, done: u64, total: u64) {
+        if !self.enabled {
+            return;
+        }
+        if done != total && self.last.elapsed().as_millis() < 200 {
+            return;
+        }
+        self.last = std::time::Instant::now();
+        eprintln!("{{\"t\":\"progress\",\"done\":{done},\"total\":{total}}}");
+    }
+
+    /// 收尾补一条 100%：块循环没跑（空文件）时也能让进度条到头。
+    fn finish(&mut self, total: u64) {
+        if self.enabled {
+            eprintln!("{{\"t\":\"progress\",\"done\":{total},\"total\":{total}}}");
+        }
+    }
+}
+
 // ── 参数 ────────────────────────────────────────────────────────────────
 
 struct Args {
@@ -98,6 +142,13 @@ impl Args {
             if arg.starts_with("--") {
                 if SWITCHES.contains(&arg.as_str()) {
                     switches.insert(arg.clone(), true);
+                    index += 1;
+                    continue;
+                }
+                // `--passphrase-fd=0` 与 `--passphrase-fd 0` 都要认：
+                // GUI / 脚本习惯前者，人敲习惯后者。带 `=` 时**不能**再吃下一个 token。
+                if let Some((key, value)) = arg.split_once('=') {
+                    values.insert(key.to_string(), value.to_string());
                     index += 1;
                     continue;
                 }
@@ -133,6 +184,11 @@ impl Args {
         self.switches.contains_key(key)
     }
 
+    /// `--progress=jsonl`（或 `--progress jsonl`）时给 GUI 吐进度行。
+    fn progress_jsonl(&self) -> bool {
+        self.optional("--progress") == Some("jsonl")
+    }
+
     fn force(&self) -> bool {
         self.switch("--force")
     }
@@ -140,7 +196,29 @@ impl Args {
 
 // ── 口令与随机源 ────────────────────────────────────────────────────────
 
+/// 口令来源，优先级：fd（H4 的 GUI 通道）> 文件 > 环境变量。
+///
+/// fd 一条是给 `qzsfs-gui` 用的：它把 socketpair 的一端塞成本进程的 stdin（fd 0），
+/// 另一端交给 `qzsfs-unlock` 小窗，**GUI 自己不写一个字节**。
+/// 帧格式 `[u32 LE len][bytes]`（上限 1024 B）与 `qzsfs` 共用 `qzsfs_format::pass_frame`。
 fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
+    if let Some(raw) = args.optional("--passphrase-fd") {
+        let fd: i32 = raw
+            .parse()
+            .map_err(|_| BoxError::Usage("--passphrase-fd 要一个非负整数".into()))?;
+        if fd < 0 {
+            return Err(BoxError::Usage("--passphrase-fd 要一个非负整数".into()));
+        }
+        // 只有 fd 0 能直接当读端；1/2 是写端，要按路径重开（`Stdout` 没实现 `Read`）。
+        let mut reader: Box<dyn Read> = if fd == 0 {
+            Box::new(std::io::stdin())
+        } else {
+            Box::new(File::open(format!("/proc/self/fd/{fd}"))?)
+        };
+        let bytes = qzsfs_format::pass_frame::read_frame(&mut reader)
+            .map_err(|e| BoxError::Io(std::io::Error::other(format!("读口令帧失败：{e}"))))?;
+        return Ok(zeroize::Zeroizing::new(bytes).to_vec());
+    }
     if let Some(path) = args.optional("--passphrase-file") {
         let text = fs::read_to_string(path)?;
         let line = text.lines().next().unwrap_or("");
@@ -244,16 +322,19 @@ fn cmd_seal(args: &Args) -> Result<(), BoxError> {
     let mut secrets_rng = rng()?;
     let secrets = SealSecrets::random(&mut secrets_rng);
 
+    let mut progress = JsonProgress::new(args.progress_jsonl());
     let bytes = write_with_temp(&out_path, |sink| {
-        seal(
+        seal_with_progress(
             &mut source,
             sink,
             &recipient,
             plaintext_len,
             Some(&meta),
             &secrets,
+            |done, total| progress.report(done, total),
         )
     })?;
+    progress.finish(plaintext_len);
 
     eprintln!(
         "已生成胶囊：{}（{bytes} B，明文 {plaintext_len} B）",
@@ -274,11 +355,16 @@ fn cmd_open(args: &Args) -> Result<(), BoxError> {
     let mut source = File::open(&in_path)?;
 
     let mut plaintext_len = 0;
+    let mut progress = JsonProgress::new(args.progress_jsonl());
     write_with_temp(&out_path, |sink| {
-        let summary = open(&mut source, sealed_len, sink, &identity)?;
+        let summary =
+            open_with_progress(&mut source, sealed_len, sink, &identity, |done, total| {
+                progress.report(done, total)
+            })?;
         plaintext_len = summary.plaintext_len;
         Ok(())
     })?;
+    progress.finish(plaintext_len);
 
     // ERRORS §4.1 的固定文案：只说认证，不说来源
     println!("认证通过：内容完整、未被篡改（{plaintext_len} B）");

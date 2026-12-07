@@ -1,0 +1,39 @@
+[package]
+name = "qzsfs-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# GUI 铁律 5：默认不编。默认产物里没有 egui/eframe 的依赖树，
+# `cargo build` / `cargo test --workspace` 也不会为它拉 200 个窗口 crate。
+default = []
+gui = ["dep:eframe"]
+
+[dependencies]
+# H4 之后 GUI **不链** qzsfs-core / qzsfs-crypto 的开卷路径，也不链 qzsfs-mkfs：
+# 解锁、体检、建卷全部交给 `qzsfs` 子进程，口令由 `qzsfs-unlock` 写进管道。
+# 这里只留"读明文头"要用的格式层 + 槽参数（都是公开信息，与口令无关）。
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+# G0：会话目录 + 控制通道协议（客户端那边只用到 JSON 与 socket，不链后端）。
+qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
+# QZSBOX 检视：把 `inspect --json` 拆成字段表给用户看（纯展示，不碰密钥）。
+serde_json.workspace = true
+
+# 裁剪按 UI §5：关 image（不解析任意图片）、关 links/webbrowser（不发 URL）、
+# 关 persistence（不自动落盘 UI 状态）。只剩窗口 + 字体 + glow 渲染。
+eframe = { version = "0.38", optional = true, default-features = false, features = [
+  "glow",
+  "default_fonts",
+  "x11",
+  "wayland",
+] }
+
+[dev-dependencies]
+# 测试要造一个真卷（TEST 槽参数，秒级）；只在测试里用，不进产物。
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }

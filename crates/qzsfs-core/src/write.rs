@@ -1304,12 +1304,20 @@ impl Volume {
 
     /// 按逻辑序取出一个文件当前占的全部数据块（有洞就是 `Format`，写路径不接受洞）。
     fn phys_of(&mut self, node: &Inode) -> Result<Vec<u64>, MountError> {
-        let mut out = Vec::new();
-        for logic in 0..node.data_blocks() {
-            out.push(
-                self.map_block(node, logic)?
-                    .ok_or(MountError::Format("文件有空洞"))?,
-            );
+        // 旧实现是"每个逻辑块调一次 `map_block`"，而 `map_block` 每次都
+        // `collect_extents`（读整棵 extent 树 + 排序）。写 1 GiB 时这是
+        // 26 万次 × 1024 个叶节点 = 天文数字的块解密，实测 10 分钟写不完。
+        // 现在整棵树只在**这里读一次**，然后按 extent 顺序平铺展开。
+        let blocks = node.data_blocks();
+        let extents = self.collect_extents(node)?;
+        let mut out = Vec::with_capacity(blocks as usize);
+        for ext in &extents {
+            for logic in u64::from(ext.logic)..u64::from(ext.logic) + u64::from(ext.len) {
+                out.push(ext.map(logic));
+            }
+        }
+        if out.len() as u64 != blocks {
+            return Err(MountError::Format("文件有空洞"));
         }
         Ok(out)
     }

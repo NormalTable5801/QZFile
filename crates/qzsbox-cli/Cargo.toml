@@ -15,5 +15,8 @@ path = "src/main.rs"
 [dependencies]
 qzsbox-core = { path = "../qzsbox-core", version = "0.1.0" }
 qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
+# 口令帧 `[u32 LE len][bytes]`：与 qzsfs 的 H4 通道**同一份实现**，不另写一套解析。
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+zeroize.workspace = true
 rand_chacha.workspace = true
 getrandom.workspace = true

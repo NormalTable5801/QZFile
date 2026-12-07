@@ -41,6 +41,34 @@
 4. **按段读 + 128 KiB 预读**：`cat` 64 MiB 从整文件读改成按段读，FUSE 顺序读每 128 KiB
    只解一次 extent；CLI 的 `cat` 本身是一次整读，所以这里只体现"318 MiB/s 不是瓶颈"。
 
+## 1 GiB 单文件（2026-12-07，G1 验收口径）
+
+G1 的验收标准写的是"建卷 → 挂载 → 写 1 GiB → 卸载"。沙箱没有 `/dev/fuse`，
+所以这一格先用 **CLI 写路径**（同一条 `write_file_at`）量，挂载态那一段由 QEMU 客户机覆盖。
+
+| 项 | 结果 |
+| --- | --- |
+| 卷 | 2 GiB，`journal_frames` 默认 |
+| `qzsfs put` 1 GiB | **19.0 s（≈56 MiB/s）**，峰值 RSS **258 MiB** |
+| `qzsfs cat` 1 GiB | 4.4 s（≈244 MiB/s），md5 与源文件一致 |
+| `qzsfs fsck` | 0.7 s，262146 块、0 项问题 |
+
+同一台机器上，**修之前**这一格跑 25 分钟还没写完。两个原因，都是真 bug：
+
+1. **`put` 把整个文件读进内存**：`fs::read` 之后才 `put_file(&data)`，1 GiB 的文件就要
+   1 GiB 常驻。改成先建空文件、再按 4 MiB 偏移 `write_file_at`，峰值 RSS 从 1 GiB 降到
+   258 MiB（含 rayon 线程池与 extent 树缓存）。
+2. **`phys_of` 是 O(n × extent 树)**：它对每个逻辑块调一次 `map_block`，而 `map_block`
+   每次都 `collect_extents()`——把整棵 extent 树从磁盘读出来再排序。写 1 GiB 就是
+   26 万次 × 1024 个叶节点。改成**整棵树只读一次**、按 extent 顺序平铺展开；
+   `map_block` 顺手从线性扫改成 `partition_point` 二分。这一项贡献了 19 s 里的绝大部分。
+
+顺带：`put` 现在每 256 MiB 往 stderr 打一行进度（`已写 512 MiB / 1024 MiB`），
+1 GiB 这种量级不再是"黑屏几分钟"。
+
+> 说明：19 s 是 **CLI 写路径**的数。挂载态经 FUSE 还有内核往返与写回缓存，数字会不同；
+> QEMU 客户机里 TCG 太慢（≈1 MB/s），不做 1 GiB，留真机。
+
 ## 已知瓶颈（下一步）
 
 - **写路径仍受事务提交次数限制**：每个事务 4 次 fsync（journal、提交点超级块、home、收尾超级块）。

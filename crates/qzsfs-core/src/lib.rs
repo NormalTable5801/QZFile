@@ -10,6 +10,7 @@
 mod dir;
 mod fsck;
 mod inode;
+mod slots;
 mod volume;
 mod write;
 

@@ -15,7 +15,7 @@ mod pubkey;
 
 pub use capsule::{
     CapsuleInfo, Identity, OpenSummary, Recipient, SealSecrets, chunk_count, chunk_len,
-    identity_tag, inspect, open, seal, total_len,
+    identity_tag, inspect, open, open_with_progress, seal, seal_with_progress, total_len,
 };
 pub use error::BoxError;
 pub use keyring::{

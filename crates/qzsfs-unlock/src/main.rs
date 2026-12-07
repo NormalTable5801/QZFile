@@ -1,0 +1,496 @@
+//! `qzsfs-unlock`：**只做一件事**——把用户敲的口令写进继承来的管道，然后退出。
+//!
+//! 为什么它必须是一个独立的最小二进制（docs/UI-技术选型评估.md §3.4）：
+//! 长驻 GUI 有 200+ 依赖、GPU 驱动、文件对话框，任何一块都可能把口令留在内存里。
+//! 让口令只经过这个进程，就把"口令是否残留在 GUI 里"从概率问题变成结构问题：
+//! GUI 只持有 fd 编号，从头到尾没向管道写过一次字节。
+//!
+//! 这个二进制**不链** `qzsfs-core` / `qzsfs-crypto`：它不派生任何密钥，
+//! 连"顺手校验一下口令对不对"的能力都没有——那是 mount 的事。
+//!
+//! 退出码：
+//! - `0` 已写入一帧（`[u32 LE 长度][字节]`）
+//! - `3` 用户取消 / 输入为空 / 管道先关（对端已退出，写不进去）
+//! - `4` 写管道失败（`EPIPE` 之类）
+//! - `1` 参数错误
+
+use std::io::{Read, Write};
+
+// 用 eframe 再导出的 egui，保证和窗口框架同一版本（不额外声明 egui 依赖）。
+use eframe::egui;
+use std::process::ExitCode;
+
+use zeroize::Zeroizing;
+
+/// 只留 ASCII 可见字符与空格：中文、控制字符、零宽、全角一律滤掉。
+fn only_printable_ascii(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .collect()
+}
+
+/// 口令缓冲。`Debug` 只打印长度；`Drop` 与 `clear` 都擦。
+#[derive(Default)]
+struct Secret {
+    buf: String,
+}
+
+impl Secret {
+    fn new() -> Self {
+        Self {
+            buf: String::with_capacity(128),
+        }
+    }
+    fn push(&mut self, raw: &str) {
+        self.buf.push_str(&only_printable_ascii(raw));
+    }
+    fn pop(&mut self) {
+        self.buf.pop();
+    }
+    fn clear(&mut self) {
+        use zeroize::Zeroize;
+        self.buf.zeroize();
+        self.buf.clear();
+    }
+    fn as_bytes(&self) -> &[u8] {
+        self.buf.as_bytes()
+    }
+    fn len(&self) -> usize {
+        self.buf.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+/// 往继承来的 fd 写一帧。`/proc/self/fd/<n>` 重开同一个管道对象——
+/// 不用 `from_raw_fd`（要 unsafe，本仓禁用），所有权也清楚。
+fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
+    // fd 1 直接写标准输出：调用方可能塞的是 socketpair（`/proc/self/fd` 对 socket 打不开）。
+    if fd == 1 {
+        let stdout = std::io::stdout();
+        let mut lock = stdout.lock();
+        qzsfs_format::pass_frame::write_frame(&mut lock, pass).map_err(|e| e.to_string())?;
+        return lock.flush().map_err(|e| e.to_string());
+    }
+    let path = format!("/proc/self/fd/{fd}");
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("打不开 {path}：{e}"))?;
+    qzsfs_format::pass_frame::write_frame(&mut f, pass).map_err(|e| e.to_string())?;
+    f.flush().map_err(|e| e.to_string())
+}
+
+fn main() -> ExitCode {
+    let mut fd: Option<i32> = None;
+    let mut from_stdin = false;
+    let mut title = "解锁".to_string();
+    let mut prompt = "口令（ASCII）".to_string();
+    // 按钮与提示里的动词。挂载解锁是"解锁"，QZSBOX 的动作则各不相同
+    // （生成密钥 / 导出公钥 / 开封）——同一个窗口，话要说对。
+    let mut action = "解锁".to_string();
+    // 1 = 只要一段口令（解锁 / 生成密钥 / 开封）；2 = 要两段（改口令：旧 + 新）。
+    // 两段都写进同一个 fd，按"旧帧、新帧"顺序——CLI 侧就是这么读的。
+    let mut frames = 1usize;
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if let Some(rest) = a.strip_prefix("--fd=") {
+            match rest.parse::<i32>() {
+                Ok(n) if n >= 0 => fd = Some(n),
+                _ => {
+                    eprintln!("--fd=<n> 要一个非负整数 fd，而不是 {rest:?}");
+                    return ExitCode::from(1);
+                }
+            }
+            i += 1;
+        } else if a == "--frames" {
+            match args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
+                Some(n @ (1 | 2)) => frames = n,
+                _ => {
+                    eprintln!("--frames 只接受 1 或 2");
+                    return ExitCode::from(1);
+                }
+            }
+            i += 2;
+        } else if a == "--from-stdin" {
+            from_stdin = true;
+            i += 1;
+        } else if a == "--title" {
+            match args.get(i + 1) {
+                Some(t) => title = t.clone(),
+                None => {
+                    eprintln!("--title 缺值");
+                    return ExitCode::from(1);
+                }
+            }
+            i += 2;
+        } else if a == "--action" {
+            match args.get(i + 1) {
+                Some(t) => action = t.clone(),
+                None => {
+                    eprintln!("--action 缺值");
+                    return ExitCode::from(1);
+                }
+            }
+            i += 2;
+        } else if a == "--prompt" {
+            match args.get(i + 1) {
+                Some(t) => prompt = t.clone(),
+                None => {
+                    eprintln!("--prompt 缺值");
+                    return ExitCode::from(1);
+                }
+            }
+            i += 2;
+        } else {
+            eprintln!("未知参数 {a}");
+            eprintln!(
+                "用法：qzsfs-unlock --fd=<n> [--title 标题] [--prompt 提示语] [--action 动词] [--frames 1|2]"
+            );
+            eprintln!("      qzsfs-unlock --fd=<n> --from-stdin    （脚本/CI：口令读 stdin）");
+            return ExitCode::from(1);
+        }
+    }
+
+    let Some(fd) = fd else {
+        eprintln!("要 --fd=<n>：这个二进制只会把口令写到继承来的管道里，不会打印、不会落盘");
+        return ExitCode::from(1);
+    };
+
+    // 脚本 / CI 路径：不建窗口，从 stdin 读一行。GUI 不走这里。
+    if from_stdin {
+        let mut raw = Zeroizing::new(String::new());
+        if let Err(e) = std::io::stdin().read_to_string(&mut raw) {
+            eprintln!("读 stdin 失败：{e}");
+            return ExitCode::from(3);
+        }
+        let pass = Zeroizing::new(only_printable_ascii(raw.trim_end_matches(['\r', '\n'])));
+        if pass.is_empty() {
+            return ExitCode::from(3);
+        }
+        return match write_to_fd(fd, pass.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("写口令管道失败：{e}");
+                ExitCode::from(4)
+            }
+        };
+    }
+
+    gui(fd, &title, &prompt, &action, frames)
+}
+
+/// 结果：已写入 / 取消 / 写失败。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Written,
+    Cancelled,
+    WriteFailed,
+}
+
+struct UnlockApp {
+    fd: i32,
+    title: String,
+    prompt: String,
+    action: String,
+    /// 要几段口令：2 时多一个「新口令」框。
+    frames: usize,
+    secret: Secret,
+    /// 第二段（只有 `frames == 2` 用）。
+    secret2: Secret,
+    /// 还没把 egui 焦点交给口令框（首个 `password_field` 帧里做，用控件自己的 id）。
+    want_focus: bool,
+    /// 抢系统焦点的尝试次数：首帧窗口可能还没被窗口管理器映射出来。
+    focus_tries: u32,
+    outcome: Option<Outcome>,
+    error: Option<String>,
+}
+
+impl UnlockApp {
+    fn new(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> Self {
+        Self {
+            fd,
+            title: title.to_string(),
+            prompt: prompt.to_string(),
+            action: action.to_string(),
+            frames,
+            secret: Secret::new(),
+            secret2: Secret::new(),
+            want_focus: true,
+            focus_tries: 0,
+            outcome: None,
+            error: None,
+        }
+    }
+
+    fn submit(&mut self) {
+        if self.secret.is_empty() {
+            self.error = Some("口令不能为空".to_string());
+            return;
+        }
+        if self.frames == 2 && self.secret2.is_empty() {
+            self.error = Some("新口令不能为空".to_string());
+            return;
+        }
+        // 先写旧帧；两段时紧接着写新帧。两帧走同一个 fd，顺序就是写入顺序。
+        if let Err(e) = write_to_fd(self.fd, self.secret.as_bytes()) {
+            // 对端已退出（mount / passwd 先崩）：写不进去就是写不进去，不能显示"成功"。
+            self.error = Some(format!("写管道失败：{e}"));
+            self.outcome = Some(Outcome::WriteFailed);
+            return;
+        }
+        self.secret.clear();
+        if self.frames == 2 {
+            if let Err(e) = write_to_fd(self.fd, self.secret2.as_bytes()) {
+                self.error = Some(format!("写新口令失败：{e}"));
+                self.outcome = Some(Outcome::WriteFailed);
+                return;
+            }
+            self.secret2.clear();
+        }
+        self.outcome = Some(Outcome::Written);
+    }
+}
+
+/// 自绘口令框：只吃 `Event::Text`，不进 `TextEdit`、不挂 IME。
+fn password_field(
+    ui: &mut egui::Ui,
+    secret: &mut Secret,
+    id_salt: &str,
+    want_focus: &mut bool,
+) -> bool {
+    let id = ui.make_persistent_id(id_salt);
+    // 焦点必须用**这个控件自己的 id** 去要。上一版是在 App 的根 `ui` 上
+    // `make_persistent_id("unlock-pass")`，那算出来是另一个 id（子 ui 的 id 不同），
+    // 结果"系统焦点抢到了、egui 焦点没落到框上"，敲字全被丢掉。
+    if *want_focus {
+        ui.memory_mut(|m| m.request_focus(id));
+        *want_focus = false;
+    }
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(240.0, 26.0), egui::Sense::hover());
+    let response = ui.interact(rect, id, egui::Sense::click());
+    if response.clicked() {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    // egui 的"死手开关"：帧内必须登记兴趣，否则帧尾被剥夺焦点。
+    ui.memory_mut(|m| m.interested_in_focus(id, ui.layer_id()));
+    let focused = ui.memory(|m| m.has_focus(id));
+
+    let mut submit_by_enter = false;
+    if focused {
+        ui.input(|i| {
+            for event in &i.events {
+                match event {
+                    egui::Event::Text(t) => secret.push(t),
+                    egui::Event::Key {
+                        key: egui::Key::Backspace,
+                        pressed: true,
+                        ..
+                    } => secret.pop(),
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        ..
+                    } => submit_by_enter = true,
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    let bg = if focused {
+        ui.visuals().extreme_bg_color
+    } else {
+        ui.visuals().faint_bg_color
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), bg);
+    let stroke = if focused {
+        egui::Stroke::new(1.5, ui.visuals().selection.stroke.color)
+    } else {
+        egui::Stroke::new(1.0, ui.visuals().widgets.inactive.bg_stroke.color)
+    };
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(4),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    let (shown, color) = if secret.is_empty() {
+        ("• 输入口令".to_string(), ui.visuals().weak_text_color())
+    } else {
+        ("•".repeat(secret.len()), ui.visuals().text_color())
+    };
+    ui.painter().text(
+        rect.left_center() + egui::vec2(8.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        shown,
+        egui::FontId::proportional(14.0),
+        color,
+    );
+
+    submit_by_enter
+}
+
+impl eframe::App for UnlockApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.outcome.is_some() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        ui.add_space(6.0);
+        ui.heading(&self.title);
+        ui.label(
+            egui::RichText::new("这个口令只写给干活的进程，本窗口不保存、不打印、不落盘").weak(),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(&self.prompt);
+            let enter = password_field(ui, &mut self.secret, "unlock-pass", &mut self.want_focus);
+            // 两段时第一框回车不提交：第二段还没填，提交只会写半帧就失败。
+            if enter && self.frames == 1 {
+                self.submit();
+            }
+        });
+        if self.frames == 2 {
+            ui.horizontal(|ui| {
+                ui.label("新口令");
+                // 第二个框不复用 `want_focus`：焦点留给旧口令框，新口令框点一下即可。
+                let mut no_focus = false;
+                password_field(ui, &mut self.secret2, "unlock-pass2", &mut no_focus);
+            });
+        }
+        if let Some(e) = &self.error {
+            ui.label(
+                egui::RichText::new(format!("✗ {e}"))
+                    .color(egui::Color32::from_rgb(0xc0, 0x39, 0x2b)),
+            );
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let ready = !self.secret.is_empty() && (self.frames == 1 || !self.secret2.is_empty());
+            if ui
+                .add_enabled(ready, egui::Button::new(&self.action))
+                .clicked()
+            {
+                self.submit();
+            }
+            if ui.button("取消").clicked() {
+                self.outcome = Some(Outcome::Cancelled);
+            }
+        });
+        if self.outcome.is_some() {
+            // 收尾就在这一帧发出去，并且**自己排下一帧**：egui 只在有输入时才重绘，
+            // 少这一句窗口会一直挂在屏幕上，直到别的事件把它叫醒（Xvfb 上实测 8 s）。
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            ui.ctx().request_repaint();
+        }
+        // 系统键盘焦点另外抢，而且要抢几帧：首帧窗口可能还没被窗口管理器映射出来，
+        // 早发的那次 `Focus` 会被丢掉。抢不到的用户就会把口令打进主窗口的输入框里
+        // （Xvfb 上实测过一次：明文落在"镜像路径"那栏）——H4 要挡的正是这种事。
+        if self.focus_tries < 20 && !ui.ctx().input(|i| i.focused) {
+            self.focus_tries += 1;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(40));
+        }
+    }
+}
+
+fn install_cjk_font(ctx: &egui::Context) {
+    use std::sync::Arc;
+    const CANDIDATES: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/arphic/uming.ttc",
+    ];
+    for path in CANDIDATES {
+        if let Ok(bytes) = std::fs::read(path) {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "cjk".to_string(),
+                Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts
+                    .families
+                    .entry(family)
+                    .or_default()
+                    .insert(0, "cjk".to_string());
+            }
+            ctx.set_fonts(fonts);
+            return;
+        }
+    }
+    eprintln!("没找到 CJK 字体，中文会显示为方块（不影响 ASCII 口令）");
+}
+
+fn gui(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> ExitCode {
+    let title_owned = title.to_string();
+    let prompt_owned = prompt.to_string();
+    let app = UnlockApp::new(fd, title, prompt, action, frames);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([460.0, 190.0])
+            .with_resizable(false)
+            .with_title(title_owned.clone()),
+        ..Default::default()
+    };
+    let state = std::sync::Arc::new(std::sync::Mutex::new(Outcome::Cancelled));
+    let state_in = std::sync::Arc::clone(&state);
+    let res = eframe::run_native(
+        &title_owned,
+        options,
+        Box::new(move |cc| {
+            install_cjk_font(&cc.egui_ctx);
+            let mut a = app;
+            a.prompt = prompt_owned;
+            Ok(Box::new(OutcomeRecorder {
+                inner: a,
+                state: state_in,
+            }))
+        }),
+    );
+    match res {
+        Ok(()) => {
+            let outcome = state.lock().map(|g| *g).unwrap_or(Outcome::Cancelled);
+            match outcome {
+                Outcome::Written => ExitCode::SUCCESS,
+                Outcome::Cancelled => ExitCode::from(3),
+                Outcome::WriteFailed => ExitCode::from(4),
+            }
+        }
+        Err(e) => {
+            eprintln!("窗口起不来：{e}");
+            eprintln!("  无显示器时用 --from-stdin（脚本/CI 路径）");
+            ExitCode::from(3)
+        }
+    }
+}
+
+/// 把内层 app 的收尾结果记到共享状态里——`run_native` 返回后只剩它了。
+struct OutcomeRecorder {
+    inner: UnlockApp,
+    state: std::sync::Arc<std::sync::Mutex<Outcome>>,
+}
+
+impl eframe::App for OutcomeRecorder {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.inner.ui(ui, frame);
+        if let Some(o) = self.inner.outcome
+            && let Ok(mut g) = self.state.lock()
+        {
+            *g = o;
+        }
+    }
+}

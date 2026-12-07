@@ -1,8 +1,12 @@
-//! `mini-mkfs`：**测试专用**镜像写入器（开工计划.md §7 的处置）。
+//! `mkfs`：镜像写入器。两条路径，**同一套布局代码**：
 //!
-//! 它不实现 `mkfs` 命令面，也不进 `qzsfs-cli`：只经 `qzsfs-format`（布局）
-//! 与 `qzsfs-crypto`（密钥槽 / 块层 / SIV）直接写块。存在的唯一理由是
-//! **同一 seed 产出同一字节**——整镜像 golden 与"两端逐字节一致"都靠它。
+//! - [`build`] + [`ImageSpec`]：确定性（同一 seed 同一字节）。整镜像 golden 与
+//!   "两端逐字节一致"靠它；`mini-mkfs` 二进制与全部测试走这条。
+//! - [`create_image`] + [`CreateOptions`]：真实建卷（`qzsfs create`）。种子来自
+//!   系统熵源、密钥槽用 [`SlotParams::V1`]（256 MiB / 3 轮 / 4 道）、`created_at` 写当下。
+//!
+//! 两条路的差别只有这三处输入，落盘算术完全共用——golden 用例因此能覆盖
+//! `create` 写出来的字节结构。
 //!
 //! 落盘口径（SPEC 未写死的三处，集中记在这里，避免散落）：
 //!
@@ -20,6 +24,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+
+mod create;
+
+pub use create::{CreateOptions, create_image};
 
 use qzsfs_crypto::{
     BlockAad, BlockClass, ImageKeys, Key, SlotParams, dir_key, seal_data, seal_meta, seal_name,
@@ -51,6 +59,10 @@ pub struct ImageSpec {
     pub files: Vec<TestFile>,
     /// 根目录下的子目录（`many_files` 用；与 `files` 互斥）。
     pub dirs: Vec<TestDir>,
+    /// 密钥槽的 Argon2id 参数：真实建卷用 [`SlotParams::V1`]，golden/单测用 `TEST`。
+    pub slot_params: SlotParams,
+    /// 建卷时间（Unix 秒）。golden 必须是 0（不能含"当前时间"），真实建卷写当下。
+    pub created_at: u64,
 }
 
 /// 建卷时写进根目录的一个文件。内容按 4096 对齐铺在连续块上（一个 inline extent 覆盖）。
@@ -87,6 +99,8 @@ impl ImageSpec {
             label: "qzsfs-empty-8gib".to_string(),
             files: Vec::new(),
             dirs: Vec::new(),
+            slot_params: SlotParams::TEST,
+            created_at: 0,
         }
     }
 
@@ -126,6 +140,8 @@ pub enum MkfsError {
     Crypto(qzsfs_crypto::QsError),
     /// 卷标超长。
     LabelTooLong,
+    /// 系统熵源不可用（`create` 抽种子时）。已用尽/被策略禁用的内核熵源不重试。
+    Entropy,
 }
 
 impl core::fmt::Display for MkfsError {
@@ -135,6 +151,7 @@ impl core::fmt::Display for MkfsError {
             Self::Layout(e) => write!(f, "布局不合法：{e}"),
             Self::Crypto(e) => write!(f, "密码层拒绝：{e}"),
             Self::LabelTooLong => write!(f, "卷标超过 64 B"),
+            Self::Entropy => write!(f, "取系统随机数失败（熵源不可用）"),
         }
     }
 }
@@ -213,12 +230,13 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     let mut image_uuid = [0u8; 16];
     image_uuid.copy_from_slice(&uuid_full[..16]);
     let keys = ImageKeys::derive(&dek, &image_uuid);
-    let slot = seal_slot(&dek, &spec.passphrase, &salt, SlotParams::TEST)?;
+    let slot = seal_slot(&dek, &spec.passphrase, &salt, spec.slot_params)?;
 
     let body = encode_body(
         &layout,
         &spec.label,
         write_ops,
+        spec.created_at,
         // free_blocks 只数**数据区**：位图覆盖的正是 data_start..total_blocks，
         // 元数据区与超级块是固定开销，不参与"还剩多少块可写"。
         layout.total_blocks - layout.data_start - used_data_blocks,
@@ -441,6 +459,7 @@ fn encode_body(
     layout: &Layout,
     label: &str,
     write_ops: u64,
+    created_at: u64,
     free_blocks: u64,
     free_inodes: u64,
 ) -> Result<[u8; BODY_PLAIN], MkfsError> {
@@ -472,8 +491,7 @@ fn encode_body(
         journal_tail: 2,
         last_seq: 1,
         write_ops,
-        // created_at / last_mounted_at 故意写 0：golden 不能含"当前时间"。
-        created_at: 0,
+        created_at,
         last_mounted_at: 0,
         mount_count: 0,
         volume_label: label.to_string(),
@@ -823,7 +841,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
     let mut image_uuid = [0u8; 16];
     image_uuid.copy_from_slice(&uuid_full[..16]);
     let keys = ImageKeys::derive(&dek, &image_uuid);
-    let slot = seal_slot(&dek, &spec.passphrase, &salt, SlotParams::TEST)?;
+    let slot = seal_slot(&dek, &spec.passphrase, &salt, spec.slot_params)?;
 
     // 1. inode 编号：0 根，1..=D 目录，其后按目录顺序铺文件
     let dir_count = spec.dirs.len() as u64;
@@ -953,6 +971,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         &layout,
         &spec.label,
         write_ops,
+        spec.created_at,
         layout.total_blocks - layout.data_start - used_data_blocks,
         layout.inode_count - inodes_used,
     )?;

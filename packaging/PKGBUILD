@@ -1,0 +1,54 @@
+# Arch PKGBUILD（KDE Plasma 6 / Arch 是三条平等实现之一，见 docs/开工计划 §7）
+#
+# 用法（先切进 packaging/，再跑）：
+#   cd packaging && makepkg -f
+#
+# 为什么不能 `makepkg -p packaging/PKGBUILD`：makepkg 7.1 会报
+# "packaging/PKGBUILD must be in the current working directory"。
+# 本 PKGBUILD 里的 `cd "$startdir/.."` 依赖 `$startdir` = PKGBUILD 所在目录，
+# 在 packaging/ 里运行正好落在仓库根；换个位置跑就找不到 Cargo.toml。
+#
+# 说明：
+# - 只装到 /usr/bin + /usr/share/doc，不写 systemd/fuse 配置；FUSE3 由 fuse3 提供。
+# - `--features gui` 单独编：不带这个 feature 时 qzsfs-gui 会编成"没有 GUI"的桩，
+#   装上去点开就退（scripts/package-deb.sh 里也拦了这一条）。
+# - pkgver 与 Cargo.toml 的 workspace 版本同源。
+
+pkgname=qzfile
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="QZSFS 单文件加密卷 + QZSBOX 公钥信封（含 egui 管理台）"
+arch=('x86_64' 'aarch64')
+url="https://localhost/qzfile"
+license=('GPL-3.0-or-later')
+depends=('glibc' 'fuse3')
+makedepends=('cargo' 'rust')
+options=('!lto')
+source=()
+sha256sums=()
+
+prepare() {
+    # 从本仓库就地构建：PKGBUILD 放在仓库里，源就是上一层
+    cd "$startdir/.."
+}
+
+build() {
+    cd "$startdir/.."
+    export RUSTFLAGS="${RUSTFLAGS:-}"
+    cargo build --release --locked -p qzsfs-cli -p qzsbox-cli -p qzsfs-unlock \
+        -p qzsfs-fuse -p qzsfs-mkfs
+    cargo build --release --locked -p qzsfs-gui --features gui
+}
+
+package() {
+    cd "$startdir/.."
+    install -d "$pkgdir/usr/bin" "$pkgdir/usr/share/doc/$pkgname"
+    # crate 名 ≠ bin 名
+    install -m 0755 target/release/qzsfs          "$pkgdir/usr/bin/qzsfs"
+    install -m 0755 target/release/qzsbox         "$pkgdir/usr/bin/qzsbox"
+    install -m 0755 target/release/qzsfs-unlock   "$pkgdir/usr/bin/qzsfs-unlock"
+    install -m 0755 target/release/qzsfs-fuse     "$pkgdir/usr/bin/qzsfs-fuse"
+    install -m 0755 target/release/qzsfs-gui      "$pkgdir/usr/bin/qzsfs-gui"
+    install -m 0755 target/release/mini-mkfs      "$pkgdir/usr/bin/mini-mkfs"
+    install -m 0644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

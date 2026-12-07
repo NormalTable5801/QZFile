@@ -1,0 +1,256 @@
+//! GUI 内核的可验证性：这些用例不需要窗口、不需要显示器，`cargo test -p qzsfs-gui` 就能跑。
+//!
+//! 盯四类东西：建卷参数**由 core 判**、动作能回显 CLI、明文头与 porcelain 解析正确、
+//! H4 的"helper 写一帧、CLI 读一帧"真的走得通。
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Stdio;
+
+use qzsfs_gui::actions::Action;
+#[cfg(unix)]
+use qzsfs_gui::handshake::{Tools, run_with};
+use qzsfs_gui::state::{App, CreateForm, VolumeView, parse_fsck, parse_kv};
+use qzsfs_mkfs::{ImageSpec, TestFile, build};
+
+const PASS: &str = "qzsfs-test";
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("qzsfs-gui-{}-{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn built_volume(tag: &str) -> PathBuf {
+    let path = scratch(tag).join("vol.img");
+    let spec = ImageSpec {
+        files: vec![TestFile::new("hello.txt", b"hello\n".to_vec())],
+        label: "gui-test-vol".to_string(),
+        ..ImageSpec::empty_64mib()
+    };
+    build(&path, &spec).unwrap();
+    path
+}
+
+#[test]
+fn create_form_validation_comes_from_core() {
+    let mut f = CreateForm {
+        path: "/tmp/x.bin".to_string(),
+        ..CreateForm::default()
+    };
+
+    // 默认 8 GiB = 2 097 152 块
+    let p = f.plan().unwrap();
+    assert_eq!(p.blocks, 2_097_152);
+
+    // 非 4 KiB 对齐：65537 B 不是 4096 的整数倍
+    f.size = "65537".to_string();
+    assert!(f.plan().is_err(), "未对齐的容量必须被拒");
+
+    // 上界 16 TiB、下界 64 MiB
+    f.size = "17T".to_string();
+    assert!(f.plan().is_err());
+    f.size = "32M".to_string();
+    assert!(f.plan().is_err());
+
+    // 卷标按字节算：65 B 超限
+    f.size = "64M".to_string();
+    f.label = "x".repeat(65);
+    assert!(f.plan().is_err());
+    f.label = "短标".to_string();
+    assert!(f.plan().is_ok());
+
+    // 路径空 / 尺寸不可解析
+    f.path = "   ".to_string();
+    assert!(f.plan().is_err());
+    f.path = "/tmp/y.bin".to_string();
+    f.size = "八吉".to_string();
+    assert!(f.plan().is_err());
+}
+
+#[test]
+fn actions_echo_equivalent_cli() {
+    let create = Action::Create {
+        path: PathBuf::from("/tmp/a b/c.bin"),
+        size: "64M".to_string(),
+        label: "卷".to_string(),
+    };
+    let cli = create.cli();
+    assert!(cli.contains("qzsfs create"), "{cli}");
+    assert!(
+        cli.contains("'/tmp/a b/c.bin'"),
+        "带空格的路径要加引号：{cli}"
+    );
+
+    let mount = Action::Mount {
+        path: PathBuf::from("/v.img"),
+        mountpoint: PathBuf::from("/mnt/qzsfs"),
+        rw: true,
+    };
+    assert!(mount.cli().contains("--rw"), "{}", mount.cli());
+    assert!(mount.cli().contains("/mnt/qzsfs"));
+
+    let destroy = Action::Destroy {
+        path: PathBuf::from("/v.img"),
+    };
+    assert!(destroy.cli().contains("--yes"));
+
+    // 口令永远走文件/管道，不进 argv
+    let with_pass = mount.cli_with_pass_file(&PathBuf::from("/tmp/p"));
+    assert!(
+        with_pass.contains("--passphrase-file /tmp/p"),
+        "{with_pass}"
+    );
+}
+
+#[test]
+fn header_summary_reports_real_values_without_passphrase() {
+    let path = built_volume("header");
+    let view = VolumeView::open(&path).unwrap();
+    assert_eq!(view.header.format_ver, 1);
+    assert_eq!(view.header.total_blocks, 16_384);
+    assert_eq!(view.header.nominal_bytes, 64 * 1024 * 1024);
+    assert_eq!(view.header.uuid_hex.len(), 32);
+    assert_eq!(view.header.slots_used, 1);
+    assert!(view.unlocked.is_none(), "只读明文头不该带体摘要");
+    assert_eq!(view.status_text(), "未解锁");
+}
+
+#[test]
+fn porcelain_info_fills_body_summary() {
+    // 这一段就是 `qzsfs info --porcelain` 的真实输出形状（64 MiB 卷）。
+    let text = "\
+format_ver=1
+block_size=4096
+total_blocks=16384
+nominal_bytes=67108864
+image_uuid=0123456789abcdef0123456789abcdef
+feature_flags=0x0000000000000001
+slots_used=1
+seq=1
+label=演示卷
+epoch=0
+inodes=4096
+free_inodes=4095
+used_blocks=657
+body_total_blocks=16384
+free_blocks=15727
+free_bytes=64417792
+journal=clean
+write_ops=8
+";
+    let path = built_volume("porcelain");
+    let mut view = VolumeView::open(&path).unwrap();
+    view.apply_info(text).unwrap();
+    let body = view.unlocked.clone().unwrap();
+    assert_eq!(body.label, "演示卷");
+    assert_eq!(body.inodes, 4096);
+    assert_eq!(body.used_blocks, 657);
+    assert_eq!(body.free_blocks, 15727);
+    assert_eq!(body.free_bytes, 64_417_792);
+    assert!(!body.journal_pending);
+    assert_eq!(body.write_ops, 8);
+    assert_eq!(view.status_text(), "已解锁");
+}
+
+#[test]
+fn porcelain_parsers_reject_garbage_instead_of_defaulting() {
+    assert!(parse_kv("not a pair").is_err());
+    assert!(parse_kv("label=x").is_ok());
+
+    let path = built_volume("garbage");
+    let mut view = VolumeView::open(&path).unwrap();
+    // 缺 inodes：必须报错，不能当成 0
+    let err = view.apply_info("label=x\n").unwrap_err();
+    assert!(err.contains("inodes"), "{err}");
+    assert!(view.unlocked.is_none(), "解析失败不该留下半个摘要");
+
+    // 值不是整数
+    let mut view2 = VolumeView::open(&path).unwrap();
+    assert!(view2.apply_info("inodes=abc\n").is_err());
+
+    // fsck 的键同样较真
+    let clean = "clean=1\nissues=0\ninodes=1\ndirs=1\nfiles=0\nsymlinks=0\ndata_blocks=1\n";
+    let v = parse_fsck(clean).unwrap();
+    assert!(v.clean);
+    assert_eq!(v.files, 0);
+    assert!(parse_fsck("clean=1\n").is_err(), "缺键要报错");
+}
+
+#[test]
+fn app_collects_created_and_unlocked_views() {
+    let mut app = App::new();
+    let path = built_volume("app");
+    let view = VolumeView::open(&path).unwrap();
+    app.apply_created("qzsfs create /x --size 64M", view);
+    assert_eq!(app.volumes.len(), 1);
+    assert!(app.log.last().unwrap().contains("qzsfs create"));
+
+    let mut view = app.volumes[0].clone();
+    view.apply_info("label=演示\ninodes=4096\nused_blocks=657\nfree_blocks=15727\nfree_bytes=1\njournal=clean\nwrite_ops=8\n")
+        .unwrap();
+    app.apply_unlocked(0, view);
+    assert_eq!(app.volumes[0].unlocked.as_ref().unwrap().label, "演示");
+    assert!(app.notice.as_ref().unwrap().0, "解锁成功要给绿色提示");
+}
+
+/// 真跑一遍 H4：helper 写一帧、`qzsfs` 读一帧。需要先 `cargo build --workspace`。
+/// 只在 Unix 上跑：H4 走 socketpair 递 fd，Windows 侧是 G2（命名管道）尚未实现。
+#[cfg(unix)]
+#[test]
+fn handshake_delivers_one_frame_between_helper_and_cli() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let tools = Tools {
+        cli: root.join("target/debug/qzsfs"),
+        helper: root.join("target/debug/qzsfs-unlock"),
+        qzsbox: root.join("target/debug/qzsbox"),
+    };
+    if !tools.complete() {
+        eprintln!(
+            "跳过：先 cargo build --workspace（{} 缺）",
+            tools.cli.display()
+        );
+        return;
+    }
+
+    let path = built_volume("handshake");
+    let args = vec![
+        "info".to_string(),
+        path.display().to_string(),
+        "--porcelain".to_string(),
+    ];
+
+    // 口令走文件塞给 helper 的 stdin，helper 再写成帧——GUI 这段代码一个字节都没写。
+    let pass_file = scratch("handshake").join("pass.txt");
+    std::fs::write(&pass_file, format!("{PASS}\n")).unwrap();
+    let stdin = Stdio::from(std::fs::File::open(&pass_file).unwrap());
+
+    let hs = run_with(&tools, &args, &["--from-stdin".to_string()], stdin).unwrap();
+    assert_eq!(hs.cli_code, Some(0), "stderr={}", hs.cli_stderr);
+    assert_eq!(hs.helper_code, Some(0));
+    assert!(
+        hs.cli_stdout.contains("label=gui-test-vol"),
+        "{}",
+        hs.cli_stdout
+    );
+
+    let mut view = VolumeView::open(&path).unwrap();
+    view.apply_info(&hs.cli_stdout).unwrap();
+    assert_eq!(view.unlocked.unwrap().label, "gui-test-vol");
+
+    // 取消路径：helper 没有输入 → 退出 3 → CLI 读帧拿到 EOF → 非 0
+    let empty = scratch("handshake-cancel").join("empty.txt");
+    std::fs::write(&empty, "").unwrap();
+    let stdin = Stdio::from(std::fs::File::open(&empty).unwrap());
+    let hs = run_with(&tools, &args, &["--from-stdin".to_string()], stdin).unwrap();
+    assert_eq!(hs.helper_code, Some(3), "空输入应当算取消");
+    assert_ne!(hs.cli_code, Some(0), "取消之后不能报成功");
+    assert!(hs.summary().contains("已取消"), "{}", hs.summary());
+}

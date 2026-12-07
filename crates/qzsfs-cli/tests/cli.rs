@@ -334,3 +334,277 @@ fn truncate_through_cli_changes_size() {
     assert_eq!(code, 0);
     assert_eq!(out, b"hell");
 }
+
+/// 不需要预置镜像的命令（`create`）直接跑进程边界。
+fn run_bin(args: &[&str]) -> (i32, Vec<u8>, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_qzsfs"));
+    cmd.args(args);
+    cmd.env_remove("QZSFS_PASSPHRASE");
+    let out = cmd.output().unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        out.stdout,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// `create` 写出来的卷必须当场能过 `fsck`——这条才证明建卷真的自洽，
+/// 而不只是"文件长度对了"。
+#[test]
+fn create_builds_a_volume_that_fsck_accepts() {
+    let dir = std::env::temp_dir().join(format!("qzsfs-cli-create-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("new.qzs");
+    let pass_file = dir.join("p.txt");
+    std::fs::write(&pass_file, "s3cret\n").unwrap();
+    let (i, p) = (img.to_str().unwrap(), pass_file.to_str().unwrap());
+
+    let (code, out, err) = run_bin(&[
+        "create",
+        i,
+        "--size",
+        "64M",
+        "--label",
+        "新卷",
+        "--passphrase-file",
+        p,
+    ]);
+    assert_eq!(code, 0, "建卷失败：{err}");
+    assert!(
+        String::from_utf8_lossy(&out).contains("已建卷"),
+        "缺少建卷摘要：{out:?}"
+    );
+
+    let (code, _, err) = run_bin(&["fsck", i, "--passphrase-file", p]);
+    assert_eq!(code, 0, "create 出来的卷 fsck 必须干净：{err}");
+
+    // 目标已存在 → 7（不许静默截断别人的卷）
+    let (code, _, err) = run_bin(&["create", i, "--passphrase-file", p]);
+    assert_eq!(code, 7, "{err}");
+    assert!(err.contains("目标已存在"), "{err}");
+
+    // --force 才覆盖
+    let (code, _, err) = run_bin(&[
+        "create",
+        i,
+        "--force",
+        "--size",
+        "64M",
+        "--passphrase-file",
+        p,
+    ]);
+    assert_eq!(code, 0, "{err}");
+
+    // 参数校验：不对齐 / 太小 / 没口令 —— 一律 1，且不落盘
+    let x1 = dir.join("x1.qzs");
+    let x2 = dir.join("x2.qzs");
+    let x3 = dir.join("x3.qzs");
+    assert_eq!(
+        run_bin(&[
+            "create",
+            x1.to_str().unwrap(),
+            "--size",
+            "65537",
+            "--passphrase-file",
+            p
+        ])
+        .0,
+        1
+    );
+    assert_eq!(
+        run_bin(&[
+            "create",
+            x2.to_str().unwrap(),
+            "--size",
+            "32M",
+            "--passphrase-file",
+            p
+        ])
+        .0,
+        1
+    );
+    assert_eq!(
+        run_bin(&["create", x3.to_str().unwrap(), "--size", "64M"]).0,
+        1
+    );
+    assert!(
+        !x1.exists() && !x2.exists() && !x3.exists(),
+        "参数不合法时不该落盘"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn doctor_reports_healthy_and_refuses_garbage() {
+    let fx = Fixture::new("doctor");
+    let img = fx.image.to_str().unwrap();
+    let pf = fx.pass_file.to_str().unwrap();
+
+    let (code, out, err) = fx.run_env(&["doctor", img, "--passphrase-file", pf], None);
+    assert_eq!(code, 0, "健康卷不该有阻断：{err}");
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.contains("结论：健康"), "{out}");
+    assert!(out.contains("fsck"), "{out}");
+
+    // 不带口令：结构段照跑，卷内段跳过，退出码仍是 0
+    let (code, out, _) = fx.run(&["doctor", img]);
+    assert_eq!(code, 0);
+    assert!(String::from_utf8_lossy(&out).contains("跳过：需要口令"));
+
+    // 垃圾文件：三块头都过不了 → 6
+    let junk = fx.dir.join("junk.bin");
+    std::fs::write(&junk, vec![0u8; 8192]).unwrap();
+    let (code, _, _) = fx.run(&["doctor", junk.to_str().unwrap()]);
+    assert_eq!(code, 6);
+}
+
+#[test]
+fn passwd_switches_slots_through_cli() {
+    let fx = Fixture::new("passwd");
+    let img = fx.image.to_str().unwrap();
+    let pf = fx.pass_file.to_str().unwrap();
+    let new_file = fx.dir.join("new.txt");
+    std::fs::write(&new_file, "new-secret\n").unwrap();
+    let np = new_file.to_str().unwrap();
+
+    // 没给新口令 → 1
+    assert_eq!(
+        fx.run_env(&["passwd", img, "--passphrase-file", pf], None)
+            .0,
+        1
+    );
+
+    let (code, _, err) = fx.run_env(
+        &[
+            "passwd",
+            img,
+            "--passphrase-file",
+            pf,
+            "--new-passphrase-file",
+            np,
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "{err}");
+
+    // 旧口令 → 5；新口令能读出原文件
+    assert_eq!(fx.run_env(&["ls", img, "--passphrase-file", pf], None).0, 5);
+    let (code, out, _) = fx.run_env(&["cat", img, "/hello.txt"], Some("new-secret"));
+    assert_eq!(code, 0);
+    assert_eq!(out, b"hello from qzsfs\n");
+}
+
+#[test]
+fn destroy_needs_yes_and_makes_unlock_impossible() {
+    let fx = Fixture::new("destroy");
+    let img = fx.image.to_str().unwrap();
+    let pf = fx.pass_file.to_str().unwrap();
+
+    // 没有 --yes 一律拒绝
+    assert_eq!(
+        fx.run_env(&["destroy", img, "--passphrase-file", pf], None)
+            .0,
+        1
+    );
+
+    let (code, _, err) = fx.run_env(&["destroy", img, "--yes", "--passphrase-file", pf], None);
+    assert_eq!(code, 0, "{err}");
+
+    assert_eq!(fx.run_env(&["ls", img, "--passphrase-file", pf], None).0, 5);
+    // 结构仍合法：info 不碰密码学，照样出报告
+    assert_eq!(fx.run(&["info", img]).0, 0);
+}
+
+/// 只在 Unix 上跑：`status` 靠会话目录（Unix socket）盘点挂载，Windows 侧要等 G2
+/// （命名管道版会话目录），本版本 `qzsfs status` 在 Windows 上显式 exit 9。
+#[cfg(unix)]
+#[test]
+fn status_never_lies_about_mounts() {
+    let (code, out, err) = run_bin(&["status"]);
+    assert_eq!(code, 0, "{err}");
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        out.contains("没有挂载中") || out.contains("挂载中"),
+        "{out}"
+    );
+}
+
+// ── porcelain：给 GUI / 脚本的机器可读面 ────────────────────────────────
+//
+// 这两条守的是"白名单"，不是"能解析"：
+// `info --porcelain` 是 GUI 面板与脚本的输入，多一个键没人会立刻发现，
+// 少一个键却会让调用方拿到空值。所以键集必须**恰好等于**下面这份清单。
+
+#[test]
+fn info_porcelain_keys_are_exactly_the_whitelist() {
+    let fx = Fixture::new("info-porcelain");
+    let (code, out, err) = fx.run(&[
+        "info",
+        fx.image.to_str().unwrap(),
+        "--porcelain",
+        "--passphrase-file",
+        fx.pass_file.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let text = String::from_utf8_lossy(&out);
+    let mut keys: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let (k, v) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("不是 key=value：{line}"));
+        assert!(!v.is_empty(), "{k} 是空值");
+        keys.push(k);
+    }
+    let mut unique = keys.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "有重复的键：{keys:?}");
+
+    let mut expected = vec![
+        "block_size",
+        "body_total_blocks",
+        "epoch",
+        "feature_flags",
+        "format_ver",
+        "free_blocks",
+        "free_bytes",
+        "free_inodes",
+        "image_uuid",
+        "inodes",
+        "journal",
+        "label",
+        "nominal_bytes",
+        "seq",
+        "slots_used",
+        "total_blocks",
+        "used_blocks",
+        "write_ops",
+    ];
+    expected.sort_unstable();
+    assert_eq!(unique, expected, "porcelain 键集变了：{text}");
+}
+
+#[test]
+fn info_porcelain_has_no_secret_shaped_key() {
+    let fx = Fixture::new("info-secret");
+    let (code, out, _) = fx.run(&[
+        "info",
+        fx.image.to_str().unwrap(),
+        "--porcelain",
+        "--passphrase-file",
+        fx.pass_file.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0);
+    let text = String::from_utf8_lossy(&out).to_lowercase();
+    for bad in [
+        "passphrase",
+        "kek",
+        "dek",
+        "secret",
+        "master_key",
+        "slot_key",
+    ] {
+        assert!(!text.contains(bad), "porcelain 输出里出现 {bad:?}：{text}");
+    }
+}

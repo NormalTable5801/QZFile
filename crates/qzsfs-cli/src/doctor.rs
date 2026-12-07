@@ -1,0 +1,275 @@
+//! `qzsfs doctor`：只读体检。回答一个问题——**这个卷现在敢不敢用来存东西**。
+//!
+//! 分两段：不带口令只用明文头（结构层），带口令再往下一层（开卷、journal、fsck）。
+//! 不带口令时**不猜**使用率，直接写"跳过：需要口令"（ERRORS §4.4 的同一条口径）。
+//!
+//! 判据全部来自已有代码，不另立标准：`PlainHeader::validate`、`Volume::open`
+//! （内部已经逐字段比对布局与镜像长度）、`Volume::fsck`。doctor 只负责汇总与呈现。
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+use qzsfs_core::Volume;
+use qzsfs_crypto::{SlotParams, slot_params};
+use qzsfs_format::{BLOCK_SIZE, KEY_SLOTS, Layout, PlainHeader};
+
+/// 体检报告：只数"✗"的条数，退出码由它决定（有 ✗ → 6）。
+#[derive(Default)]
+struct Report {
+    fails: usize,
+}
+
+impl Report {
+    fn ok(&self, label: &str, detail: impl AsRef<str>) {
+        println!("  ✓ {label}  {}", detail.as_ref());
+    }
+
+    fn bad(&mut self, label: &str, detail: impl AsRef<str>) {
+        self.fails += 1;
+        println!("  ✗ {label}  {}", detail.as_ref());
+    }
+
+    fn skip(&self, label: &str, why: &str) {
+        println!("  – {label}  跳过：{why}");
+    }
+}
+
+pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
+    println!("qzsfs doctor {}", image.display());
+    let mut r = Report::default();
+
+    let (sb_a, sb_b) = match read_superblocks(image) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("读超级块失败：{e}");
+            return Err(2);
+        }
+    };
+
+    // —— 第一段：明文头（零密码学）——
+    println!("[结构]");
+    let ha = check_header(&mut r, "A", &sb_a);
+    let hb = check_header(&mut r, "B", &sb_b);
+    match (ha, hb) {
+        (Some(a), Some(b)) => {
+            if a.image_uuid() == b.image_uuid() {
+                r.ok("A/B uuid 一致", hex(&a.image_uuid()));
+            } else {
+                r.bad("A/B uuid 不一致", "两份头各自指向不同的卷");
+            }
+            check_slots(&mut r, &sb_a);
+        }
+        (Some(_a), None) => {
+            r.bad("B 不可用", "A 还有效，但双副本冗余已经名存实亡");
+            check_slots(&mut r, &sb_a);
+        }
+        (None, Some(_b)) => {
+            r.bad("A 不可用", "B 还有效，但双副本冗余已经名存实亡");
+            check_slots(&mut r, &sb_b);
+        }
+        (None, None) => {
+            r.bad("A/B 都不可用", "不是 QZSFS 卷，或两块头都被改过");
+        }
+    }
+
+    // —— 第二段：要口令才看得见的部分 ——
+    println!("[卷内]");
+    let Some(pass) = pass else {
+        r.skip("开卷", "需要口令（--passphrase-file 或 QZSFS_PASSPHRASE）");
+        r.skip("journal 状态", "需要口令");
+        r.skip("fsck", "需要口令");
+        r.skip("write_ops", "需要口令");
+        return finish(r);
+    };
+
+    let mut vol = match Volume::open(image, &pass) {
+        Ok(v) => {
+            r.ok("开卷", "解锁成功；布局逐字段比对通过；镜像长度满足");
+            v
+        }
+        Err(e) => {
+            r.bad("开卷", e.to_string());
+            return finish(r);
+        }
+    };
+
+    // journal：干净判定与 `Volume::open` 同一口径（这里再报一次，是为了让人看见）
+    if vol.body.journal_head == vol.body.journal_tail {
+        r.ok(
+            "journal 干净",
+            format!("head = tail = {}", vol.body.journal_head),
+        );
+    } else {
+        r.bad(
+            "journal 未清空",
+            format!(
+                "head = {} / tail = {}，先跑 recover",
+                vol.body.journal_head, vol.body.journal_tail
+            ),
+        );
+    }
+
+    // 容量口径（D2）：标称、镜像逻辑长度、实际可用
+    let layout = Layout::from_total_blocks(vol.body.total_blocks).ok();
+    if let Some(l) = layout {
+        let fs = vol.statfs();
+        r.ok(
+            "容量",
+            format!(
+                "标称 {} / 镜像 {} / 可用 {}",
+                human(l.nominal_bytes()),
+                human(l.image_bytes()),
+                human(fs.free_bytes())
+            ),
+        );
+    } else {
+        r.bad("容量", "total_blocks 推不出布局");
+    }
+
+    // write_ops 阈值（SPEC §4.3）：过半告警、到顶拒绝写
+    let ops = vol.body.write_ops;
+    if ops >= 1u64 << 32 {
+        r.bad(
+            "write_ops",
+            format!("{ops} 已达上限，必须 rekey 才能继续写"),
+        );
+    } else if ops >= 1u64 << 31 {
+        r.bad("write_ops", format!("{ops} 已过半，尽快 rekey"));
+    } else {
+        r.ok("write_ops", format!("{ops}（上限 2^32）"));
+    }
+
+    // fsck：只读扫描，和 `qzsfs fsck` 同一份判据
+    match vol.fsck() {
+        Ok(rep) if rep.is_clean() => r.ok(
+            "fsck",
+            format!(
+                "0 项问题（inode {} / 目录 {} / 文件 {} / 块 {}）",
+                rep.inodes_live, rep.dirs, rep.files, rep.data_blocks_owned
+            ),
+        ),
+        Ok(rep) => r.bad(
+            "fsck",
+            format!("{} 项问题，跑 `qzsfs fsck` 看明细", rep.issues.len()),
+        ),
+        Err(e) => r.bad("fsck", e.to_string()),
+    }
+
+    finish(r)
+}
+
+fn finish(r: Report) -> Result<(), u8> {
+    if r.fails == 0 {
+        println!("结论：健康（0 项阻断）");
+        Ok(())
+    } else {
+        eprintln!("结论：{} 项阻断，先处理再挂载", r.fails);
+        Err(6)
+    }
+}
+
+fn read_superblocks(
+    image: &Path,
+) -> std::io::Result<([u8; BLOCK_SIZE as usize], [u8; BLOCK_SIZE as usize])> {
+    let mut f = File::open(image)?;
+    let mut a = [0u8; BLOCK_SIZE as usize];
+    let mut b = [0u8; BLOCK_SIZE as usize];
+    f.read_exact(&mut a)?;
+    f.seek(SeekFrom::Start(BLOCK_SIZE))?;
+    f.read_exact(&mut b)?;
+    Ok((a, b))
+}
+
+/// 校验一块明文头。返回可用的头，否则记 ✗ 并返回 None。
+fn check_header<'a>(
+    r: &mut Report,
+    which: &str,
+    raw: &'a [u8; BLOCK_SIZE as usize],
+) -> Option<PlainHeader<'a>> {
+    let header = match PlainHeader::parse(raw) {
+        Ok(h) => h,
+        Err(e) => {
+            r.bad(&format!("明文头 {which}"), format!("解析失败：{e}"));
+            return None;
+        }
+    };
+    if let Err(e) = header.validate() {
+        r.bad(&format!("明文头 {which}"), format!("校验失败：{e}"));
+        return None;
+    }
+    r.ok(
+        &format!("明文头 {which}"),
+        format!(
+            "ver {} / 块 {} B / 标称 {} 块 / seq {}",
+            header.format_ver(),
+            header.block_size(),
+            header.total_blocks(),
+            header.sb_seq()
+        ),
+    );
+    Some(header)
+}
+
+fn check_slots(r: &mut Report, raw: &[u8; BLOCK_SIZE as usize]) {
+    let Ok(header) = PlainHeader::parse(raw) else {
+        return;
+    };
+    let mut used = 0usize;
+    let mut details = Vec::new();
+    for i in 0..KEY_SLOTS {
+        let Some(slot) = header.slot(i) else { continue };
+        if slot.iter().all(|b| *b == 0) {
+            continue;
+        }
+        used += 1;
+        let arr: &[u8; qzsfs_crypto::SLOT_LEN] = match slot.try_into() {
+            Ok(a) => a,
+            Err(_) => {
+                r.bad("密钥槽", format!("槽 {i} 长度不是 128 B"));
+                continue;
+            }
+        };
+        match slot_params(arr) {
+            Ok(p) if p == SlotParams::V1 => details.push(format!("#{i} 口令槽 v1")),
+            Ok(p) => details.push(format!(
+                "#{i} 口令槽 自定义参数 {} MiB / {} 轮 / {} 道",
+                p.m_cost / 1024,
+                p.t_cost,
+                p.p_cost
+            )),
+            Err(_) => r.bad("密钥槽", format!("槽 {i} 的 kdf_id / type 不合法")),
+        }
+    }
+    if used == 0 {
+        r.bad("密钥槽", "一个都没用：这卷谁都解不开（除非刚 destroy）");
+    } else {
+        r.ok(
+            "密钥槽",
+            format!("已用 {used} / {KEY_SLOTS}：{}", details.join("；")),
+        );
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn human(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut unit = 0usize;
+    let mut denom = 1u64;
+    while unit + 1 < UNITS.len() && bytes >= denom * 1024 {
+        denom *= 1024;
+        unit += 1;
+    }
+    if unit == 0 {
+        return format!("{bytes} B");
+    }
+    format!(
+        "{}.{} {}",
+        bytes / denom,
+        (bytes % denom) * 10 / denom,
+        UNITS[unit]
+    )
+}

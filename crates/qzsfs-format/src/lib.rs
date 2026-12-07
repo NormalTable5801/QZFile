@@ -14,6 +14,7 @@
 pub mod body;
 pub mod header;
 pub mod layout;
+pub mod pass_frame;
 
 pub use body::{BODY_PLAIN_LEN, BodyError, SuperblockBody};
 pub use header::{HeaderDraft, PlainHeader, SbError};
@@ -60,3 +61,49 @@ const _: () = assert!(SB_HEADER_LEN + TAG_LEN + SB_BODY_LEN == BLOCK_SIZE as usi
 const _: () = assert!(72 + KEY_SLOTS * SLOT_LEN == SB_HEADER_LEN);
 const _: () = assert!(NONCES_PER_PAGE * NONCE_LEN as u64 <= BLOCK_SIZE);
 const _: () = assert!(TAGS_PER_PAGE * TAG_LEN as u64 == BLOCK_SIZE);
+
+// ────────────────────────────────────────────────────────────────
+// 容量字符串解析：`8G` / `512M` / `1T` / 纯数字（字节）
+// ────────────────────────────────────────────────────────────────
+
+/// 容量字符串解析失败的原因。**每一种都对应一句不同的提示**，不合并成"参数错"。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeError {
+    /// 空串。
+    Empty,
+    /// 数字部分不是十进制整数。
+    NotNumber,
+    /// 乘完溢出 `u64`。
+    Overflow,
+}
+
+impl core::fmt::Display for SizeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "容量是空的"),
+            Self::NotNumber => write!(f, "不是十进制数字（例：8G / 512M / 65536K）"),
+            Self::Overflow => write!(f, "数值太大，乘完超出 u64"),
+        }
+    }
+}
+
+impl std::error::Error for SizeError {}
+
+/// 解析 `8G` / `512M` / `64K` / `1T` / 纯数字（字节）。
+///
+/// 1024 进制（K/M/G/T），大小写都收；**不做四舍五入，不猜单位**。
+/// 上界与对齐由 [`Layout::from_size_bytes`] 判——这里只管"字符串变数字"，
+/// 免得 CLI 与 GUI 各写一份解析器、哪天漂移。
+pub fn parse_size(s: &str) -> Result<u64, SizeError> {
+    let t = s.trim();
+    let last = t.chars().last().ok_or(SizeError::Empty)?;
+    let (digits, mult) = match last.to_ascii_uppercase() {
+        'K' => (&t[..t.len() - 1], 1u64 << 10),
+        'M' => (&t[..t.len() - 1], 1u64 << 20),
+        'G' => (&t[..t.len() - 1], 1u64 << 30),
+        'T' => (&t[..t.len() - 1], 1u64 << 40),
+        _ => (t, 1),
+    };
+    let n: u64 = digits.parse().map_err(|_| SizeError::NotNumber)?;
+    n.checked_mul(mult).ok_or(SizeError::Overflow)
+}

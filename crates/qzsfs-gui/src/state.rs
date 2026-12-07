@@ -1,0 +1,802 @@
+//! GUI 的状态机：卷列表、建卷表单、解锁、体检。
+//!
+//! 这一层**不依赖 egui**，所以能在没有显示器的机器上跑测试。UI 只做三件事：
+//! 把 `App` 画出来、把点击翻译成 [`Action`]、把结果写回 `App`。
+//!
+//! H4 之后：**GUI 不持有口令、不派生密钥**。解锁/体检/建卷交给 `qzsfs` 子进程，
+//! 口令由 `qzsfs-unlock` 写进管道；这里只解析 `--porcelain` 的结论。
+//!
+//! 铁律 1 的落点：容量范围与 4 KiB 对齐全部由 [`Layout::from_size_bytes`] 判，
+//! 卷标上限由 `qzsfs-mkfs` 判，这里**不出现任何以校验为目的的正则或手写边界**。
+
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use qzsfs_crypto::{SlotParams, slot_params};
+use qzsfs_format::{BLOCK_SIZE, KEY_SLOTS, Layout, PlainHeader};
+
+use crate::actions::Action;
+use crate::control::Attach;
+use crate::handshake::{self, Tools};
+
+/// 明文头摘要。**不需要口令**，打开文件读第 0 块就够。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderSummary {
+    pub format_ver: u32,
+    pub total_blocks: u64,
+    pub nominal_bytes: u64,
+    pub uuid_hex: String,
+    pub slots_used: usize,
+    pub seq: u64,
+}
+
+/// 一个密钥槽的展示行。参数读自槽本身（不解锁）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotRow {
+    pub index: usize,
+    pub kind: String,
+    pub params: String,
+}
+
+/// 解锁之后才看得见的部分。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodySummary {
+    pub label: String,
+    pub inodes: u64,
+    pub used_blocks: u64,
+    pub free_blocks: u64,
+    pub free_bytes: u64,
+    pub journal_pending: bool,
+    pub write_ops: u64,
+}
+
+/// 一次体检的结果行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FsckView {
+    pub clean: bool,
+    pub issues: usize,
+    pub inodes: u64,
+    pub dirs: u64,
+    pub files: u64,
+    pub data_blocks: u64,
+}
+
+/// 卷在界面上的那一行。`unlocked` 为空表示只知道明文头。
+#[derive(Debug, Clone)]
+pub struct VolumeView {
+    pub path: PathBuf,
+    pub header: HeaderSummary,
+    pub slots: Vec<SlotRow>,
+    pub unlocked: Option<BodySummary>,
+}
+
+impl VolumeView {
+    /// 读明文头建一个"未解锁"视图。
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, String> {
+        let path = path.into();
+        let (header, slots) = read_header(&path)?;
+        Ok(Self {
+            path,
+            header,
+            slots,
+            unlocked: None,
+        })
+    }
+
+    /// 吃下 `qzsfs info --porcelain` 的 `key=value`，填体摘要。
+    ///
+    /// H4 之后这个函数是**唯一**填 `unlocked` 的入口：GUI 自己不派生密钥，
+    /// 也就没有"顺手校验一下"的能力——对不对由 CLI 说了算。
+    pub fn apply_info(&mut self, porcelain: &str) -> Result<(), String> {
+        let m = parse_kv(porcelain)?;
+        self.unlocked = Some(BodySummary {
+            label: m.get("label").cloned().unwrap_or_default(),
+            inodes: need_u64(&m, "inodes")?,
+            used_blocks: need_u64(&m, "used_blocks")?,
+            free_blocks: need_u64(&m, "free_blocks")?,
+            free_bytes: need_u64(&m, "free_bytes")?,
+            journal_pending: m.get("journal").is_some_and(|v| v == "pending"),
+            write_ops: need_u64(&m, "write_ops")?,
+        });
+        Ok(())
+    }
+
+    /// 回到"只知道明文头"的状态。口令字节不在这里，所以没什么要擦的。
+    pub fn lock(&mut self) {
+        self.unlocked = None;
+    }
+
+    /// 界面上的状态字。
+    #[must_use]
+    pub fn status_text(&self) -> &'static str {
+        match &self.unlocked {
+            None => "未解锁",
+            Some(b) if b.journal_pending => "已解锁（journal 未清空）",
+            Some(_) => "已解锁",
+        }
+    }
+}
+
+/// `key=value` 逐行解析。CLI 的 `--porcelain` 就是这份契约的写方。
+pub fn parse_kv(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut m = std::collections::BTreeMap::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(format!("第 {} 行不是 key=value：{line:?}", i + 1));
+        };
+        m.insert(k.to_string(), v.to_string());
+    }
+    Ok(m)
+}
+
+fn need_u64(m: &std::collections::BTreeMap<String, String>, key: &str) -> Result<u64, String> {
+    let raw = m.get(key).ok_or_else(|| format!("输出里缺 {key}"))?;
+    raw.parse::<u64>()
+        .map_err(|_| format!("{key} 不是整数：{raw:?}"))
+}
+
+/// 吃下 `qzsfs fsck --porcelain`。退出码只区分"干净/有问题"，明细在这里。
+pub fn parse_fsck(porcelain: &str) -> Result<FsckView, String> {
+    let m = parse_kv(porcelain)?;
+    Ok(FsckView {
+        clean: need_u64(&m, "clean")? == 1,
+        issues: usize::try_from(need_u64(&m, "issues")?).unwrap_or(usize::MAX),
+        inodes: need_u64(&m, "inodes")?,
+        dirs: need_u64(&m, "dirs")?,
+        files: need_u64(&m, "files")?,
+        data_blocks: need_u64(&m, "data_blocks")?,
+    })
+}
+
+/// 读明文头 + 槽表。A 坏就退到 B——和 `Volume::open` 的顺序一致。
+fn read_header(path: &Path) -> Result<(HeaderSummary, Vec<SlotRow>), String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut f = std::fs::File::open(path).map_err(|e| format!("打不开 {}：{e}", path.display()))?;
+    let mut first = [0u8; BLOCK_SIZE as usize];
+    f.read_exact(&mut first)
+        .map_err(|e| format!("读第 0 块失败：{e}"))?;
+    let mut second = [0u8; BLOCK_SIZE as usize];
+    f.seek(SeekFrom::Start(BLOCK_SIZE))
+        .map_err(|e| format!("定位第 1 块失败：{e}"))?;
+    f.read_exact(&mut second)
+        .map_err(|e| format!("读第 1 块失败：{e}"))?;
+
+    for raw in [&first, &second] {
+        if let Ok(h) = PlainHeader::parse(raw)
+            && h.validate().is_ok()
+        {
+            let summary = summarize(&h)?;
+            let slots = slots_of(&h);
+            return Ok((summary, slots));
+        }
+    }
+    Err("两块超级块的明文头都不合法，这不是 QZSFS 卷".to_string())
+}
+
+fn summarize(h: &PlainHeader<'_>) -> Result<HeaderSummary, String> {
+    let total_blocks = h.total_blocks();
+    let nominal_bytes = Layout::from_total_blocks(total_blocks)
+        .map_err(|_| "total_blocks 推不出布局".to_string())?
+        .nominal_bytes();
+    Ok(HeaderSummary {
+        format_ver: h.format_ver(),
+        total_blocks,
+        nominal_bytes,
+        uuid_hex: h.image_uuid().iter().map(|b| format!("{b:02x}")).collect(),
+        slots_used: (0..KEY_SLOTS)
+            .filter(|i| h.slot(*i).is_some_and(|s| s.iter().any(|b| *b != 0)))
+            .count(),
+        seq: h.sb_seq(),
+    })
+}
+
+fn slots_of(h: &PlainHeader<'_>) -> Vec<SlotRow> {
+    let mut rows = Vec::new();
+    for i in 0..KEY_SLOTS {
+        let Some(slot) = h.slot(i) else { continue };
+        if slot.iter().all(|b| *b == 0) {
+            continue;
+        }
+        let Ok(arr) = <&[u8; qzsfs_crypto::SLOT_LEN]>::try_from(slot) else {
+            rows.push(SlotRow {
+                index: i,
+                kind: "长度不对".to_string(),
+                params: format!("{} B", slot.len()),
+            });
+            continue;
+        };
+        let (kind, params) = match slot_params(arr) {
+            Ok(p) if p == SlotParams::V1 => (
+                "口令槽".to_string(),
+                format!(
+                    "v1：{} MiB / {} 轮 / {} 道",
+                    p.m_cost / 1024,
+                    p.t_cost,
+                    p.p_cost
+                ),
+            ),
+            Ok(p) => (
+                "口令槽".to_string(),
+                format!(
+                    "自定义：{} MiB / {} 轮 / {} 道",
+                    p.m_cost / 1024,
+                    p.t_cost,
+                    p.p_cost
+                ),
+            ),
+            Err(_) => ("未知".to_string(), "type/kdf_id 不合法".to_string()),
+        };
+        rows.push(SlotRow {
+            index: i,
+            kind,
+            params,
+        });
+    }
+    rows
+}
+
+/// 建卷表单。三个输入框，默认值照 UI §7 G1：8 GiB。
+#[derive(Debug, Clone)]
+pub struct CreateForm {
+    pub path: String,
+    pub size: String,
+    pub label: String,
+}
+
+impl Default for CreateForm {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            size: "8G".to_string(),
+            label: "QZSFS".to_string(),
+        }
+    }
+}
+
+/// 校验通过之后的建卷计划。**校验全部由 core 完成**，这里只做字段搬运。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatePlan {
+    pub path: PathBuf,
+    pub size_text: String,
+    pub label: String,
+    pub blocks: u64,
+    pub nominal_bytes: u64,
+}
+
+impl CreateForm {
+    /// 校验 → 计划，或者一句能直接显示在输入框下面的错误。
+    pub fn plan(&self) -> Result<CreatePlan, String> {
+        let path_text = self.path.trim();
+        if path_text.is_empty() {
+            return Err("先给镜像路径（例如 /home/me/qzsfs.bin）".to_string());
+        }
+        let size_text = self.size.trim().to_string();
+        let bytes = qzsfs_format::parse_size(&size_text).map_err(|e| format!("标称容量：{e}"))?;
+        let layout = Layout::from_size_bytes(bytes).map_err(|e| format!("标称容量：{e}"))?;
+        let label = self.label.trim().to_string();
+        // String::len 就是字节数，卷标上限按字节判（和 qzsfs-mkfs 一致）。
+        if label.len() > 64 {
+            return Err(format!("卷标 {} B，超过 64 B", label.len()));
+        }
+        Ok(CreatePlan {
+            path: PathBuf::from(path_text),
+            size_text,
+            label,
+            blocks: layout.total_blocks,
+            nominal_bytes: layout.nominal_bytes(),
+        })
+    }
+}
+
+impl CreatePlan {
+    /// 这个计划对应的 GUI 动作（自带等价 CLI 命令）。
+    #[must_use]
+    pub fn action(&self) -> Action {
+        Action::Create {
+            path: self.path.clone(),
+            size: self.size_text.clone(),
+            label: self.label.clone(),
+        }
+    }
+}
+
+/// 整个界面状态。
+#[derive(Debug, Default)]
+pub struct App {
+    pub volumes: Vec<VolumeView>,
+    pub create: CreateForm,
+    /// 操作日志（最近在上）。每条都带等价的 CLI 命令，方便照着复现。
+    pub log: Vec<String>,
+    /// 顶部的提示：`(成功, 文案)`。
+    pub notice: Option<(bool, String)>,
+}
+
+impl App {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn note(&mut self, ok: bool, msg: impl Into<String>) {
+        self.notice = Some((ok, msg.into()));
+    }
+
+    /// 把一个卷加入列表（只读明文头）。
+    pub fn add_volume(&mut self, path: impl Into<PathBuf>) -> Result<usize, String> {
+        let view = VolumeView::open(path)?;
+        let idx = self.volumes.len();
+        let line = format!("打开 {}", view.path.display());
+        self.log.push(line);
+        self.volumes.push(view);
+        self.note(true, "已加入列表（未解锁）");
+        Ok(idx)
+    }
+
+    /// 建卷成功后把结果收进列表（建卷本身在 `qzsfs create` 里做，口令由 helper 输）。
+    pub fn apply_created(&mut self, cli: &str, view: VolumeView) {
+        self.log.push(format!("已建卷：{cli}"));
+        self.volumes.push(view);
+        self.note(true, format!("已建卷 {cli}"));
+    }
+
+    /// 解锁成功后接管新视图（`unlocked` 已由 porcelain 填好）。
+    pub fn apply_unlocked(&mut self, idx: usize, view: VolumeView) {
+        self.log.push(format!("解锁 {}", view.path.display()));
+        if let Some(slot) = self.volumes.get_mut(idx) {
+            *slot = view;
+        }
+        self.note(true, "已解锁（只读查看，未挂载）");
+    }
+
+    /// 体检结论。
+    pub fn apply_fsck(&mut self, idx: usize, r: FsckView) {
+        let path = self
+            .volumes
+            .get(idx)
+            .map(|v| v.path.display().to_string())
+            .unwrap_or_default();
+        self.log.push(format!(
+            "fsck {}：{}",
+            path,
+            if r.clean {
+                "干净".to_string()
+            } else {
+                format!("{} 项问题", r.issues)
+            }
+        ));
+        self.note(
+            r.clean,
+            if r.clean {
+                "体检通过".to_string()
+            } else {
+                "体检发现问题".to_string()
+            },
+        );
+    }
+}
+
+/// 后台作业的结果。GUI 只认这几种收尾动作。
+#[derive(Debug)]
+pub enum JobOutcome {
+    Opened(Result<VolumeView, String>),
+    Unlocked(usize, Result<VolumeView, String>),
+    /// 改口令：成功后旧口令失效，卷要在 UI 里退回"未解锁"。
+    Passwd(usize, Result<(), String>),
+    Fscked(usize, Result<FsckView, String>),
+    Created {
+        cli: String,
+        res: Result<VolumeView, String>,
+    },
+    /// QZSBOX 的一条动作（生成密钥 / 导出公钥 / 封装 / 开封）。
+    ///
+    /// stdout / stderr 分开留：`export-pub` 的公钥在 stdout（要原样给人复制），
+    /// 指纹和"已生成"这类提示在 stderr。混在一起会把指纹粘进公钥框。
+    Boxed {
+        what: String,
+        ok: bool,
+        stdout: String,
+        stderr: String,
+    },
+}
+
+/// 作业的字节进度。只有"按块流式"的动作（封装 / 开封）会填；
+/// KDF、体检这类没有中间点的作业，这里永远是 `None`。
+///
+/// 用原子而不是锁：写在工作线程、读在 UI 线程，每帧读一次，锁没必要。
+#[derive(Debug, Default)]
+pub struct JobProgress {
+    done: std::sync::atomic::AtomicU64,
+    total: std::sync::atomic::AtomicU64,
+}
+
+impl JobProgress {
+    pub fn set(&self, done: u64, total: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.done.store(done, Relaxed);
+        self.total.store(total, Relaxed);
+    }
+
+    /// 还不知道总数（或这个作业本来就没有进度）时返回 `None`。
+    #[must_use]
+    pub fn snapshot(&self) -> Option<(u64, u64)> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let total = self.total.load(Relaxed);
+        (total > 0).then(|| (self.done.load(Relaxed), total))
+    }
+}
+
+/// 一个跑在工作线程上的作业。
+///
+/// H4 之后这里等的不再是本地 KDF，而是**两个子进程**（`qzsfs` + `qzsfs-unlock`）：
+/// 干活的那个阻塞在读口令帧上，输口令的那个可能要等用户半分钟，所以照样不能占 UI 线程。
+///
+/// 取消的语义是**放弃等待**：GUI 不再关心结果，但两个子进程还在——helper 窗口会留在
+/// 屏幕上，用户关掉它，CLI 读帧拿到 EOF 后自己退出。日志里会把这话说明白。
+pub struct Job {
+    pub what: String,
+    started: Instant,
+    handle: Option<JoinHandle<JobOutcome>>,
+    /// 与工作线程共享的字节进度（见 [`JobProgress`]）。
+    progress: std::sync::Arc<JobProgress>,
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Job")
+            .field("what", &self.what)
+            .field("running", &self.handle.is_some())
+            .finish()
+    }
+}
+
+impl Job {
+    /// 起一条后台线程干活。QZSBOX 的封装/开封可能吃几百 MB，不能在 UI 线程里做。
+    pub fn spawn<F>(what: impl Into<String>, f: F) -> Self
+    where
+        F: FnOnce() -> JobOutcome + Send + 'static,
+    {
+        Self::spawn_tracked(what, move |_| f())
+    }
+
+    /// 同上，但给工作线程一个进度句柄：线程往里写，UI 每帧读。
+    ///
+    /// 句柄是**参数**而不是返回值：闭包要在同一句里拿到它，写成返回值就成了
+    /// "闭包引用一个还没绑定的名字"。
+    pub fn spawn_tracked<F>(what: impl Into<String>, f: F) -> Self
+    where
+        F: FnOnce(std::sync::Arc<JobProgress>) -> JobOutcome + Send + 'static,
+    {
+        let progress = std::sync::Arc::new(JobProgress::default());
+        let handle = {
+            let progress = std::sync::Arc::clone(&progress);
+            std::thread::spawn(move || f(progress))
+        };
+        let mut job = Self::new(what, handle);
+        job.progress = progress;
+        job
+    }
+
+    /// 当前进度；没有中间点的作业返回 `None`。
+    #[must_use]
+    pub fn snapshot(&self) -> Option<(u64, u64)> {
+        self.progress.snapshot()
+    }
+
+    fn new(what: impl Into<String>, handle: JoinHandle<JobOutcome>) -> Self {
+        Self {
+            what: what.into(),
+            started: Instant::now(),
+            handle: Some(handle),
+            progress: std::sync::Arc::new(JobProgress::default()),
+        }
+    }
+
+    /// 已经跑了多久（秒），给界面上的计时用。
+    #[must_use]
+    pub fn elapsed_secs(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+
+    /// 跑完就交出结果；还在跑返回 `None`。
+    pub fn poll(&mut self) -> Option<Result<JobOutcome, String>> {
+        if !self.handle.as_ref()?.is_finished() {
+            return None;
+        }
+        let handle = self.handle.take()?;
+        Some(handle.join().map_err(|_| "工作线程崩溃".to_string()))
+    }
+}
+
+/// 只读明文头。不碰 KDF、不碰子进程，几毫秒的事。
+#[must_use]
+pub fn spawn_open(path: PathBuf) -> Job {
+    let what = format!("打开 {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || JobOutcome::Opened(VolumeView::open(path))),
+    )
+}
+
+/// 解锁：`qzsfs info --porcelain` + `qzsfs-unlock`。GUI 全程不碰口令字节。
+#[must_use]
+pub fn spawn_unlock(idx: usize, path: PathBuf, tools: Tools) -> Job {
+    let what = format!("解锁 {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec![
+                "info".to_string(),
+                path.display().to_string(),
+                "--porcelain".to_string(),
+            ];
+            let res = (|| -> Result<VolumeView, String> {
+                let hs = handshake::run(&tools, &args).map_err(|e| format!("起不了子进程：{e}"))?;
+                if !hs.is_ok() {
+                    return Err(hs.summary());
+                }
+                let mut view = VolumeView::open(&path)?;
+                view.apply_info(&hs.cli_stdout)?;
+                Ok(view)
+            })();
+            JobOutcome::Unlocked(idx, res)
+        }),
+    )
+}
+
+/// 改口令：`qzsfs passwd`。旧口令与新口令都由 `qzsfs-unlock --frames 2` 从同一个
+/// fd 写进来，GUI 依旧一个字节都不碰。
+#[must_use]
+pub fn spawn_passwd(idx: usize, path: PathBuf, tools: Tools) -> Job {
+    let what = format!("改口令 {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec!["passwd".to_string(), path.display().to_string()];
+            let res = (|| -> Result<(), String> {
+                let hs = handshake::run_passwd(&tools, &args)
+                    .map_err(|e| format!("起不了子进程：{e}"))?;
+                if hs.is_ok() {
+                    Ok(())
+                } else {
+                    Err(hs.summary())
+                }
+            })();
+            JobOutcome::Passwd(idx, res)
+        }),
+    )
+}
+
+/// 体检：`qzsfs fsck --porcelain`。退出码 6 表示"有问题但报告完整"，照样解析。
+#[must_use]
+pub fn spawn_fsck(idx: usize, path: PathBuf, tools: Tools) -> Job {
+    let what = format!("体检 {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec![
+                "fsck".to_string(),
+                path.display().to_string(),
+                "--porcelain".to_string(),
+            ];
+            let res = (|| -> Result<FsckView, String> {
+                let hs = handshake::run(&tools, &args).map_err(|e| format!("起不了子进程：{e}"))?;
+                if !matches!(hs.cli_code, Some(0) | Some(6)) {
+                    return Err(hs.summary());
+                }
+                parse_fsck(&hs.cli_stdout)
+            })();
+            JobOutcome::Fscked(idx, res)
+        }),
+    )
+}
+
+/// 建卷：`qzsfs create` + `qzsfs-unlock`。口令由 helper 窗口输，GUI 只递句柄。
+#[must_use]
+pub fn spawn_create(plan: CreatePlan, tools: Tools) -> Job {
+    let cli = plan.action().cli();
+    let what = format!("建卷 {}", plan.path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec![
+                "create".to_string(),
+                plan.path.display().to_string(),
+                "--size".to_string(),
+                plan.size_text.clone(),
+                "--label".to_string(),
+                plan.label.clone(),
+            ];
+            let res = (|| -> Result<VolumeView, String> {
+                let hs = handshake::run(&tools, &args).map_err(|e| format!("起不了子进程：{e}"))?;
+                if !hs.is_ok() {
+                    return Err(hs.summary());
+                }
+                VolumeView::open(&plan.path)
+            })();
+            JobOutcome::Created { cli, res }
+        }),
+    )
+}
+
+/// 一次**挂载会话**：和 [`Job`] 不同，它不是"跑完就完"，而是可能活几小时。
+///
+/// 生命周期：起一对子进程（`qzsfs mount` + `qzsfs-unlock`）→ 等后端把 socket 建出来
+/// → 连上去看它 → 用户点卸载/取消 → 后端退出、会话文件消失。
+///
+/// 口令依旧不过 GUI 的手：`qzsfs-unlock` 直接写给 `qzsfs mount` 的 fd 0。
+pub struct MountJob {
+    pub session: String,
+    pub dir: PathBuf,
+    pub socket: PathBuf,
+    pub image: PathBuf,
+    pub mountpoint: PathBuf,
+    pub rw: bool,
+    started: Instant,
+    cli: std::process::Child,
+    helper: Option<std::process::Child>,
+    attach: Option<Attach>,
+    pub stat: Option<qzsfs_control::Stat>,
+    pub progress: Option<(String, u64, u64)>,
+    pub last_err: Option<String>,
+    /// 后端退出码。`None` 表示还活着。
+    pub exit: Option<i32>,
+}
+
+impl std::fmt::Debug for MountJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MountJob")
+            .field("session", &self.session)
+            .field("mountpoint", &self.mountpoint)
+            .field("attached", &self.attach.is_some())
+            .field("exit", &self.exit)
+            .finish()
+    }
+}
+
+impl MountJob {
+    /// 起挂载。`--control` 与 `--session-id` 由这里给，GUI 才知道该连哪个 socket。
+    pub fn start(
+        image: PathBuf,
+        mountpoint: PathBuf,
+        rw: bool,
+        tools: &Tools,
+    ) -> Result<Self, String> {
+        let dir = qzsfs_control::session_dir();
+        let session = format!("gui-{}-{}", std::process::id(), qzsfs_control::now_secs());
+        let socket = dir.join(format!("{session}.sock"));
+        let mut args = vec![
+            "mount".to_string(),
+            image.display().to_string(),
+            mountpoint.display().to_string(),
+            format!("--control={}", dir.display()),
+            format!("--session-id={session}"),
+        ];
+        if rw {
+            args.push("--rw".to_string());
+        }
+        let spawned = handshake::spawn(tools, &args).map_err(|e| format!("起不了挂载进程：{e}"))?;
+        Ok(Self {
+            session,
+            dir,
+            socket,
+            image,
+            mountpoint,
+            rw,
+            started: Instant::now(),
+            cli: spawned.cli,
+            helper: Some(spawned.helper),
+            attach: None,
+            stat: None,
+            progress: None,
+            last_err: None,
+            exit: None,
+        })
+    }
+
+    #[must_use]
+    pub fn elapsed_secs(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+
+    #[must_use]
+    pub fn mounted(&self) -> bool {
+        self.stat.as_ref().is_some_and(|s| s.mounted)
+    }
+
+    #[must_use]
+    pub fn phase(&self) -> &'static str {
+        match (self.exit, self.attach.is_some(), self.mounted()) {
+            (Some(_), _, _) => "已结束",
+            (None, false, _) => "开卷中",
+            (None, true, true) => "已挂载",
+            (None, true, false) => "已就绪（未挂载）",
+        }
+    }
+
+    /// 收一条快照/进度/错误。UI 每帧调一次；内部自己节流（socket 出现才连）。
+    pub fn poll(&mut self) {
+        // 1) 后端要跑完 KDF 才会建 socket；在那之前"连不上"是正常的，不是错误。
+        if self.attach.is_none() && self.exit.is_none() && self.socket.exists() {
+            match Attach::connect(&qzsfs_control::SessionInfo {
+                protocol: qzsfs_control::PROTOCOL,
+                session: self.session.clone(),
+                image: self.image.display().to_string(),
+                mountpoint: self.mountpoint.display().to_string(),
+                rw: self.rw,
+                pid: self.cli.id(),
+                socket: self.socket.display().to_string(),
+                started_at: qzsfs_control::now_secs(),
+            }) {
+                Ok(a) => {
+                    // 刚连上就要一份现状：Ready 之外第一帧要是 stat。
+                    let _ = a.send(qzsfs_control::Command::Stat);
+                    self.attach = Some(a);
+                }
+                Err(e) => self.last_err = Some(format!("连控制通道失败：{e}")),
+            }
+        }
+        // 2) 取事件
+        if let Some(a) = self.attach.as_mut() {
+            for ev in a.drain() {
+                match ev {
+                    qzsfs_control::Event::Ready { session, .. } => {
+                        self.last_err = None;
+                        if session != self.session {
+                            self.last_err = Some(format!("连错了会话：{session}"));
+                        }
+                    }
+                    qzsfs_control::Event::Stat { stat } => self.stat = Some(stat),
+                    qzsfs_control::Event::Progress { op, done, total } => {
+                        self.progress = Some((op, done, total));
+                    }
+                    qzsfs_control::Event::Error { code, msg } => {
+                        self.last_err = Some(format!("{msg}（{code}）"));
+                    }
+                    qzsfs_control::Event::Bye { .. } => {}
+                }
+            }
+        }
+        // 3) 子进程退了没有
+        if self.exit.is_none()
+            && let Ok(Some(status)) = self.cli.try_wait()
+        {
+            self.exit = Some(status.code().unwrap_or(-1));
+        }
+        // 4) helper 无辜躺在那儿（用户没关窗就解锁完了？）——收掉它，别留僵尸
+        if let Some(h) = self.helper.as_mut()
+            && matches!(h.try_wait(), Ok(Some(_)))
+        {
+            self.helper = None;
+        }
+    }
+
+    /// 请后端优雅退出（会先断内核，再清 journal）。
+    pub fn request_unmount(&mut self) -> bool {
+        self.attach
+            .as_ref()
+            .is_some_and(|a| a.send(qzsfs_control::Command::Unmount))
+    }
+
+    /// 取消：让后端放弃当前长操作并退出。
+    pub fn request_cancel(&mut self) -> bool {
+        self.attach.as_ref().is_some_and(|a| {
+            a.send(qzsfs_control::Command::Cancel {
+                reason: Some("GUI 取消".to_string()),
+            })
+        })
+    }
+
+    /// 最后手段：控制通道没起来（KDF 中途取消）时直接结束子进程。
+    pub fn kill(&mut self) {
+        let _ = self.cli.kill();
+        if let Some(mut h) = self.helper.take() {
+            let _ = h.kill();
+        }
+    }
+}

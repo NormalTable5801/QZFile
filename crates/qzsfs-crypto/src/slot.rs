@@ -100,6 +100,21 @@ pub fn seal_slot(
     Ok(slot)
 }
 
+/// 读出槽里的 KDF 参数（**不解锁**、不碰口令）。
+///
+/// `doctor` 用它回答"这个卷用的是哪套 Argon2id 参数"；参数被改坏的槽在这里就报结构错，
+/// 不用等 Argon2 跑完 256 MiB 才发现。
+pub fn slot_params(slot: &[u8; SLOT_LEN]) -> Result<SlotParams, QsError> {
+    if slot[OFF_TYPE] != 0 || slot[OFF_KDF] != 0 {
+        return Err(QsError::Format);
+    }
+    Ok(SlotParams {
+        m_cost: read_u32(slot, OFF_M_COST),
+        t_cost: read_u32(slot, OFF_T_COST),
+        p_cost: read_u32(slot, OFF_P_COST),
+    })
+}
+
 /// 用口令打开一个槽，拿回 DEK。口令错、槽被改、参数被改，一律 [`QsError::Unlock`]。
 pub fn open_slot(slot: &[u8; SLOT_LEN], password: &[u8]) -> Result<Key, QsError> {
     if slot[OFF_TYPE] != 0 {

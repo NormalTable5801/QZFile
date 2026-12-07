@@ -13,6 +13,8 @@
 #![cfg(unix)]
 #![deny(unsafe_code)]
 
+pub mod control;
+
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
