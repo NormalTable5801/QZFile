@@ -97,6 +97,70 @@ fn mount_git_worktree() {
 }
 
 #[test]
+#[ignore = "1 GiB 写入约 5 分钟；手动跑，见文件头"]
+fn mount_one_gib_file() {
+    // W2 的完整版：1 GiB 顺序写 + 分块读回校验。卷要 1.5 GiB 才装得下。
+    let _guard = MOUNT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let image = scratch("one-gib");
+    let spec = ImageSpec {
+        total_blocks: 393_216, // 1.5 GiB
+        ..ImageSpec::empty_64mib()
+    };
+    build(&image, &spec).unwrap();
+
+    let drive = free_drive();
+    let host = qzsfs_winfsp::mount(&image, &spec.passphrase, drive.as_ref(), false)
+        .unwrap_or_else(|e| panic!("挂载 {drive} 失败: {e}"));
+    let root = PathBuf::from(format!("{drive}\\"));
+
+    const BLOCK: usize = 1 << 20; // 1 MiB 一块
+    const BLOCKS: usize = 1024; // 1 GiB
+    let t0 = std::time::Instant::now();
+    {
+        use std::io::Write as _;
+        let file = std::fs::File::create(root.join("big1g.bin")).unwrap();
+        let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
+        let mut buf = vec![0u8; BLOCK];
+        for i in 0..BLOCKS {
+            buf.fill((i % 251) as u8);
+            out.write_all(&buf).unwrap();
+        }
+        out.flush().unwrap();
+    }
+    eprintln!("写 1 GiB: {:?}", t0.elapsed());
+
+    let t1 = std::time::Instant::now();
+    {
+        use std::io::Read as _;
+        let mut file = std::fs::File::open(root.join("big1g.bin")).unwrap();
+        let mut buf = vec![0u8; BLOCK];
+        for i in 0..BLOCKS {
+            file.read_exact(&mut buf).unwrap();
+            assert!(
+                buf.iter().all(|b| *b == (i % 251) as u8),
+                "第 {i} MiB 内容不对"
+            );
+        }
+    }
+    eprintln!("读 1 GiB: {:?}", t1.elapsed());
+    assert_eq!(
+        std::fs::metadata(root.join("big1g.bin")).unwrap().len(),
+        1 << 30,
+        "文件长度必须是 1 GiB"
+    );
+
+    std::fs::remove_file(root.join("big1g.bin")).unwrap();
+    drop(host);
+    let mut vol = Volume::open(&image, &spec.passphrase).unwrap();
+    let report = vol.fsck().unwrap();
+    assert!(
+        report.is_clean(),
+        "1 GiB 用例卸载后 fsck 必须干净: {report:?}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
 fn wrong_passphrase_never_mounts() {
     // W10：错口令必须在开卷阶段失败，不能挂出盘符。
     let image = scratch("badpass");

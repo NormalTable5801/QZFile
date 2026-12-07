@@ -72,6 +72,15 @@ crates/                   # 15 个 crate，按 QZSFS §9 / QZSBOX §9 划分（�
 .github/workflows/ci.yml  # 两平台空跑：ubuntu-22.04 + windows-2022
 ```
 
-## 公开范围
+## 公开范围与许可
 
-实现代码暂不公开，暂无发行计划。格式 SPEC 与测试向量可按 QZSBOX §1 对外发布，用于审计与互操作——**公开规范不等于开源实现**。
+**本项目仅个人学习与自用：不对外分发、不公开源码、不发布任何二进制**（不发 zip / MSI / PKGBUILD / deb / 安装包）。
+实现代码暂不公开；格式 SPEC 与测试向量可按 QZSBOX §1 对外发布，用于审计与互操作——**公开规范不等于开源实现**。
+
+将来若要开源，再单独讨论；届时 GPL-3.0 依赖（`winfsp` / `winfsp-sys`）本就兼容，补 LICENSE 与第三方许可声明即可。
+在此之前唯一要守的：**不发二进制、不上架、不随包分发**。
+
+Windows 侧的许可结构（两层，别混）：
+
+- 对 **WinFsp 本体**是间接调用——只在运行时 delay-load 它提供的 DLL，不链接、不随包分发；本体 GPLv3 + FLOSS 例外不传染本项目代码；
+- **`winfsp` / `winfsp-sys` 两个 Rust 绑定是 GPL-3.0**，静态链进 Windows 产物。因此"只在 Windows 上间接调用 WinFsp"并不等于绕开 GPL——只是不发布，就不需要处理。细节见 `docs/WINFSP.md` §6。

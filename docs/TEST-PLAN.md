@@ -233,7 +233,7 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 4. **fuzz 未建**：阶段 3 起建 harness，M0 不阻塞。
 5. **Windows 挂载只剩两条没验**：W4（VS Code 保存）与 W2 的 1 GiB 大文件；其余 8 条已自动化通过，见 `docs/WINFSP.md` §5。
 6. **`scripts/crash-smoke.ps1` 未实跑**：同一条环境限制，本文 §5 记 ⬜，不能当已完成。
-7. **`winfsp` / `winfsp-sys` 的 GPL-3.0 例外待拍板**：`deny.toml` 已登记例外并写明代价，Windows 二进制对外分发前必须有人确认（换 crate 还是接受 GPL）。
+7. ~~**`winfsp` / `winfsp-sys` 的 GPL-3.0 例外待拍板**~~ **已定（2026-12-06），不再是欠账**：项目仅个人学习与自用，不对外分发、不发布二进制，因此例外长期接受；将来开源时 GPL-3.0 本就兼容。见 `docs/WINFSP.md` §6 与 `deny.toml`。
 8. **Windows 写吞吐偏低**：release 3.7 MiB/s（Linux 26 MiB/s），差在每事务的 `FlushFileBuffers`，group commit / 并行加密未做。
 
 ---

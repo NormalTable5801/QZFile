@@ -171,17 +171,28 @@ cargo test --release -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 
 ---
 
-## 6. 许可（必须知道）
+## 6. 许可（已定，不是待议项）
 
-`winfsp` 与 `winfsp-sys` 两个 crate 都是 **GPL-3.0**。`deny.toml` 里开了
-`licenses.exceptions`，理由与代价写在那个文件的注释里，摘要：
+先把两层关系分开，容易混的正是这里：
 
-- 只影响 Windows 产物；
-- **Windows 二进制对外分发就整体按 GPL-3.0 走**；
-- 项目现在 `publish = false`，可以接受；
-- 要闭源分发就得换掉这两个 crate，**这是待拍板决策**，别当成已定结论。
+```text
+qzsfs-core ──► winfsp crate（GPL-3.0，静态链进我们的 .exe）
+                    │  运行期 delay-load
+                    ▼
+              WinFsp DLL（GPLv3 + FLOSS 例外，由用户自己装的 WinFsp 提供）
+```
 
-WinFsp 本体（DLL）仍是 GPLv3 + FLOSS 例外，动态链接不传染，与上面是两件事。
+- **对 WinFsp 本体是间接调用**：我们不链接它、不随包分发它的二进制，只在运行时经
+  `winfsp_link_delayload()` 解析 DLL；WinFsp 的 FLOSS 例外覆盖"非自由软件通过文档化接口使用它"，不传染本项目代码。
+- **但 `winfsp` / `winfsp-sys` 两个 Rust 绑定是货真价实的 GPL-3.0**，静态链进 Windows 产物。
+  间接调用解决的是上面那一层，**不改变这一层的传染性**——真要对外发二进制，整个 exe 就按 GPL-3.0 走。
+
+**结论（2026-12-06 定）**：本项目定位是**个人学习与自用**，不对外分发、不公开源码、不发布任何二进制。
+因此这条 GPL-3.0 例外**长期接受**，不换 crate、不自写 FFI；项目里不存在"闭源分发"路径，也就没有触发传染的场景。
+将来若要开源，GPL-3.0 本就兼容，补一份 LICENSE 与第三方许可声明即可。
+
+`deny.toml` 里保留两条 `licenses.exceptions`（`winfsp` / `winfsp-sys`），注释与本节同口径。
+在此之前的唯一约束：**不发二进制、不上架、不随包分发**（含 WinFsp MSI 也不随包分发）。
 
 ---
 
