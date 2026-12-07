@@ -25,3 +25,9 @@ eframe = { version = "0.38", default-features = false, features = [
     "x11",
     "wayland",
 ] }
+
+# H2（仅 Windows）：让口令窗口从截图 / 录屏里消失。
+# `raw-window-handle` 与 eframe 同一个 0.6，只用来把 `Frame` 的 HWND 取出来。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"

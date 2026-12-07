@@ -356,8 +356,43 @@ fn password_field(
     submit_by_enter
 }
 
+/// H2 只在本进程的第一个窗口上试一次：`Once` 让重复帧不再碰系统调用。
+#[cfg(windows)]
+static DENY_CAPTURE: std::sync::Once = std::sync::Once::new();
+
+/// H2：让本窗口对截图 / 录屏隐形（`WDA_EXCLUDEFROMCAPTURE`，Win10 2004+）。
+///
+/// Linux 没有等价能力（X11 抓屏无法被单个窗口拒绝、Wayland 有 portal 但拦不住
+/// 合成器自己录），所以那条路只靠"口令框不回显、窗口不写日志"，见 docs/THREAT-MODEL.md。
+///
+/// 失败不致命：加固不是正确性——口令仍然只写给管道，本窗口从头到尾没显示过它。
+#[cfg(windows)]
+fn deny_capture(frame: &eframe::Frame) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+    };
+
+    let hwnd = match frame.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(w)) => w.hwnd.get() as *mut core::ffi::c_void,
+        _ => {
+            eprintln!("H2：拿不到窗口句柄，跳过防截屏");
+            return;
+        }
+    };
+    // 这个 API 没有安全封装（windows-sys 是纯 FFI 绑定）。
+    #[allow(unsafe_code)]
+    let ok = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    if ok == 0 {
+        eprintln!("H2：SetWindowDisplayAffinity 失败（旧系统或缺权限？），窗口仍可被截屏");
+    }
+}
+
 impl eframe::App for UnlockApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // H2：只试一次，失败也不拦着用户输口令（防截屏是加固，不是正确性）。
+        #[cfg(windows)]
+        DENY_CAPTURE.call_once(|| deny_capture(frame));
         if self.outcome.is_some() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;

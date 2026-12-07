@@ -2549,6 +2549,8 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "qzsfs-format",
+ "raw-window-handle",
+ "windows-sys 0.59.0",
  "zeroize",
 ]
 
