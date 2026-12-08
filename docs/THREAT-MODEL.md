@@ -93,6 +93,9 @@ UI 不属于安全边界——安全边界是 `qzsfs-core` + `qzsfs mount` 进�
 | Journal | 无 | 记录即密文块 |
 | Lease 块 | 无（位置固定） | 不额外泄露主机信息 |
 | 胶囊 | 8 B 收件人指纹、近似大小与块数 | 指纹是 v1 唯一可带外核对的东西 |
+| 平台差异：截屏保护 | Windows 只挡口令小窗（`WDA_EXCLUDEFROMCAPTURE`），其它窗口照常截；Linux 一律不挡（H2 只在 Windows 成立） | 用户态拿不到系统级防截屏；Windows 的遮挡是"顺手"，不是承诺 |
+| 平台差异：进程内存 dump | Linux 恒 `PR_SET_DUMPABLE=0`（`deny_dump()` 报 `Applied`）；Windows 只能收紧进程对象 DACL（报 `Mitigated`），同用户的管理员 / `SeDebugPrivilege` 仍可 dump | 两个平台各报各的状态，不拿 Windows 的 `Mitigated` 冒充 `Applied`（F2/F5） |
+| 平台差异：文件名 | 只收 UTF-8：Linux 侧非 UTF-8 名字在 FUSE 适配层直接 `EINVAL`，Windows 侧 UTF-16 转过来源头就是合法 Unicode | 名字域两端一致，代价是 Linux 上比 ext4 窄；这是有意的，不扩宽 |
 
 ---
 
@@ -137,7 +140,7 @@ T13 / T14 这两行的价值在于：**它们是"不做什么"的证明**。任�
 1. **QZSBOX 无签名**：冒名投递、通道替换、旧文件重放、公钥被换、事后否认，五个场景全部不防（§7）。
 2. **QZSFS 抗回滚只在本机**：删掉 `%LOCALAPPDATA%\qzsfs\<uuid>.json` 或换台机器就绕过，不提供跨机 / 硬件级保证。
 3. **无侧信道防护**：功耗、缓存计时、访问模式一律不防。
-4. **Windows 上的截图保护只覆盖口令小窗**（`WDA_EXCLUDEFROMCAPTURE`）；**Linux 无截图保护**，系统级 dump 也无法完全禁止（UI H2 / H3）。
+4. **截图与 dump 的保护在两端不对等**：Windows 上的截图保护只覆盖口令小窗（`WDA_EXCLUDEFROMCAPTURE`）；Linux 完全无截图保护。进程 dump 上，Linux 是硬关（`PR_SET_DUMPABLE=0`，`qzsfs-device` 报 `Applied`），Windows 只是收紧进程对象 DACL（报 `Mitigated`，同用户管理员仍可 dump）。**两份状态分开报，不许合并成"已加固"**（UI H2 / H3，`qzsfs doctor` 的 `[加固]` 段）。
 5. **字节锁是唯一非等价点**：Windows 内核拒绝违规并发写，Linux 放行（QZSFS §7.4.4）。
 6. **实现远落后于设计**：§4 的 15 条里只有 T3 / T4 有代码；其余全是"格式已定、代码未写"。当前最大的真实风险不是设计缺口，是**进度**。
 

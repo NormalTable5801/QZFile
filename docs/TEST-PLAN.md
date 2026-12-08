@@ -175,12 +175,14 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 | 项 | 判据 | 在哪 |
 |---|---|---|
 | 自研语义用例 | 120 条全过 | 两端各跑 |
-| `pjdfstest` | ≥90% 通过 | Linux（FUSE 挂载点） |
+| `pjdfstest` | ≥90% 通过（非 UTF-8 名字的用例已知不适用，见下） | Linux（FUSE 挂载点） |
 | 10 万文件卷 | `ls` / `cat` / `readdir` 正确；密文序 | Linux |
 | Explorer 复制 1 GiB | 不卡死、无残留 | Windows |
 | 两端结果比对 | 规范化后 `diff` 为空 | 两端 |
 
 `EBUSY`、大小写、时间戳这三类差异最容易让"一端过、一端不过"，判据必须写在用例里，不能靠人记（双系统开发 §6）。
+
+**非 UTF-8 名字：已知不适用，别算进分母。** 名字域两端统一为 UTF-8（`docs/THREAT-MODEL.md` §3 已登记）。Linux 侧 `qzsfs-fuse` 在 `lookup`、`create`、`mkdir`、`unlink`、`rmdir`、`rename`、`link`、`symlink` 八处用 `OsStr::to_str()` 挡非 UTF-8 名字并返回 `EINVAL`（`crates/qzsfs-fuse/src/lib.rs`，首个是 `lookup` 的 `reply.error(libc::EINVAL)`）；Windows 侧名字本来来自 UTF-16，天然合法。所以 `pjdfstest` 里造非 UTF-8 文件名的用例应记为"不适用"，从 90% 的分母里剔除，**并写明剔了哪几条**。不许为了让分数好看去放宽名字域——那会让同一份镜像在两个系统上解出不同的名字集合。
 
 ---
 
