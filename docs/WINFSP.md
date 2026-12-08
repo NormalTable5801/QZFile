@@ -213,6 +213,32 @@ code Q:\
 **失败先看三处**：`Q:` 被占用（换 `R:`）、`WINFSP_ROOT` 指错（进程起不来、没有盘符）、
 卷太小（写满返回 `STATUS_DISK_FULL`）。
 
+### 5.2 第一次真点 W4 撞出来的三个坑（都已修）
+
+这三个都不是"环境不对"，是代码或文档的账；写下来是因为它们的**表象都会骗人**。
+
+1. **`--passphrase-file` 在 Windows 后端不被识别**（2026-12-08）。CLI 把
+   `--passphrase-file D:\...\pass.txt` 原样转发，后端不认识这个开关，就把它当成了
+   **第三个位置参数（临时口令）**——于是拿"文件路径"这串字去开卷，认证失败，
+   而 `MountError::Auth` 映射成 `STATUS_ACCESS_DENIED`。现象：
+   `挂载失败: NTRESULT (NTSTATUS(-1073741790))`，看着像权限问题，其实是口令错了。
+   修法：后端支持 `--passphrase-file 文件` / `--passphrase-file=文件`；并且
+   **未知的 `-` / `--` 参数一律拒绝**（拼错的开关不许再变成口令）。5 条解析测试钉住。
+2. **时间戳单位换算错了**（同一天）。core 的 `atime/mtime/ctime/crtime` 本来就是
+   FILETIME（100 ns since 1601），后端又按"Unix 秒"乘了一次 `1e7`，饱和成
+   `u64::MAX`。现象：`Test-Path Q:\sub` 报 `Not a valid Win32 FileTime`，
+   资源管理器/VS Code 读时间戳同样会炸。修法：原样搬，不再换算（反向的
+   `set_basic_info` 同样直传）；单测钉住"FILETIME 进 = FILETIME 出"。
+3. **WinFsp 的 DLL 不在 PATH 上时，进程直接死**。`winfsp-x64.dll` 是 delay-load，
+   缺了会在第一次调用时以 `0xC06D007E` 退出，Rust 侧一句话都印不出来（看起来像
+   "挂载后秘制崩溃"）。现在挂载前先找一遍（exe 同目录、PATH、两个默认安装目录），
+   找不到就打印"该把哪个目录加进 PATH"。**§5.1 里那行 `$env:PATH += ...` 不是可选的**，
+   而且只对当前终端有效；想一劳永逸就写进用户环境变量。
+
+实测（2026-12-08，本机）：`qzsfs mount ... --passphrase-file` → `Q:` 出现 →
+写 `hello.txt`（中文两行）读回一致 → `mkdir Q:\sub` → `Get-Item` 时间正常
+（`2026-12-08 17:09:18`）→ `qzsfs unmount Q:` 收尾 → `fsck` 0 问题。
+
 ---
 
 ## 6. 许可（已定，不是待议项）

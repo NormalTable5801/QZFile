@@ -257,14 +257,11 @@ fn split_path(path: &str) -> Option<(String, String)> {
     }
 }
 
-fn unix_to_filetime(secs: u64) -> u64 {
-    secs.saturating_add(11_644_473_600)
-        .saturating_mul(10_000_000)
-}
-
-fn filetime_to_unix(ft: u64) -> u64 {
-    (ft / 10_000_000).saturating_sub(11_644_473_600)
-}
+// 时间不换算：core 的 inode 里 `atime/mtime/ctime/crtime` 本来就是
+// **100 ns since 1601**（与 Windows `FILETIME` 同一把尺），直接搬进 `FileInfo`
+// 就是对的。这里曾经按"Unix 秒"再换算一次，结果是秒数被当成 FILETIME 再乘 1e7，
+// 饱和成 u64::MAX——`Test-Path`、资源管理器、VS Code 都会报
+// "Not a valid Win32 FileTime"。FUSE 侧的 `filetime()` 走的是反方向，没这个问题。
 
 fn attributes(node: &Inode) -> u32 {
     if node.is_dir() {
@@ -279,10 +276,10 @@ fn fill_file_info(info: &mut FileInfo, node: &Inode, ino: u64) {
     info.reparse_tag = 0;
     info.file_size = node.size;
     info.allocation_size = node.blocks.saturating_mul(BLOCK_SIZE).div_ceil(4096) * 4096;
-    info.creation_time = unix_to_filetime(node.crtime);
-    info.last_access_time = unix_to_filetime(node.atime);
-    info.last_write_time = unix_to_filetime(node.mtime);
-    info.change_time = unix_to_filetime(node.ctime);
+    info.creation_time = node.crtime;
+    info.last_access_time = node.atime;
+    info.last_write_time = node.mtime;
+    info.change_time = node.ctime;
     info.index_number = ino + 1;
     info.hard_links = u32::from(node.nlink);
     info.ea_size = 0;
@@ -555,8 +552,9 @@ impl FileSystemContext for QzWinFs {
         // core 只存 atime/mtime；创建时间（creation_time）没有对应字段，忽略。
         let _ = creation_time;
         let mut vol = self.lock();
-        let atime = (last_access_time != 0).then(|| filetime_to_unix(last_access_time));
-        let mtime = (last_write_time != 0).then(|| filetime_to_unix(last_write_time));
+        // 传进来的就是 FILETIME，与 core 同一单位，别再"换回 Unix 秒"。
+        let atime = (last_access_time != 0).then_some(last_access_time);
+        let mtime = (last_write_time != 0).then_some(last_write_time);
         vol.utimes(context.ino, atime, mtime).map_err(map_err)?;
         let node = vol.read_inode(context.ino).map_err(map_err)?;
         fill_file_info(file_info, &node, context.ino);
@@ -753,12 +751,39 @@ mod tests {
         assert_eq!(split_path("/"), None);
     }
 
+    /// core 的 inode 时间就是 FILETIME，`fill_file_info` 必须原样搬。
+    ///
+    /// 这条钉的是 W4 里撞出来的 bug：之前按"Unix 秒"又换算一次，
+    /// 秒数被当 FILETIME 乘 1e7 后饱和成 `u64::MAX`，`Test-Path` / 资源管理器
+    /// 直接报 "Not a valid Win32 FileTime"。
     #[test]
-    fn filetime_roundtrip() {
-        let t = 1_700_000_000u64;
-        assert_eq!(filetime_to_unix(unix_to_filetime(t)), t);
-        // 1970-01-01 的 FILETIME 基准
-        assert_eq!(unix_to_filetime(0) / 10_000_000, 11_644_473_600);
+    fn file_times_pass_through_without_conversion() {
+        let node = Inode {
+            mode: 0o10_0644,
+            nlink: 1,
+            uid: 0,
+            gid: 0,
+            size: 0,
+            blocks: 0,
+            atime: 134_000_000_000_000_000,
+            mtime: 134_000_000_100_000_000,
+            ctime: 134_000_000_200_000_000,
+            crtime: 134_000_000_300_000_000,
+            flags: 0,
+            generation: 0,
+            inline_extents: Vec::new(),
+            extent_root: 0,
+            symlink_inline: [0; 60],
+        };
+        let mut info = FileInfo::default();
+        fill_file_info(&mut info, &node, 0);
+        assert_eq!(info.last_access_time, node.atime);
+        assert_eq!(info.last_write_time, node.mtime);
+        assert_eq!(info.change_time, node.ctime);
+        assert_eq!(info.creation_time, node.crtime);
+        // 9999-12-31 的 FILETIME 上限：超过它 .NET 会判成非法
+        const MAX_FILETIME: u64 = 2_650_467_743_999_999_999;
+        assert!(info.last_write_time <= MAX_FILETIME);
     }
 
     #[test]
