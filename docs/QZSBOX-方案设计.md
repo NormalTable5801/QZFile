@@ -445,7 +445,8 @@ qzsbox/
 │  │                    #   Ed25519 留给 v2，但依赖版本现在锁进 Cargo.lock
 │  ├─ qzsbox-core/      # seal / open / inspect 流式状态机、keyring、bech32
 │  ├─ qzsbox-cli/       # qzsbox 可执行（无网络、无后台、单文件）
-│  └─ qzsbox-tests/     # 属性测试、篡改矩阵、fuzz 种子、跨平台 golden 胶囊
+│  │                    # 属性测试、篡改矩阵、fuzz 种子、golden 胶囊落在各 crate 的 tests/ 下
+│  │                    # （原 qzsbox-tests 空壳已删，2026-12-08）
 └─ docs/
    ├─ SPEC.md           # 第 4/5 节展开为正式字节级规范（第 7.6 节另立 SIGN-V2.md）
    ├─ THREAT-MODEL.md   # 第 2.3 节 + 第 7 节全文

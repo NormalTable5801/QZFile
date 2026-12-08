@@ -43,7 +43,7 @@
 | AES-256-SIV | RFC 5297 附录 A | 文件名双 SIV | ⬜ 阶段 4 |
 | BLAKE3 | 官方 test vectors | 摘要、AAD 前缀 | ✅ 空输入摘要（`test_vectors.json` 第一条） |
 
-**纪律**：向量由 `qzsbox-tests` / `qzsfs-tests` 引用实现跑，**不复制常量到实现里**；任何一条向量改动都要能回答"从哪一版规范来的"。
+**纪律**：向量由各 crate 自己的 `tests/`（`qzsbox-crypto/tests/vectors.rs`、`qzsfs-crypto/tests/vectors.rs`）引用实现跑，**不复制常量到实现里**；任何一条向量改动都要能回答"从哪一版规范来的"。
 
 ---
 

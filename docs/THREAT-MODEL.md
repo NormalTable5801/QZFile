@@ -101,23 +101,23 @@ UI 不属于安全边界——安全边界是 `qzsfs-core` + `qzsfs mount` 进�
 
 ## 4. 威胁 → 对策 → 落点 → 验收
 
-"落点"写由哪一层保证，"状态"写现在到哪一步——**设计已定不等于代码已写**。
+"落点"写由哪一层保证，"状态"写现在到哪一步——**设计已定不等于代码已写**。状态列 2026-12-08 按代码与测试复核过一遍（此前多行停留在"阶段 3/4"的旧口径）。
 
 | # | 威胁 | 对策 | 落点 | 状态 |
 |---|---|---|---|---|
-| T1 | 单块篡改 | AEAD tag；AAD 绑块号与 `epoch` | `qzsfs-crypto` / SPEC §5 | 未实现（阶段 4） |
-| T2 | 整目录 / 整块替换 | AAD 绑位置（父 inode、块号、`epoch`） | SPEC §5 | 未实现（阶段 4） |
-| T3 | 容量被悄悄改小 | `total_blocks` 进明文头；`validate()` 先挡格式层，AAD 再挡密码学层 | `qzsfs-format` + SPEC §3 | ✅ 头层已实现 + 单测；AAD 侧待阶段 4 |
+| T1 | 单块篡改 | AEAD tag；AAD 绑 `block_id ‖ class`（**`epoch` 已移出 AAD**，理由见 `crates/qzsfs-crypto/src/block.rs:13`） | `qzsfs-crypto` / SPEC §5 | ✅ 已实现；`qzsfs-core/tests/tamper.rs::tamper_matrix` 覆盖数据/元数据/目录/inode/超级块/journal |
+| T2 | 整目录 / 整块替换 | 块 AAD 绑 `block_id ‖ class`；目录项 AAD 绑 `parent_inode ‖ dir_generation`（`dir.rs::dir_aad`） | SPEC §5 / §7 | ✅ 已实现 + `tamper_matrix` 目录块用例 |
+| T3 | 容量被悄悄改小 | `total_blocks` 进明文头；`validate()` 先挡格式层，AAD 再挡密码学层 | `qzsfs-format` + SPEC §3 | ✅ 头层与 AAD 侧均已完成；`tamper_matrix` 有超块 `total_blocks` 用例 |
 | T4 | 未知版本 / 未定义 feature / 非 0 保留位 | 一律拒绝，不猜测、不宽容读 | `qzsfs-format::validate` | ✅ 已实现 + 单测 |
-| T5 | 文件名与目录结构泄露 | AES-256-SIV + 目录块整体 AEAD | SPEC §7 | 未实现（阶段 4） |
-| T6 | 双超级块同页被一次掉电同时毁掉 | D1 选 b：A/B 各占块 0 / 块 1，不同页 | SPEC §3 | ✅ 格式已定；测试待阶段 4 |
-| T7 | 整镜像回滚到旧版本 | 本机 `epoch` / `last_seq` 记录，更旧即拒绝挂载 | SPEC §10（D7） | 未实现（阶段 6） |
-| T8 | 胶囊翻转 / 截断 / 拼接 / 换头 | XChaCha20-Poly1305；头部进 AAD | QZSBOX SPEC | 未实现（阶段 3） |
-| T9 | 伪造"带签名"的胶囊 | `capsule_type=2` 硬拒绝（退出码 6），**不得解密后忽略** | ERRORS §1 | 未实现（阶段 3，负向用例先行） |
-| T10 | 跨机双写导致结构损坏 | 单写者独占 + 5 s 心跳 lease | SPEC §10 / QZSFS §7.4.5 | 未实现（阶段 6） |
-| T11 | 口令残留在磁盘 / 交换 / dump | `zeroize`、禁 core dump、`mlock` / `SeLockMemoryPrivilege` | 各持钥进程 | 未实现（阶段 4 起） |
-| T12 | 口令进入 GUI / IME / WebView | H4 独立 `qzsfs-unlock` + H1 直通输入 + I3 依赖树审查 | UI §3.4 / §6.1 | 未实现（阶段 10） |
-| T13 | 冒名投递、替换、重放、公钥被换 | **无技术对策**；只能带外核对指纹 / 哈希（人能做的只有这一件事） | QZSBOX §7（见本文 §7） | 设计与文案已定；验收在阶段 3 |
+| T5 | 文件名与目录结构泄露 | AES-256-SIV + 目录块整体 AEAD | SPEC §7 | ✅ 已实现；`qzsfs-core/tests/no_plaintext.rs` 扫全镜像（文件名/内容/卷标一处不出现） |
+| T6 | 双超级块同页被一次掉电同时毁掉 | D1 选 b：A/B 各占块 0 / 块 1，不同页 | SPEC §3 | ✅ 格式已定；`tamper.rs::single_superblock_tamper_falls_back` 验 A 坏走 B |
+| T7 | 整镜像回滚到旧版本 | 宿主记录文件 + `last_mounted_at` / `mount_count` 单调性（`epoch` 不入 AAD） | SPEC §10（D7） | ⬜ 格式字段已定；`mount_count` / `last_mounted_at` 目前只写 0、没有比对逻辑，宿主记录文件未实现 |
+| T8 | 胶囊翻转 / 截断 / 拼接 / 换头 | XChaCha20-Poly1305；头部与末块 `final` 位进 AAD；长度在对密码学之前先拒 | QZSBOX SPEC | ✅ 已实现；`qzsbox-core/src/capsule.rs::body_bit_flip_fails_auth` + `tests/fuzz_smoke.rs` |
+| T9 | 伪造"带签名"的胶囊 | `capsule_type=2` 硬拒绝（退出码 6），**不得解密后忽略** | ERRORS §1 | ✅ 已实现；`qzsbox-cli/tests/cli.rs::inspect_rejects_signed_capsule_type`（退出码 6） |
+| T10 | 跨机双写导致结构损坏 | 单写者独占 + 5 s 心跳 lease | SPEC §10 / QZSFS §7.4.5 | ⬜ 布局里预留了租约块（`BlockClass::Lease`），holder / 心跳 / 接管未实现；`qzsfs lease` 明确报"未实现"并拒绝 |
+| T11 | 口令残留在磁盘 / 交换 / dump | `zeroize`、禁 core dump、`mlock` / `SeLockMemoryPrivilege` | 各持钥进程 | ◑ `zeroize` 与禁 dump 已落地（`qzsfs-device::deny_dump`，Linux `Applied` / Windows `Mitigated`）；`mlock` / `SeLockMemoryPrivilege` 内存页锁定未实现 |
+| T12 | 口令进入 GUI / IME / WebView | H4 独立 `qzsfs-unlock` + H1 直通输入 + I3 依赖树审查 | UI §3.4 / §6.1 | ✅ `qzsfs-unlock` 独立进程持有口令，GUI 只经管道收结论（`qzsfs-gui/src/handshake.rs`、`state.rs:89`） |
+| T13 | 冒名投递、替换、重放、公钥被换 | **无技术对策**；只能带外核对指纹 / 哈希（人能做的只有这一件事） | QZSBOX §7（见本文 §7） | 设计与文案已落地（阶段 3 完成）；v1 仍不签名，能力边界不变 |
 | T14 | 私钥被盗 | **不防**。没有第二条路 | — | 文档明示即可 |
 | T15 | 不守规矩的并发写在两端行为不同 | 不写适配代码；`info` 与文档标注唯一非等价点 | QZSFS §7.4.4 | 待 M5 实测是否有开关 |
 

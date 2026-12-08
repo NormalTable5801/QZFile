@@ -2448,10 +2448,6 @@ name = "qzsbox-format"
 version = "0.1.0"
 
 [[package]]
-name = "qzsbox-tests"
-version = "0.1.0"
-
-[[package]]
 name = "qzsfs-cli"
 version = "0.1.0"
 dependencies = [
@@ -2568,10 +2564,6 @@ dependencies = [
  "qzsfs-crypto",
  "qzsfs-format",
 ]
-
-[[package]]
-name = "qzsfs-tests"
-version = "0.1.0"
 
 [[package]]
 name = "qzsfs-unlock"

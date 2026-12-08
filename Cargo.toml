@@ -22,7 +22,6 @@ members = [
   "crates/qzsfs-winfsp",
   "crates/qzsfs-cli",
   "crates/qzsfs-mkfs",
-  "crates/qzsfs-tests",
   # GUI（默认不编，`--features gui` 才有窗口）
   "crates/qzsfs-gui",
   "crates/qzsfs-unlock",
@@ -31,7 +30,6 @@ members = [
   "crates/qzsbox-crypto",
   "crates/qzsbox-core",
   "crates/qzsbox-cli",
-  "crates/qzsbox-tests",
 ]
 
 [workspace.package]

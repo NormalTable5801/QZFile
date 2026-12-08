@@ -182,7 +182,8 @@ reserved2(60)            # 全 0；字段合计 256 B
 dir block: header{level, count, used, parent_inode, dir_generation}
 entries: key(16 B = BLAKE3(SIV(fold(name)))[0..16]) | inode(8) | name_len(1) | name_ct(变长, SIV(原名))
 ```
-- 按 `key` 排序，二分；目录超过 1 块自动分裂成 B+tree。10 万文件目录 `lookup` 仍为 O(log n)。
+- 按 `key` 排序，二分。**设计目标**：目录超过 1 块自动分裂成 B+tree，10 万文件目录 `lookup` 仍为 O(log n)。
+- **实现现状（2026-12-08 回写）**：目前是**单层多块 + extent 叶节点**，一个目录最多 255 块（≈1 MiB 目录项），`lookup` 在块链上顺序二分；`qzsfs-core/src/dir.rs:40` 遇到 `level != 0` 直接报"多级目录 B+tree 尚未实现"。所以 10 万文件是**靠拆子目录**达成的（`qzsfs-core/tests/scale.rs`：41 个目录 × 2500 文件），不是单目录 B+tree。要单目录 10 万文件，得先把分裂/内部节点补上；在那之前，这条 O(log n) 是目标不是现状。
 - 文件名用 **AES-256-SIV 确定性加密**：查找键**先做 ASCII 折叠再加密**，所以 `A` 与 `a` 命中同一条目——Strict Profile 的大小写不敏感就落在这里，创建/改名时冲突返回 `EEXIST`。
 - `name_ct` 保存**原名**的 SIV 密文用于显示，大小写原样保留；AAD = `parent_inode || dir_generation`，防止条目被搬到别的目录。
 - `readdir` 顺序为密文序（非字典序）——这是加密 FS 的固有代价，两端一致。
@@ -268,7 +269,7 @@ record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
 
 | 能力 | 实现要点 |
 |---|---|
-| `rename` 原子性 | 同目录：B+tree 单事务替换；跨目录：两目录 + 两个 inode 的链接计数同一事务提交 |
+| `rename` 原子性 | 同目录：目录重装单事务替换；跨目录：两目录 + 两个 inode 的链接计数同一事务提交 |
 | 硬链接 | `nlink` 计数；目录不允许硬链接；`generation` 防旧句柄误指新文件 |
 | 稀疏文件 | hole 不分配物理块；`SEEK_HOLE/DATA` 基于 extent 树 |
 | `O_DIRECT` | 两端一致忽略该标志（不承诺绕过缓存），IO 仍走加密层 |
@@ -367,7 +368,7 @@ WinFsp 的字节区间锁在**驱动层**强制执行，文件系统侧关不掉
 | 顺序写 | ≥ 500 MB/s | 受 journal 与 checkpoint 影响 |
 | 4K 随机读 | ≥ 20k IOPS | 块缓存命中时更高 |
 | 4K 随机写 | ≥ 10k IOPS | ordered 模式 |
-| `create`+`stat` | ≥ 15k ops/s | 目录 B+tree |
+| `create`+`stat` | ≥ 15k ops/s | 目录索引（设计 B+tree；现状单层多块，见 §4.5） |
 | 10 万文件 `readdir` | < 300 ms | |
 | 挂载 8 GiB 镜像耗时 | < 200 ms（不含解锁） | 解锁另计 ~1 s |
 
@@ -399,12 +400,14 @@ qzsfs/
 │  ├─ qzsfs-crypto/             # KDF、AEAD、SIV、HKDF、密钥槽、zeroize
 │  ├─ qzsfs-device/             # BlockDevice trait；文件镜像 / 内存 / 只读包装
 │  ├─ qzsfs-journal/            # WAL 写入、提交、重放、checkpoint
-│  ├─ qzsfs-core/               # 路径解析、inode、目录 B+tree、extent、分配器、
+│  ├─ qzsfs-core/               # 路径解析、inode、目录块（单层多块，B+tree 未实现）、extent、分配器、
 │  │                          #   块缓存、权限、锁表、statfs、fsck 引擎
 │  ├─ qzsfs-fuse/               # Linux FUSE3 后端（cfg(target_os="linux")）
 │  ├─ qzsfs-winfsp/             # Windows 后端（cfg(windows)）
 │  ├─ qzsfs-cli/                # qzsfs 可执行：create/mount/status/unmount/info/doctor/passwd/fsck/bench/recover/rekey/lease break/destroy
-│  └─ qzsfs-tests/              # 集成、属性、模糊、崩溃注入、跨平台 golden 镜像
+│  └─ qzsfs-gui/ · qzsfs-unlock/  # eframe 前端 + 独立口令进程（`--features gui` 才编窗口）
+│                                # 集成/属性/模糊/崩溃注入用例落在各 crate 的 tests/ 下
+│                                # （原 qzsfs-tests 空壳已删，2026-12-08）
 ├─ docs/
 │  ├─ SPEC.md                 # 字节级格式规范（本文第 4 节展开为正式规范）
 │  ├─ THREAT-MODEL.md
