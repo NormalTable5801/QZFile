@@ -14,6 +14,10 @@
 //! - `4` 写管道失败（`EPIPE` 之类）
 //! - `1` 参数错误
 
+// 平台范围：Windows / Linux。第三种目标在这里红，而不是走 Windows 分支的语义。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 use std::io::{Read, Write};
 
 // 用 eframe 再导出的 egui，保证和窗口框架同一版本（不额外声明 egui 依赖）。
@@ -93,7 +97,7 @@ fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
         qzsfs_format::pass_frame::write_frame(&mut f, pass).map_err(|e| e.to_string())?;
         f.flush().map_err(|e| e.to_string())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
         let _ = pass;
         Err(format!(

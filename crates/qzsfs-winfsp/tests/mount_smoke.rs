@@ -4,8 +4,13 @@
 //!
 //! ```text
 //! set WINFSP_ROOT=D:\Program Files (x86)\WinFsp
+//! set PATH=%PATH%;D:\Program Files (x86)\WinFsp\bin
 //! cargo test -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 //! ```
+//!
+//! `PATH` 那一行不能省：`winfsp-x64.dll` 是延迟加载的，缺了它进程会在第一次
+//! `mount()` 时直接以 `0xC06D007E`（DLL 找不到）死掉，报告里只看到"崩溃"，
+//! 看不出是环境问题。同理 `WINFSP_ROOT` 给 `build.rs` 找头文件/库用。
 //!
 //! 判据（对应 `docs/WINFSP.md` §5 的 W1/W2/W3/W7/W8）：
 //! 建卷 → 挂载 → 目录/文件/改名/删除都走内核 → 卸载 → 重新开卷 `fsck` 干净。

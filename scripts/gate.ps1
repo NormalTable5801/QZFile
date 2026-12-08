@@ -1,0 +1,86 @@
+# QZFile Windows 侧全量门禁（F13）
+#
+# 与 scripts/gate.sh 一一对应：同样的四道门禁、同样的两个可选开关、
+# 同样"先跑便宜的"。CI 的 windows-2022 job 调本脚本，开发者在本地也调它——
+# 两边跑的不是同一条命令，迟早会漂移。
+#
+# 用法：
+#   pwsh scripts/gate.ps1
+#   pwsh scripts/gate.ps1 -WithGolden    # 再加 8 GiB 整镜像 golden（要 ≥ 12 GiB 空闲）
+#   pwsh scripts/gate.ps1 -WithScale     # 再加 10 万文件规模用例
+#   pwsh scripts/gate.ps1 -Root D:\other\QZFile
+#
+# 退出码：0 全过；1 有一道红；2 参数错误。
+
+[CmdletBinding()]
+param(
+    [switch]$WithGolden,
+    [switch]$WithScale,
+    [string]$Root = ""
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not $Root) { $Root = Join-Path $PSScriptRoot '..' }
+if (-not (Test-Path -LiteralPath (Join-Path $Root 'Cargo.toml'))) {
+    Write-Host "不是 QZFile 仓库：$Root" -ForegroundColor Red
+    exit 2
+}
+Set-Location (Resolve-Path -LiteralPath $Root).Path
+
+# 与 gate.sh 的 `run()` 同一条口径：先打印，再执行，失败即停。
+function Invoke-Gate([string[]]$argv) {
+    Write-Host "== $($argv -join ' ')"
+    & $argv[0] @($argv[1..($argv.Length - 1)])
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "FAIL（$($argv -join ' ')）" -ForegroundColor Red
+        exit 1
+    }
+}
+
+# 1) fmt 最便宜，失败信息最明确
+Invoke-Gate @('cargo', 'fmt', '--all', '--check')
+
+# 2) clippy
+Invoke-Gate @('cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
+
+# 3) test 最贵
+Invoke-Gate @('cargo', 'test', '--workspace')
+
+# 4) 依赖许可 / 来源 / 漏洞
+if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
+    Write-Host '== cargo deny check'
+    $log = & cargo deny check 2>&1
+    $code = $LASTEXITCODE
+    # advisory-db 要连 GitHub。连不上不算"策略通过"，但也不该把整条门禁卡死在网络上：
+    # 用本地缓存再跑一次，**并明确说缓存可能过期**。真策略问题两次都会红。
+    if ($code -ne 0 -and (($log -join "`n") -match 'failed to fetch|Could not connect|RPC failed')) {
+        Write-Host '   advisory-db 取不到（网络），改用本地缓存再跑；缓存可能不是最新' -ForegroundColor DarkYellow
+        $log = & cargo deny --offline check 2>&1
+        $code = $LASTEXITCODE
+    }
+    $log | ForEach-Object { Write-Host $_ }
+    if ($code -ne 0) {
+        Write-Host "FAIL（cargo deny check）" -ForegroundColor Red
+        exit 1
+    }
+}
+else {
+    Write-Host "== cargo deny check  （跳过：没装 cargo-deny）" -ForegroundColor DarkYellow
+    Write-Host "   cargo install cargo-deny --locked" -ForegroundColor DarkYellow
+}
+
+if ($WithGolden) {
+    $env:QZ_GOLDEN_8GIB = '1'
+    try { Invoke-Gate @('cargo', 'test', '--release', '-p', 'qzsfs-mkfs', 'golden') }
+    finally { Remove-Item Env:\QZ_GOLDEN_8GIB -ErrorAction SilentlyContinue }
+}
+
+if ($WithScale) {
+    $env:QZ_SCALE_100K = '1'
+    try { Invoke-Gate @('cargo', 'test', '--release', '-p', 'qzsfs-core', '--test', 'scale', '--', '--nocapture') }
+    finally { Remove-Item Env:\QZ_SCALE_100K -ErrorAction SilentlyContinue }
+}
+
+Write-Host "全部门禁通过" -ForegroundColor Green
+exit 0

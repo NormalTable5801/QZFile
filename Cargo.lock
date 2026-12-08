@@ -2460,6 +2460,7 @@ dependencies = [
  "qzsfs-control",
  "qzsfs-core",
  "qzsfs-crypto",
+ "qzsfs-device",
  "qzsfs-format",
  "qzsfs-mkfs",
  "serde_json",
@@ -2473,6 +2474,7 @@ dependencies = [
  "interprocess",
  "serde",
  "serde_json",
+ "widestring",
 ]
 
 [[package]]
@@ -2509,6 +2511,7 @@ name = "qzsfs-device"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2587,6 +2590,7 @@ version = "0.1.0"
 dependencies = [
  "qzsfs-control",
  "qzsfs-core",
+ "qzsfs-device",
  "qzsfs-format",
  "qzsfs-mkfs",
  "windows",
@@ -2843,9 +2847,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.156"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ff6772e1658675ee7446b4443a9723add91340a1081c4e31432767c910f7cc3"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

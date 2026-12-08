@@ -4,9 +4,10 @@
 //! ① 明文头校验（零密码学）→ ② 解锁拿 DEK → ③ 试解 A/B 取 `sb_seq` 最大者 →
 //! ④ 布局与算术比对 → ⑤ 才允许读元数据。
 //!
-//! 这里没有写路径、没有缓存、没有并发：它是"能读对"的最小实现，
-//! FUSE 与写路径建在它之上（阶段 5、6）。
+//! 这里没有并发，但**有**一层可选的写回缓存 [`WriteCache`]：两个挂载后端共用同一份，
+//! 免得"同一批写在 FUSE 与 WinFsp 上行为不同"这种差异藏进两份复制代码里。
 
+mod cache;
 mod dir;
 mod fsck;
 mod inode;
@@ -14,6 +15,7 @@ mod slots;
 mod volume;
 mod write;
 
+pub use cache::WriteCache;
 pub use dir::DirEntry;
 pub use fsck::{Issue, Report as FsckReport};
 pub use inode::{Extent, Inode};

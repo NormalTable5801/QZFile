@@ -17,3 +17,6 @@ qzsfs-state/
 
 # 临时目录
 /tmp/
+
+# 出包目录（scripts/package-zip.ps1 的默认输出；包本身不随仓库走）
+/dist/

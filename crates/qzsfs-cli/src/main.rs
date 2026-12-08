@@ -8,6 +8,10 @@
 //! 退出码：0 成功、1 用法或路径不存在、2 I/O、3 认证失败、5 解锁失败、6 结构不合法、
 //! 7 状态冲突（目标已存在、卷不干净）。
 
+// 平台范围：Windows / Linux。第三种目标在这里红。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -346,7 +350,7 @@ fn open_pass_fd(fd: i32) -> Result<Box<dyn std::io::Read>, u8> {
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
         eprintln!("--passphrase-fd={fd}：Windows 上只支持 0（stdin）——GUI 递过来的通道就是 0");
         Err(2)

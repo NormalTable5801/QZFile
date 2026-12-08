@@ -5,6 +5,10 @@
 //! **注意**：`cargo test --workspace` 会构建 bin target，把带 GUI 的 exe 覆盖成这个桩。
 //! 桩在 Windows 上会弹一个必须点掉的框，不会静默闪退（踩过：双击只闪一下控制台）。
 
+// 平台范围：Windows / Linux。第三种目标在这里红。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result {
     // 可选参数：启动时就打开一个卷（文件管理器"用 QZSFS 打开"、或调试时少点两下）

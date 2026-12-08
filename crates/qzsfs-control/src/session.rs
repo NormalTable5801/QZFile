@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::{
-    Command, Conn, Event, Listener, PROTOCOL, SessionInfo, Stat, make_session_id, remove_session,
-    session_dir, write_session,
+    Command, Conn, Event, Listener, PROTOCOL, SessionInfo, SessionLock, Stat, make_session_id,
+    remove_session, session_dir, write_session,
 };
 
 /// 一次挂载会话的全部可观测状态。
@@ -114,6 +114,9 @@ pub struct Session {
     pub shared: Arc<Shared>,
     pub dir: PathBuf,
     _listener: Arc<Listener>,
+    /// Windows 的存活判据：会话文件出现之前就得先拿到锁，
+    /// 否则别的进程会把"还没建锁"误判成"已经死了"（F10）。
+    _lock: SessionLock,
 }
 
 /// `--control-only` 之类没有真实挂载的场景也能用：只建会话、只服务协议。
@@ -163,6 +166,8 @@ impl Session {
     /// "以为有控制通道其实没有"比"没有"更难查。
     pub fn start(opts: StartOptions) -> io::Result<Self> {
         let socket_path = opts.dir.join(format!("{}.sock", opts.session));
+        // 先拿锁、再写会话文件：只要会话文件被人看见，锁就一定在持有者手里。
+        let lock = SessionLock::acquire(&opts.dir, &opts.session)?;
         let listener = Arc::new(Listener::bind(&socket_path)?);
         // 载体自己决定"地址"长什么样：Unix 是文件路径，Windows 是 `\\.\pipe\...`。
         let info = SessionInfo {
@@ -212,6 +217,7 @@ impl Session {
             shared,
             dir: opts.dir,
             _listener: listener,
+            _lock: lock,
         })
     }
 

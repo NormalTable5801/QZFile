@@ -1,15 +1,17 @@
 //! `FileSystemContext` 的 WinFsp 实现：路径 → inode，句柄 → inode，目录项 → `DirInfo`。
 //!
-//! 写路径和 fuse 侧对齐：小写先攒在内存（按 inode 合并成一段连续脏区间），
-//! 攒满 1 MiB 或遇到 `flush`/`read`/截断/删除/改名/卸载才真正落一次事务。
+//! 写路径和 fuse 侧**共用同一份缓存**：`qzsfs_core::WriteCache`（F11）。
+//! 小写先攒在内存（按 inode 合并成一段连续脏区间），攒满 1 MiB 或遇到
+//! `flush`/`read`/截断/删除/改名/卸载才真正落一次事务。
 //! 没有这一层，WinFsp 每个 4 KiB 写都会变成"journal + 两次 fsync"，复制大文件慢到不可用。
+//!
+//! 这段逻辑以前在 fuse 与 winfsp 各写一份；两份会漂移，所以下沉到 core。
 
-use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use qzsfs_core::{Inode, MountError, Volume};
+use qzsfs_core::{Inode, MountError, Volume, WriteCache};
 use qzsfs_format::BLOCK_SIZE;
 use winfsp::filesystem::{
     DirInfo, DirMarker, FileInfo, FileSecurity, FileSystemContext, OpenFileInfo, VolumeInfo,
@@ -39,12 +41,6 @@ const FSP_CLEANUP_DELETE: u32 = 0x0000_0001;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
 
-/// 一个 inode 最多攒 1 MiB 脏数据（正好是写路径一次事务能装的量）。
-const WRITE_BACK_CAP: usize = 1 << 20;
-/// 预读窗口 128 KiB，后面连续的读直接切；最多缓存 32 个文件，超了整表清空。
-const READ_AHEAD: usize = 32 * BLOCK_SIZE as usize;
-const READ_AHEAD_FILES: usize = 32;
-
 /// 打开句柄：只要 inode 号和"是不是目录"。16 B，正好塞进 WinFsp 的 FileContext2。
 #[derive(Clone, Copy, Debug)]
 pub struct Handle {
@@ -52,29 +48,10 @@ pub struct Handle {
     is_dir: bool,
 }
 
-/// 还没落盘的一段连续脏数据。
-struct Dirty {
-    start: u64,
-    data: Vec<u8>,
-}
-
-impl Dirty {
-    fn end(&self) -> u64 {
-        self.start + self.data.len() as u64
-    }
-}
-
-/// 写回缓存 + 预读窗口。
-#[derive(Default)]
-struct Cache {
-    dirty: BTreeMap<u64, Dirty>,
-    ahead: BTreeMap<u64, (u64, Vec<u8>)>,
-}
-
 /// 挂载点背后的文件系统实例。语义全部转给 `Volume`。
 pub struct QzWinFs {
     vol: Mutex<Volume>,
-    cache: Mutex<Cache>,
+    cache: Mutex<WriteCache>,
 }
 
 impl std::fmt::Debug for QzWinFs {
@@ -91,7 +68,7 @@ impl QzWinFs {
         }
     }
 
-    fn cache(&self) -> MutexGuard<'_, Cache> {
+    fn cache(&self) -> MutexGuard<'_, WriteCache> {
         match self.cache.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -100,30 +77,24 @@ impl QzWinFs {
 
     /// 把一个 inode 攒着的脏数据落盘（调用方已持有 `vol` 的锁）。
     fn flush_with(&self, vol: &mut Volume, ino: u64) -> std::result::Result<(), MountError> {
-        self.cache().ahead.remove(&ino);
-        let pending = self.cache().dirty.remove(&ino);
-        if let Some(d) = pending {
+        let mut cache = self.cache();
+        if cache.has_dirty(ino) {
             debug::CACHE_FLUSHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            vol.write_file_at(ino, d.start, &d.data)?;
         }
-        Ok(())
+        cache.flush(vol, ino)
     }
 
     /// 全部落盘：删除、改名、卸载前兜底。
     fn flush_all_with(&self, vol: &mut Volume) -> std::result::Result<(), MountError> {
-        let inos: Vec<u64> = self.cache().dirty.keys().copied().collect();
-        for ino in inos {
-            self.flush_with(vol, ino)?;
-        }
-        Ok(())
+        self.cache().flush_all(vol)
     }
 
     /// 脏区间末端（`stat` 要按它报 size，否则内核按旧长度截断）。
     fn dirty_end(&self, ino: u64) -> Option<u64> {
-        self.cache().dirty.get(&ino).map(Dirty::end)
+        self.cache().dirty_end(ino)
     }
 
-    /// 把一次写合进脏区间：重叠或首尾相接就合并，离得远就先落盘再换一段。
+    /// 把一次写合进脏区间（合并/落盘策略在 `qzsfs_core::WriteCache`，两后端同一份）。
     fn buffer_write(
         &self,
         vol: &mut Volume,
@@ -131,51 +102,13 @@ impl QzWinFs {
         offset: u64,
         data: &[u8],
     ) -> std::result::Result<(), MountError> {
-        let mut pending: Vec<Dirty> = Vec::new();
-        {
-            let mut c = self.cache();
-            let merged = match c.dirty.get_mut(&ino) {
-                Some(d) => {
-                    let end = d.end();
-                    let stop = offset.saturating_add(data.len() as u64);
-                    if offset <= end && stop >= d.start {
-                        let start = d.start.min(offset);
-                        let finish = end.max(stop);
-                        let mut buf = vec![0u8; (finish - start) as usize];
-                        let old_at = (d.start - start) as usize;
-                        buf[old_at..old_at + d.data.len()].copy_from_slice(&d.data);
-                        let new_at = (offset - start) as usize;
-                        buf[new_at..new_at + data.len()].copy_from_slice(data);
-                        d.start = start;
-                        d.data = buf;
-                        true
-                    } else {
-                        false
-                    }
-                }
-                None => false,
-            };
-            if !merged
-                && let Some(old) = c.dirty.insert(
-                    ino,
-                    Dirty {
-                        start: offset,
-                        data: data.to_vec(),
-                    },
-                )
-            {
-                pending.push(old);
-            }
-            if c.dirty
-                .get(&ino)
-                .is_some_and(|d| d.data.len() >= WRITE_BACK_CAP)
-                && let Some(d) = c.dirty.remove(&ino)
-            {
-                pending.push(d);
-            }
-        }
-        for d in pending {
-            vol.write_file_at(ino, d.start, &d.data)?;
+        let mut cache = self.cache();
+        let before = cache.has_dirty(ino);
+        cache.buffer_write(vol, ino, offset, data)?;
+        // 统计口径保持原样：只有"真的调了 write_file_at"才算一次 cache flush。
+        let after = cache.has_dirty(ino);
+        if before && !after {
+            debug::CACHE_FLUSHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(())
     }
@@ -599,39 +532,13 @@ impl FileSystemContext for QzWinFs {
             return Ok(0);
         }
         let mut vol = self.lock();
-        self.flush_with(&mut vol, context.ino).map_err(map_err)?;
-
-        let hit = {
-            let cache = self.cache();
-            cache
-                .ahead
-                .get(&context.ino)
-                .filter(|(start, buf)| {
-                    offset >= *start && offset + want as u64 <= start + buf.len() as u64
-                })
-                .map(|(start, buf)| {
-                    let at = (offset - start) as usize;
-                    buf[at..at + want].to_vec()
-                })
-        };
-        if let Some(data) = hit {
-            buffer.copy_from_slice(&data);
-            return Ok(want as u32);
-        }
-        // 一次多读一窗：顺序读时后 31 次都命中，不用每次都去解 extent、解密。
-        let len = want.max(READ_AHEAD);
-        let buf = vol
-            .read_file_range(context.ino, offset, len)
+        // 缓存层负责"先落盘、再看预读窗口、再取一窗"。
+        let data = self
+            .cache()
+            .read(&mut vol, context.ino, offset, want)
             .map_err(map_err)?;
-        let got = buf.len().min(want);
-        buffer[..got].copy_from_slice(&buf[..got]);
-        {
-            let mut cache = self.cache();
-            if cache.ahead.len() >= READ_AHEAD_FILES {
-                cache.ahead.clear();
-            }
-            cache.ahead.insert(context.ino, (offset, buf));
-        }
+        let got = data.len().min(want);
+        buffer[..got].copy_from_slice(&data[..got]);
         Ok(got as u32)
     }
 
@@ -716,7 +623,7 @@ pub fn mount(
     params.read_only_volume(read_only);
     let context = QzWinFs {
         vol: Mutex::new(vol),
-        cache: Mutex::new(Cache::default()),
+        cache: Mutex::new(WriteCache::new()),
     };
     let mut host = FileSystemHost::<QzWinFs, CoarseGuard>::new(params, context)?;
     host.mount(mount_point)?;

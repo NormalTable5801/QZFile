@@ -12,6 +12,11 @@
 //! 这里只放"协议 + 会话目录"，不放任何挂载逻辑——`qzsfs-fuse` 用它，`qzsfs` CLI
 //! 用它，GUI 也用它，三边共用同一份定义，避免"各写一套 JSON"。
 
+// 平台范围只有一个答案：Windows 与 Linux。第三种目标必须在这里红，
+// 而不是"编译通过、然后走 Windows 分支的语义"（F1 / 整改计划 §2）。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read as _, Write};
 use std::path::{Path, PathBuf};
@@ -132,6 +137,67 @@ fn session_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.json"))
 }
 
+/// 会话锁文件。Windows 上它是"后端还活着"的唯一可靠判据；Unix 上不建。
+#[must_use]
+pub fn session_lock_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.lock"))
+}
+
+/// 后端持有的会话锁。
+///
+/// - Windows：`<id>.lock` 以 `share_mode(0)` 打开（不许别人再开）。别的进程想开就打不开——
+///   这就是"这个会话的进程还活着"的可执行判据，不需要 `OpenProcess`、不需要新依赖。
+/// - Unix：`/proc/<pid>` 已经够用，这里是个空类型，不落任何文件。
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct SessionLock;
+
+#[cfg(unix)]
+impl SessionLock {
+    /// Unix 上没有它要做的：进程存活由 `/proc` 回答。
+    pub fn acquire(_dir: &Path, _id: &str) -> io::Result<Self> {
+        Ok(Self)
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct SessionLock {
+    file: Option<fs::File>,
+    path: PathBuf,
+}
+
+#[cfg(windows)]
+impl SessionLock {
+    /// 建锁并独占持有。失败就是失败：拿不到锁的会话不该把自己写进会话目录，
+    /// 否则别人会把它误判成"死会话"清掉。
+    pub fn acquire(dir: &Path, id: &str) -> io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        ensure_dir(dir)?;
+        let path = session_lock_path(dir, id);
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(&path)?;
+        Ok(Self {
+            file: Some(file),
+            path,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        // 先把句柄关掉再删：Windows 上打开着的文件删不掉。
+        self.file.take();
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 /// 写会话文件（先写临时文件再改名，读的人不会看到半个 JSON）。
 pub fn write_session(dir: &Path, info: &SessionInfo) -> io::Result<PathBuf> {
     ensure_dir(dir)?;
@@ -143,13 +209,16 @@ pub fn write_session(dir: &Path, info: &SessionInfo) -> io::Result<PathBuf> {
     Ok(final_path)
 }
 
-/// 删会话文件；不存在不算错。
+/// 删会话文件；不存在不算错。锁文件一并清掉（Windows 上进程还活着时删不掉，
+/// 删不掉也不算错——那正说明会话还该留着）。
 pub fn remove_session(dir: &Path, id: &str) -> io::Result<()> {
-    match fs::remove_file(session_file(dir, id)) {
+    let result = match fs::remove_file(session_file(dir, id)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
-    }
+    };
+    let _ = fs::remove_file(session_lock_path(dir, id));
+    result
 }
 
 /// 内核里真挂着的 QZSFS：`(挂载点, 镜像, 是否读写)`。
@@ -221,14 +290,14 @@ pub fn is_mounted(mountpoint: &str) -> bool {
 ///
 /// 判据刻意选"存在"而不是"可写"：只读挂载也是挂着的，而 `Q:` 这种
 /// 挂载点一旦被卸掉，`exists()` 立刻变 false（WinFsp 会删掉重定向点）。
-#[cfg(not(unix))]
+#[cfg(windows)]
 #[must_use]
 pub fn is_mounted(mountpoint: &str) -> bool {
     std::path::Path::new(mountpoint).exists()
 }
 
 /// Windows 没有内核挂载表这一层：会话列表就是全部事实。
-#[cfg(not(unix))]
+#[cfg(windows)]
 #[must_use]
 pub fn kernel_mounts() -> Vec<(String, String, bool)> {
     Vec::new()
@@ -258,10 +327,45 @@ pub fn pid_alive(pid: u32) -> bool {
     {
         Path::new(&format!("/proc/{pid}")).exists()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
+        // Windows 没有 `/proc`：真实判据在 `session_alive` 里（持锁文件），
+        // 这里保留"不知道就当活着"的保守语义，只作为兜底。
         let _ = pid;
         true
+    }
+}
+
+/// 这个会话的进程还活着吗？判据按平台给，不假装一边的语义在另一边成立。
+///
+/// - Unix：`/proc/<pid>`（`pid_alive`），Linux 上精确；
+/// - Windows：没有 `/proc`。后端启动时以 `share_mode(0)` 独占 `<id>.lock`，
+///   所以"能独占打开 = 没人持有 = 已经死了"。这也让 Windows 的 `status`
+///   不再永久保留被强杀后端的死记录。
+#[must_use]
+pub fn session_alive(dir: &Path, info: &SessionInfo) -> bool {
+    #[cfg(unix)]
+    {
+        let _ = dir;
+        pid_alive(info.pid)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let _ = info.pid;
+        let path = session_lock_path(dir, &info.session);
+        match fs::OpenOptions::new().write(true).share_mode(0).open(&path) {
+            // 打开成功 = 没有别人持有 = 后端已经退了
+            Ok(_) => false,
+            // 锁文件不在：老版本会话，或崩溃在建锁之前
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            // 共享冲突（32 = ERROR_SHARING_VIOLATION）：持有者活着
+            Err(e) if e.raw_os_error() == Some(32) => true,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => true,
+            // 其它错误（磁盘、权限模型）：保守当活着，宁可多留一条也不误删别人的会话
+            Err(_) => true,
+        }
     }
 }
 
@@ -269,7 +373,7 @@ pub fn pid_alive(pid: u32) -> bool {
 pub fn prune_stale(dir: &Path) -> usize {
     let mut n = 0;
     for s in list_sessions(dir) {
-        if !pid_alive(s.pid) && remove_session(dir, &s.session).is_ok() {
+        if !session_alive(dir, &s) && remove_session(dir, &s.session).is_ok() {
             n += 1;
         }
     }
@@ -488,18 +592,35 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
 // 动它要重跑一整套验收；Windows 这边换载体必然换语义（没有文件、没有 chmod、
 // accept 不能 select），硬套一层抽象只会把两边的差异藏进 if。
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 use interprocess::TryClone;
-#[cfg(not(unix))]
+#[cfg(windows)]
 use interprocess::local_socket::{
     ConnectOptions, GenericNamespaced, ListenerNonblockingMode, ListenerOptions, Stream, prelude::*,
 };
+#[cfg(windows)]
+use interprocess::os::windows::local_socket::ListenerOptionsExt;
+#[cfg(windows)]
+use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+#[cfg(windows)]
+use widestring::U16CString;
 
 /// Windows 命名管道的前缀。会话文件里存全名，方便人直接看。
-#[cfg(not(unix))]
+#[cfg(windows)]
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 
-#[cfg(not(unix))]
+/// 管道的 DACL（F4）。
+///
+/// - `D:P`：受保护 DACL，不继承任何父级 ACE——**只**认下面这三条；
+/// - `OW`：当前用户（创建者），`GA` = GENERIC_ALL；
+/// - `SY`：SYSTEM；`BA`：Administrators。
+///
+/// Unix 侧对应的是"目录 0700 / socket 0600"，`scripts/security-check.sh` 逐条钉住；
+/// 这里给 Windows 一个同强度的显式断言，而不是靠内核默认安全描述符。
+#[cfg(windows)]
+const PIPE_SDDL: &str = "D:P(A;;GA;;;OW)(A;;GA;;;SY)(A;;GA;;;BA)";
+
+#[cfg(windows)]
 fn to_ns(flat: &str) -> io::Result<interprocess::local_socket::Name<'static>> {
     flat.to_owned()
         .to_ns_name::<GenericNamespaced>()
@@ -507,20 +628,20 @@ fn to_ns(flat: &str) -> io::Result<interprocess::local_socket::Name<'static>> {
 }
 
 /// 会话目录下的 `<id>.sock` → 管道扁平名 `qzsfs-<id>`。
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn flat_name(path: &Path) -> String {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("qzsfs");
     format!("qzsfs-{stem}")
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 #[derive(Debug)]
 pub struct Conn {
     reader: BufReader<Stream>,
     writer: Stream,
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 impl Conn {
     /// 用一条已连上的管道建 `Conn`（读写各持一份句柄）。
     pub fn from_stream(stream: Stream) -> io::Result<Self> {
@@ -607,24 +728,33 @@ impl Conn {
 }
 
 /// 后端侧的监听器。命名管道句柄一关就消失，不需要像 Unix 那样 `remove_file`。
-#[cfg(not(unix))]
+#[cfg(windows)]
 #[derive(Debug)]
 pub struct Listener {
     inner: interprocess::local_socket::Listener,
     shown: PathBuf,
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 impl Listener {
     /// 绑定一根管道。同名管道已存在时 `create_sync` 直接 `AddrInUse`——
     /// 这正是 Unix 那边"先探活、别抢别人"的等价物，而且不需要探。
+    ///
+    /// 安全描述符是**显式**给的（`PIPE_SDDL`）：默认 DACL 取决于创建者令牌，
+    /// 没有一条能被测试钉住；显式写完，"别的用户连不上"才是一句可以验的话。
     pub fn bind(path: &Path) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
             ensure_dir(parent)?;
         }
         let flat = flat_name(path);
         let name = to_ns(&flat)?;
-        let inner = ListenerOptions::new().name(name).create_sync()?;
+        let sddl = U16CString::from_str(PIPE_SDDL)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        let sd = SecurityDescriptor::deserialize(&sddl)?;
+        let inner = ListenerOptions::new()
+            .name(name)
+            .security_descriptor(sd)
+            .create_sync()?;
         Ok(Self {
             inner,
             shown: PathBuf::from(format!("{PIPE_PREFIX}{flat}")),
@@ -652,7 +782,7 @@ impl Listener {
 }
 
 /// 连一个会话。
-#[cfg(not(unix))]
+#[cfg(windows)]
 pub fn connect(info: &SessionInfo) -> io::Result<Conn> {
     let flat = info
         .socket
@@ -669,7 +799,7 @@ pub fn connect(info: &SessionInfo) -> io::Result<Conn> {
 /// 与 Unix 版语义相同，只是"超时"换了个实现：命名管道没有读超时，就用一根线程
 /// 阻塞读、主线程 `recv_timeout`。线程可能在超时后仍然挂着，但它不持锁、不写盘，
 /// 进程退出即结束——比让 GUI 卡在一条死管道上强。
-#[cfg(not(unix))]
+#[cfg(windows)]
 pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Result<Stat> {
     let info = info.clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -685,7 +815,7 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn fetch_stat_blocking(info: &SessionInfo) -> io::Result<Stat> {
     let mut conn = connect(info)?;
     conn.send_command(&Command::Ping)?;
@@ -719,7 +849,7 @@ mod tests {
 
     /// Windows 侧的控制通道：真起一根命名管道、真跑一问一答。
     /// 钉的是"载体换了，JSONL 语义没换"。
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     #[test]
     fn named_pipe_roundtrip_carries_the_same_jsonl() {
         let dir = tmpdir("pipe");

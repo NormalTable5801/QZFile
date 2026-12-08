@@ -5,6 +5,10 @@
 //!
 //! 口令只从**文件**或**环境变量**来，不从命令行参数来：`argv` 会进 `ps` 与 shell 历史。
 
+// 平台范围：Windows / Linux。第三种目标在这里红。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -218,7 +222,7 @@ fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
             {
                 Box::new(File::open(format!("/proc/self/fd/{fd}"))?)
             }
-            #[cfg(not(unix))]
+            #[cfg(windows)]
             {
                 return Err(BoxError::Usage(format!(
                     "--passphrase-fd={fd}：Windows 上只支持 0（stdin）"
@@ -466,7 +470,9 @@ fn file_mode(metadata: &fs::Metadata) -> u16 {
         use std::os::unix::fs::PermissionsExt;
         (metadata.permissions().mode() & 0o777) as u16
     }
-    #[cfg(not(unix))]
+    // Windows 没有 POSIX 模式位：取一个固定 644，落盘时 `set_permissions` 也不会用到它。
+    // 写 `cfg(windows)` 而不是 `cfg(not(unix))`——后者会把未知平台当成 Windows（F1）。
+    #[cfg(windows)]
     {
         let _ = metadata;
         0o644

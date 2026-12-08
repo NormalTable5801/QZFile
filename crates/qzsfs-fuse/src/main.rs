@@ -11,6 +11,10 @@
 //! 写会话文件、开本机 socket；`status` / `cancel` / `unmount` / GUI 都连它。
 //! `--control-only` 只起会话不挂内核（沙箱与 CI 的协议联调用）。
 
+// 平台范围：Windows / Linux。第三种目标在这里红。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 #[cfg(unix)]
 use std::path::PathBuf;
 #[cfg(unix)]
@@ -23,9 +27,9 @@ use qzsfs_fuse::Tree;
 #[cfg(unix)]
 use qzsfs_fuse::control::{Session, StartOptions};
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn main() {
-    eprintln!("qzsfs-fuse 需要 FUSE（Linux/macOS）；Windows 侧要接 WinFsp，尚未实现");
+    eprintln!("qzsfs-fuse 需要 FUSE（Linux）；Windows 侧用 qzsfs-winfsp。");
     std::process::exit(2);
 }
 
@@ -154,7 +158,12 @@ fn run() -> ExitCode {
     };
 
     // H3（Linux 这一半）：关掉 dumpable。先于开卷——口令还在手里的时候就该关。
-    qzsfs_device::harden::deny_dump();
+    // 结果照实回报：`Applied` 之外的任何状态都不许静默吞掉（F2）。
+    let h3 = qzsfs_device::harden::deny_dump();
+    match h3 {
+        qzsfs_device::Harden::Applied | qzsfs_device::Harden::Mitigated => {}
+        other => eprintln!("H3：{}（{}）", other.code(), other.describe()),
+    }
 
     let tree = match if rw {
         Tree::open_rw(&image, &pass)

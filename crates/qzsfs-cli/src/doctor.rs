@@ -39,6 +39,33 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
     println!("qzsfs doctor {}", image.display());
     let mut r = Report::default();
 
+    // —— 第零段：运行时加固（平台能力，不是这个卷的属性）——
+    // 以前这里什么都不说，于是 Windows 上"H3 没做"和"H3 做了"在输出里长得一样。
+    println!("[加固]");
+    let h3 = qzsfs_device::harden::deny_dump();
+    match h3 {
+        qzsfs_device::Harden::Applied => r.ok("H3 禁 dump", "applied（PR_SET_DUMPABLE=0）"),
+        qzsfs_device::Harden::Mitigated => r.ok(
+            "H3 禁 dump",
+            "mitigated（进程 DACL 已收紧；管理员仍可 dump）",
+        ),
+        qzsfs_device::Harden::Unsupported => {
+            r.skip("H3 禁 dump", "本平台没有等价物（见 THREAT-MODEL）")
+        }
+        qzsfs_device::Harden::Failed(why) => r.bad("H3 禁 dump", format!("failed：{why}")),
+    }
+    if let Some(allowed) = qzsfs_device::harden::dumpable() {
+        // 这一句只在 Linux 上有值：Windows 的 DACL 没有可读回的布尔量。
+        r.ok(
+            "dumpable",
+            if allowed {
+                "仍是 1（加固没生效）"
+            } else {
+                "0（内核已挡）"
+            },
+        );
+    }
+
     let (sb_a, sb_b) = match read_superblocks(image) {
         Ok(x) => x,
         Err(e) => {

@@ -15,7 +15,6 @@
 
 pub mod control;
 
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,34 +23,10 @@ use fuser::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
     ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow,
 };
-use qzsfs_core::{Inode, MountError, StatFs, Volume};
-use qzsfs_format::BLOCK_SIZE;
+use qzsfs_core::{Inode, MountError, StatFs, Volume, WriteCache};
 
 /// 元数据缓存时长：1 秒。只读卷内容不变，但 M3 接上写路径后这个值要跟着失效逻辑走。
 const TTL: Duration = Duration::from_secs(1);
-
-/// 写回缓存上限：一个 inode 最多攒 1 MiB 脏数据（正好是写路径一次事务能装的量），
-/// 再多就落盘，免得把一次事务撑爆。
-const WRITE_BACK_CAP: usize = 1 << 20;
-
-/// 预读窗口：一次多读 128 KiB（32 页），后面连续的 `read` 直接从这里切。
-/// 只有"读到的位置落在窗口内且够长"才算命中，否则重新取一窗。
-const READ_AHEAD: usize = 32 * BLOCK_SIZE as usize;
-/// 最多同时缓存这么多个文件的窗口，超了整表清空（简单、不做 LRU）。
-const READ_AHEAD_FILES: usize = 32;
-
-/// 一个 inode 还没落盘的连续脏区间。
-#[derive(Debug)]
-struct Dirty {
-    start: u64,
-    data: Vec<u8>,
-}
-
-impl Dirty {
-    fn end(&self) -> u64 {
-        self.start + self.data.len() as u64
-    }
-}
 
 /// 一次目录项：FUSE 要的 inode 号、类型、名字。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,17 +69,15 @@ impl FileKind {
 #[derive(Debug)]
 pub struct Tree {
     vol: Volume,
-    dirty: BTreeMap<u64, Dirty>,
-    /// 每个 inode 一个预读窗口：(起始偏移, 从该偏移起的字节)。
-    ahead: BTreeMap<u64, (u64, Vec<u8>)>,
+    /// 写回缓存与预读窗口：与 WinFsp 后端共用 `qzsfs_core::WriteCache`（F11）。
+    cache: WriteCache,
 }
 
 impl Tree {
     pub fn open(image: impl AsRef<std::path::Path>, passphrase: &[u8]) -> Result<Self, MountError> {
         Ok(Self {
             vol: Volume::open(image, passphrase)?,
-            dirty: BTreeMap::new(),
-            ahead: BTreeMap::new(),
+            cache: WriteCache::new(),
         })
     }
 
@@ -115,8 +88,7 @@ impl Tree {
     ) -> Result<Self, MountError> {
         Ok(Self {
             vol: Volume::open_rw(image, passphrase)?,
-            dirty: BTreeMap::new(),
-            ahead: BTreeMap::new(),
+            cache: WriteCache::new(),
         })
     }
 
@@ -147,20 +119,12 @@ impl Tree {
     }
 
     fn flush_qz(&mut self, ino: u64) -> Result<(), MountError> {
-        self.ahead.remove(&ino); // 落盘后窗口就旧了
-        if let Some(d) = self.dirty.remove(&ino) {
-            self.vol.write_file_at(ino, d.start, &d.data)?;
-        }
-        Ok(())
+        self.cache.flush(&mut self.vol, ino)
     }
 
     /// 全部落盘：删除、改名、卸载时兜底。
     pub fn flush_all(&mut self) -> Result<(), MountError> {
-        let inos: Vec<u64> = self.dirty.keys().copied().collect();
-        for ino in inos {
-            self.flush_qz(ino)?;
-        }
-        Ok(())
+        self.cache.flush_all(&mut self.vol)
     }
 
     pub fn attr(&mut self, fuse_ino: u64) -> Result<FileAttr, MountError> {
@@ -168,10 +132,10 @@ impl Tree {
         let node = self.vol.read_inode(ino)?;
         let mut attr = to_attr(Self::fuse_ino(ino), &node);
         // 脏数据还在内存里，`stat` 也得看到它——否则内核按旧 size 截断读。
-        if let Some(d) = self.dirty.get(&ino)
-            && d.end() > attr.size
+        if let Some(end) = self.cache.dirty_end(ino)
+            && end > attr.size
         {
-            attr.size = d.end();
+            attr.size = end;
         }
         Ok(attr)
     }
@@ -208,38 +172,10 @@ impl Tree {
         Ok(out)
     }
 
-    /// 按字节偏移读。M2 每次整文件读再切片：卷内文件是 inline extent，
-    /// 大文件的分段读要等 extent 树与缓存层（M4），这里先把语义做对。
+    /// 按字节偏移读。读之前先把脏数据落盘（缓存层负责），命中预读窗口就直接切。
     pub fn read(&mut self, fuse_ino: u64, offset: u64, size: u32) -> Result<Vec<u8>, MountError> {
         let ino = Self::qz_ino(fuse_ino)?;
-        self.flush_qz(ino)?; // 自带 ahead 失效
-        let want = size as usize;
-        if want == 0 {
-            return Ok(Vec::new());
-        }
-        let hit = self
-            .ahead
-            .get(&ino)
-            .filter(|(start, buf)| {
-                offset >= *start && offset + want as u64 <= start + buf.len() as u64
-            })
-            .map(|(start, buf)| {
-                let at = (offset - start) as usize;
-                buf[at..at + want].to_vec()
-            });
-        if let Some(data) = hit {
-            return Ok(data);
-        }
-        // 一次多读一窗：顺序读时后 31 次都命中，不用每次都去解 extent、解密。
-        let len = want.max(READ_AHEAD);
-        let buf = self.vol.read_file_range(ino, offset, len)?;
-        let got = buf.len().min(want);
-        let out = buf[..got].to_vec();
-        if self.ahead.len() >= READ_AHEAD_FILES {
-            self.ahead.clear();
-        }
-        self.ahead.insert(ino, (offset, buf));
-        Ok(out)
+        self.cache.read(&mut self.vol, ino, offset, size as usize)
     }
 
     /// 建文件（内容为空；写内容走 `write`）。返回新属性。
@@ -285,51 +221,8 @@ impl Tree {
     /// 按偏移写：先攒进写回缓存，返回写入字节数。
     pub fn write(&mut self, fuse_ino: u64, offset: u64, data: &[u8]) -> Result<u32, MountError> {
         let ino = Self::qz_ino(fuse_ino)?;
-        self.buffer_write(ino, offset, data)?;
+        self.cache.buffer_write(&mut self.vol, ino, offset, data)?;
         u32::try_from(data.len()).map_err(|_| MountError::Format("单次写入过长"))
-    }
-
-    /// 把一次写合进脏区间：重叠或首尾相接就合并，离得远就先落盘再换一段。
-    fn buffer_write(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<(), MountError> {
-        let merged = match self.dirty.get_mut(&ino) {
-            Some(d) => {
-                let end = d.end();
-                let stop = offset.saturating_add(data.len() as u64);
-                if offset <= end && stop >= d.start {
-                    let start = d.start.min(offset);
-                    let finish = end.max(stop);
-                    let mut buf = vec![0u8; (finish - start) as usize];
-                    let old_at = (d.start - start) as usize;
-                    buf[old_at..old_at + d.data.len()].copy_from_slice(&d.data);
-                    let new_at = (offset - start) as usize;
-                    buf[new_at..new_at + data.len()].copy_from_slice(data);
-                    d.start = start;
-                    d.data = buf;
-                    true
-                } else {
-                    false
-                }
-            }
-            None => false,
-        };
-        if !merged {
-            self.flush_qz(ino)?;
-            self.dirty.insert(
-                ino,
-                Dirty {
-                    start: offset,
-                    data: data.to_vec(),
-                },
-            );
-        }
-        if self
-            .dirty
-            .get(&ino)
-            .is_some_and(|d| d.data.len() >= WRITE_BACK_CAP)
-        {
-            self.flush_qz(ino)?;
-        }
-        Ok(())
     }
 
     /// `setattr` 里的 size 分支 → truncate。

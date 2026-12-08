@@ -16,6 +16,10 @@
 //! 卸载：控制通道里发 `unmount`（CLI 的 `qzsfs unmount` 就是），或 `net use Q: /delete`
 //! 之后按回车，或直接结束进程。
 
+// 平台范围：Windows / Linux。第三种目标在这里红。
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+
 #[cfg(not(windows))]
 fn main() {
     eprintln!("qzsfs-winfsp 是 Windows 专用后端；Linux 请用 qzsfs-fuse。");
@@ -342,6 +346,14 @@ mod imp {
         if let Err(e) = ensure_winfsp_loaded() {
             eprintln!("{e}");
             return ExitCode::from(2);
+        }
+
+        // H3：先于开卷收紧本进程的 dump 面。Windows 侧是"收紧进程 DACL"的缓解，
+        // **不是** `PR_SET_DUMPABLE` 的等价物——结果照实打出来，不静默当成功。
+        let h3 = qzsfs_device::harden::deny_dump();
+        match h3 {
+            qzsfs_device::Harden::Applied | qzsfs_device::Harden::Mitigated => {}
+            other => eprintln!("H3：{}（{}）", other.code(), other.describe()),
         }
 
         println!(

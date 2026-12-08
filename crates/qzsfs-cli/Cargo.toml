@@ -27,6 +27,8 @@ getrandom.workspace = true
 zeroize.workspace = true
 # G0：`status --json` / `cancel` / `unmount` 走控制通道。
 qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
+# `doctor` 报 H3 的**平台能力**（applied / mitigated / unsupported），不是猜的。
+qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
 serde_json.workspace = true
 
 # 测试用 std::env::temp_dir，不引入 tempfile：白名单里没有它，加一条要走 review。

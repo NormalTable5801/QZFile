@@ -51,13 +51,24 @@ jobs:
             throw "需要 x86_64-pc-windows-msvc（docs/依赖与环境清单.md §1.1）"
           }
 
+      # Windows 侧不再手写三条命令：跑的就是开发者本地那条 gate.ps1（F13）。
+      # "CI 跑的命令"和"人手敲的命令"不是同一条，本身就是漂移源。
+      - name: gate（Windows，与本地同一条命令）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\scripts\gate.ps1
+
       - name: build
+        if: runner.os != 'Windows'
         run: cargo build --workspace --all-targets
 
       - name: clippy
+        if: runner.os != 'Windows'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: test
+        if: runner.os != 'Windows'
         run: cargo test --workspace
 
   deny:

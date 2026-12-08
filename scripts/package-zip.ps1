@@ -1,0 +1,95 @@
+# QZFile Windows 便携包（F12）
+#
+# 只做"往自己机器上装"的那一份：解压即用的目录 + zip。
+# 不内置 WinFsp、不打 MSI（MSI 是后置项）：WinFsp 是**前置依赖**，
+# 且 `winfsp` / `winfsp-sys` 两个 Rust 绑定是 GPL-3.0 静态链进产物——
+# 不发布就不需要处理；一旦要外发，先补 LICENSE 与第三方声明（README §许可）。
+#
+# 用法：
+#   pwsh scripts/package-zip.ps1
+#   pwsh scripts/package-zip.ps1 -Out D:\dist
+#
+# 退出码：0 成功；1 构建失败；2 环境不对（不是 Windows / 缺 cargo）。
+
+[CmdletBinding()]
+param(
+    [string]$Out = "",
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 没有 $IsWindows（它只存在于 pwsh 6+）。
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
+    Write-Host "这是 Windows 侧打包脚本" -ForegroundColor Red
+    exit 2
+}
+
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+if (-not $Out) { $Out = Join-Path $root 'dist' }
+Set-Location $root
+
+$version = (Get-Content -LiteralPath 'Cargo.toml' -Raw -Encoding utf8 |
+    Select-String -Pattern '^version\s*=\s*"([^"]+)"' -AllMatches |
+    ForEach-Object { $_.Matches[0].Groups[1].Value } |
+    Select-Object -First 1)
+if (-not $version) { $version = '0.1.0' }
+
+$triple = (rustc -vV | Select-String '^host:').Line.Split(':')[1].Trim()
+$name = "QZFile-$version-$triple"
+$stage = Join-Path $Out $name
+$zip = Join-Path $Out "$name.zip"
+
+if (-not $SkipBuild) {
+    Write-Host "== cargo build --release（五个二进制 + GUI）"
+    # GUI 必须带 feature；顺序上先测试后编 GUI（README"开始"那节），这里直接编。
+    & cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-winfsp -p qzsfs-unlock
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    & cargo build --release -p qzsfs-gui --features gui
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+}
+
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+$bins = @('qzsfs.exe', 'qzsbox.exe', 'qzsfs-winfsp.exe', 'qzsfs-unlock.exe', 'qzsfs-gui.exe')
+foreach ($b in $bins) {
+    $src = Join-Path $root "target\release\$b"
+    if (-not (Test-Path -LiteralPath $src)) { Write-Host "缺产物：$src" -ForegroundColor Red; exit 1 }
+    Copy-Item -LiteralPath $src -Destination $stage
+}
+
+# GUI 的桩只有 129 KB；真界面 7 MB 以上。别把桩打进包里。
+$gui = Get-Item -LiteralPath (Join-Path $stage 'qzsfs-gui.exe')
+if ($gui.Length -lt 1MB) {
+    Write-Host "qzsfs-gui.exe 只有 $([math]::Round($gui.Length/1KB)) KB，是桩不是界面——重建时忘了 --features gui？" -ForegroundColor Red
+    exit 1
+}
+
+Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $stage
+if (Test-Path -LiteralPath (Join-Path $root 'docs')) {
+    Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $stage -Recurse
+}
+
+@"
+QZFile $version ($triple)
+
+前置依赖（必须）：
+  WinFsp 2.x  https://winfsp.dev/
+  没装的话 qzsfs-winfsp 会在第一次调用 DLL 时直接退出（0xC06D007E），
+  看不到别的提示。
+
+先跑：
+  .\qzsfs.exe --help
+  .\qzsfs-gui.exe
+
+本包不随附 WinFsp，也不对外发布（README §公开范围与许可）。
+"@ | Set-Content -LiteralPath (Join-Path $stage 'START-HERE.txt') -Encoding utf8
+
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
+
+$size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
+Write-Host ""
+Write-Host "目录：$stage"
+Write-Host "压缩包：$zip（$size MiB）"
+exit 0
