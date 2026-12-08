@@ -50,7 +50,7 @@
 - 单目录多级 B+tree——现状是单层多块，一个目录最多 255 块（≈ 1 MiB 目录项）
 - `mlock` / `SeLockMemoryPrivilege` 内存页锁定
 
-逐条开发记录（含每次真跑的判据与数字）在 [docs/PROGRESS.md](docs/PROGRESS.md)。
+每次真跑的判据与数字不单独存档，看 `git log`。
 
 ## 安全边界
 
@@ -148,7 +148,7 @@ crates/
   qzsfs-gui/       egui 前端（--features gui）
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qzsbox-format/   qzsbox-crypto/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（17 份，见下）
+docs/              设计文档（16 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 ```
@@ -175,7 +175,6 @@ packaging/         PKGBUILD
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
 | [跨平台整改计划](docs/跨平台整改计划.md) | F1–F13 的对等整改与实施记录 |
 | [性能](docs/PERF.md) | 基准口径与实测数字 |
-| [开发记录](docs/PROGRESS.md) | 每次做完什么、判据是什么（原 README「状态」段） |
 
 ## 开发与验收
 
