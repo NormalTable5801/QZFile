@@ -304,6 +304,18 @@ impl eframe::App for Gui {
             m.poll();
             live = m.exit.is_none();
         }
+        // 正常收尾（卸载成功 / 卷摘干净后退出码 0）就不该留记录：面板要回到
+        // "可以再挂一次"的样子，而不是停在"后端已退出（0）"等用户手点清理。
+        // 非 0 的**留着**——那种是"为什么退了"，得让人看见。
+        let finished = self.mount.as_ref().and_then(|m| {
+            (m.exit == Some(0)).then(|| (m.session.clone(), m.mountpoint.display().to_string()))
+        });
+        if let Some((session, mnt)) = finished {
+            self.mount = None;
+            self.app
+                .log
+                .push(format!("会话 {session} 已收尾，{mnt} 已摘下"));
+        }
         if let Some(a) = self.attached.as_mut() {
             for ev in a.drain() {
                 if let qzsfs_control::Event::Stat { stat } = ev {
