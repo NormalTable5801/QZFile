@@ -98,6 +98,13 @@ pub(crate) fn mount(
         Some(c) if (0..=255).contains(&c) => Err(c as u8),
         _ => {
             eprintln!("后端被信号终止");
+            // Windows 上"没有退出码"最常见的一种是 delay-load 找不到 WinFsp 的 DLL：
+            // 进程被系统直接带走，一个字都留不下。这里替他点一句，省得对着 2 发呆。
+            #[cfg(windows)]
+            eprintln!(
+                "（Windows：若后端是 winfsp 的，多半是找不到 winfsp-x64.dll——\
+                 装 WinFsp 2.x，或把它的 bin 加进 PATH）"
+            );
             Err(2)
         }
     }

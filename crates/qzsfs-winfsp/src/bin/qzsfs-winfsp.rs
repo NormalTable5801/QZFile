@@ -141,38 +141,88 @@ mod imp {
         Ok(args)
     }
 
-    /// WinFsp 的 `winfsp-x64.dll` 是 **delay-load**：找不到时进程会在第一次调用
-    /// 直接死掉（退出码 `0xC06D007E`），Rust 侧一个字都印不出来——看着像"挂载后
-    /// 秘制崩溃"。所以挂载前先自己找一遍，找不到就把话说明白。
+    /// WinFsp 的 DLL 名（按目标架构）。
+    const DLL_NAME: &str = if cfg!(target_arch = "aarch64") {
+        "winfsp-a64.dll"
+    } else if cfg!(target_arch = "x86") {
+        "winfsp-x86.dll"
+    } else {
+        "winfsp-x64.dll"
+    };
+
+    /// 挂载前先把 WinFsp 的 DLL 加载进来。
     ///
-    /// 只警告、不拦：路径解析是 Windows 的事，我们猜漏了不该把一个本来能挂的
-    /// 环境判死；但至少日志里得有人告诉他该加哪个目录。
-    fn warn_if_winfsp_dll_missing() {
-        let dll = "winfsp-x64.dll";
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-            && dir.join(dll).is_file()
-        {
-            return;
+    /// 绑定是 `/DELAYLOAD` 的：找不到时进程会在第一次调用时直接死掉（退出码
+    /// `0xC06D007E`），Rust 侧一个字都印不出来——看着像"挂载后秘制崩溃"，CLI 还会
+    /// 把它归一成"后端被信号终止"（退出码 2）。
+    ///
+    /// 光警告不够：GUI 从资源管理器起，进程的 PATH 就是系统 PATH，通常没有
+    /// `WinFsp\bin`，用户也没有地方去设。所以照 winfsp 官方 crate 的顺序自己加载：
+    /// 先按名字让 Windows 找（exe 同目录 / PATH），再查安装时写进注册表的
+    /// `InstallDir`。后者比猜 `Program Files` 准——这台机器就装在
+    /// `D:\Program Files (x86)\WinFsp`。
+    fn ensure_winfsp_loaded() -> Result<(), String> {
+        if try_load(DLL_NAME) {
+            return Ok(());
         }
-        if let Some(path) = std::env::var_os("PATH")
-            && std::env::split_paths(&path).any(|d| d.join(dll).is_file())
-        {
-            return;
-        }
-        for guess in [
-            r"C:\Program Files (x86)\WinFsp\bin",
-            r"C:\Program Files\WinFsp\bin",
-        ] {
-            if Path::new(guess).join(dll).is_file() {
-                return;
+        if let Some(dir) = winfsp_install_dir() {
+            let dll = Path::new(&dir).join("bin").join(DLL_NAME);
+            if dll.is_file() && try_load(&dll.to_string_lossy()) {
+                return Ok(());
             }
         }
-        eprintln!(
-            "警告：找不到 {dll}（WinFsp）。它是 delay-load 的，缺了会在第一次调用时\n\
-             以 0xC06D007E 直接退出，看不到别的提示。把 WinFsp 的 bin 目录加进 PATH：\n\
+        Err(format!(
+            "找不到 {DLL_NAME}（WinFsp）。它是 delay-load 的，缺了会在第一次调用时\n\
+             以 0xC06D007E 直接退出，看不到别的提示。装一个 WinFsp 2.x，或把它的\n\
+             bin 目录加进 PATH：\n\
              \x20 $env:PATH += ';D:\\Program Files (x86)\\WinFsp\\bin'"
-        );
+        ))
+    }
+
+    /// `LoadLibraryW` 一次。成功**不释放**：delay-load 之后再按名字找的就是这一个
+    /// 模块，句柄得活到进程结束。
+    #[allow(unsafe_code)]
+    fn try_load(path: &str) -> bool {
+        use windows::Win32::System::LibraryLoader::LoadLibraryW;
+        use windows::core::PCWSTR;
+
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: 只把一根以 NUL 结尾的 UTF-16 交给 LoadLibraryW；wide 活到调用
+        // 返回，句柄刻意不 FreeLibrary，不留悬垂。
+        unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())).is_ok() }
+    }
+
+    /// 读注册表里的 WinFsp 安装目录（`InstallDir`）。
+    ///
+    /// 2.x 的安装包是 32 位的，写的是 `WOW6432Node` 那份，所以先看它；原生 64 位
+    /// 装法写另一份。读不到就返 None，交给调用方报错。
+    #[allow(unsafe_code)]
+    fn winfsp_install_dir() -> Option<String> {
+        use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+        use windows::core::w;
+
+        for subkey in [w!(r"SOFTWARE\WOW6432Node\WinFsp"), w!(r"SOFTWARE\WinFsp")] {
+            let mut buf = [0u16; 260];
+            let mut bytes = std::mem::size_of_val(&buf) as u32;
+            // SAFETY: 容量按字节报给系统，系统不会写过界；失败时 buf 不读。
+            let ok = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    subkey,
+                    w!("InstallDir"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr().cast()),
+                    Some(&mut bytes),
+                )
+                .is_ok()
+            };
+            if ok && bytes >= 2 {
+                let len = (bytes as usize / 2).saturating_sub(1);
+                return Some(String::from_utf16_lossy(&buf[..len]));
+            }
+        }
+        None
     }
 
     #[allow(unreachable_code)]
@@ -288,7 +338,11 @@ mod imp {
             }
         };
 
-        warn_if_winfsp_dll_missing();
+        // DLL 必须在第一次 FFI 之前就位；拿不到就别往下走，否则整个进程静默消失。
+        if let Err(e) = ensure_winfsp_loaded() {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
 
         println!(
             "挂载 {} → {}（{}）",

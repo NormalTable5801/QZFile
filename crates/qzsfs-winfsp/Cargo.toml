@@ -25,7 +25,15 @@ winfsp = "0.13"
 # 免得为了两个 newtype 把 windows crate 也拉进来。
 winfsp-sys = { version = "0.12", default-features = false }
 # 安全描述符不手搓：用 SDDL 让 Windows 自己生成，手写 SID/DACL 的偏移很容易错。
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+# LibraryLoader / Registry 是挂载前"自己把 winfsp-x64.dll 找出来加载"用的：
+# 从资源管理器起的 GUI 没有 WinFsp 的 PATH，delay-load 会在第一次调用时直接死。
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+] }
 
 [build-dependencies]
 winfsp = "0.13"

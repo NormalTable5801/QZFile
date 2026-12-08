@@ -178,7 +178,7 @@ W4 是清单里唯一只能人点的：判据是"编辑器自己认为保存成�
 
 ```powershell
 $env:WINFSP_ROOT = "D:\Program Files (x86)\WinFsp"
-$env:PATH += ";D:\Program Files (x86)\WinFsp\bin"
+$env:PATH += ";D:\Program Files (x86)\WinFsp\bin"   # 可选：后端自己会从注册表找，这里只是保险
 cargo build --release -p qzsfs-cli -p qzsfs-winfsp
 
 New-Item -ItemType Directory -Force D:\qzsfs-w4 | Out-Null
@@ -231,13 +231,41 @@ code Q:\
    `set_basic_info` 同样直传）；单测钉住"FILETIME 进 = FILETIME 出"。
 3. **WinFsp 的 DLL 不在 PATH 上时，进程直接死**。`winfsp-x64.dll` 是 delay-load，
    缺了会在第一次调用时以 `0xC06D007E` 退出，Rust 侧一句话都印不出来（看起来像
-   "挂载后秘制崩溃"）。现在挂载前先找一遍（exe 同目录、PATH、两个默认安装目录），
-   找不到就打印"该把哪个目录加进 PATH"。**§5.1 里那行 `$env:PATH += ...` 不是可选的**，
-   而且只对当前终端有效；想一劳永逸就写进用户环境变量。
+   "挂载后秘制崩溃"）。原来只是挂载前警告一句"该把哪个目录加进 PATH"——这不够，
+   因为**从资源管理器起的 GUI 没有你的终端环境**（见 §5.3）。现在后端自己在第一次
+   FFI 之前把 DLL 加载进来：先 `LoadLibraryW("winfsp-x64.dll")` 让 Windows 按默认
+   顺序找（exe 同目录 / PATH），失败再读注册表
+   `HKLM\SOFTWARE\WOW6432Node\WinFsp`（32 位安装器写的那份，2.x 就是）
+   或 `HKLM\SOFTWARE\WinFsp` 的 `InstallDir`，按 `InstallDir\bin\winfsp-x64.dll`
+   的绝对路径加载；两条都不行才报错退出。§5.1 里那行 `$env:PATH += ...` 因此变成
+   **可选的保险**，不再是前置条件。
 
 实测（2026-12-08，本机）：`qzsfs mount ... --passphrase-file` → `Q:` 出现 →
 写 `hello.txt`（中文两行）读回一致 → `mkdir Q:\sub` → `Get-Item` 时间正常
 （`2026-12-08 17:09:18`）→ `qzsfs unmount Q:` 收尾 → `fsck` 0 问题。
+
+### 5.3 GUI 挂载"后端已退出（2）"就是上面第 3 条
+
+GUI 面板上的退出码不是它自己编的，是 CLI 的返回值：CLI 等后端，后端被信号/异常
+终止时 `qzsfs` 返回 **2**。而 `0xC06D007E`（DLL 找不到）正是"进程一句话没说就没了"
+的典型——于是 GUI 只有一个 `2`，日志是空的（GUI 起的后端 `stderr` 是继承，从资源
+管理器启动时没有地方可看）。
+
+为什么"以前一直好好的"：之前挂载都是在**已经设过 PATH 的终端**里跑的（`cargo run`
+也好、手敲 `qzsfs mount` 也好），进程从 shell 继承了那条 PATH；双击起的 GUI 没有。
+所以这不是哪次提交改坏的——`git log` 里 `--control/--session-id` 那条链路自
+`e28e76a` 合入后没动过挂载方式，坏的一直是"DLL 靠 PATH 找"这个前提。
+
+复现与验证（不需要 GUI）：在**剥掉 WinFsp 的 PATH** 后再走一遍 GUI 的调用形状。
+
+```powershell
+$env:PATH = (($env:PATH -split ';' | Where-Object { $_ -notlike '*WinFsp*' }) -join ';')
+.\target\release\qzsfs.exe mount D:\qzsfs-w4\w4.qzs Q: --rw `
+    --passphrase-file D:\qzsfs-w4\pass.txt
+```
+
+修之前这条命令的结局是 `后端被信号终止` + 退出码 2（= GUI 面板上的样子）；
+修之后 `Q:` 正常出现，`err` 里也没有那句警告的升级版。
 
 ---
 
