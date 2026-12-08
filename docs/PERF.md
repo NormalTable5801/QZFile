@@ -39,7 +39,7 @@
    这一项只在挂载路径上体现，CLI 基准测不到；QEMU 客户机里 128×512 B 写一次提交
    （`stat` 立刻看到 64 KiB）已验证功能正确，吞吐数字留给有 `/dev/fuse` 的 CI。
    Windows 侧同策略的实测是 32 MiB 写 14.1 s / 读 4.1 s（`mount_smoke`，debug 构建），
-   **只作"能用"的证据，不作性能结论**——两端对等表还没做，见 `docs/跨平台整改计划.md` §8.4。
+   **只作"能用"的证据，不作性能结论**——两端对等表还没做（`docs/跨平台整改计划.md` F11）。
 4. **按段读 + 128 KiB 预读**：`cat` 64 MiB 从整文件读改成按段读，FUSE 顺序读每 128 KiB
    只解一次 extent；CLI 的 `cat` 本身是一次整读，所以这里只体现"318 MiB/s 不是瓶颈"。
 
@@ -102,7 +102,7 @@ cmp /tmp/src1g.bin /tmp/back1g.bin && echo 一致
 卸载与体检：`qzsfs unmount /mnt/q`、`qzsfs fsck /data/perf1g.qzs --passphrase-file /tmp/pass`。
 吞吐 = 1024 MiB ÷ 秒数；`dd … bs=1M count=1024` 就是为了让源文件正好 1 GiB，
 读写都用 `cp`（普通 `read`/`write`，与 FUSE 实际走的路径一致）。
-填完把数字写进上表，并划掉 `docs/开工计划.md` §6.13「没做完」里的这一条。
+填完把数字写进上表。
 
 ## 已知瓶颈（下一步）
 

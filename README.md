@@ -173,7 +173,7 @@ packaging/         PKGBUILD
 | [双系统开发](docs/双系统开发.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |
 | [依赖与环境清单](docs/依赖与环境清单.md) | 工具链、系统依赖、crate 白名单、协作规则 |
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
-| [跨平台整改计划](docs/跨平台整改计划.md) | F1–F13 的对等整改与实施记录 |
+| [跨平台整改计划](docs/跨平台整改计划.md) | F1–F13 的对等整改、负向验收、不做清单 |
 | [性能](docs/PERF.md) | 基准口径与实测数字 |
 
 ## 开发与验收
@@ -184,7 +184,7 @@ pwsh scripts/gate.ps1                          # Windows：同一条命令，CI 
 scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden + 10 万文件规模
 ```
 
-测试分六层：单元 / golden 向量 / 真挂载语义 / 崩溃注入 / 性能 / 威胁覆盖。每层跑在哪台机器、判据是什么、现在到哪一步，见 [测试计划](docs/TEST-PLAN.md)。
+测试分六层：单元 / golden 向量 / 真挂载语义 / 崩溃注入 / 性能 / 威胁覆盖。每层跑在哪台机器、判据是什么，见 [测试计划](docs/TEST-PLAN.md)。
 
 还有几条不可用 `cargo test` 替代的人工验收，脚本在 `scripts/`：`mount-readonly-smoke.sh`、`mount-rw-smoke.sh`（Linux 真挂载）、`qemu-smoke.sh`（QEMU 真内核，补 `/dev/fuse`）、`crash-200.sh` / `crash-smoke.ps1`（断电 200 次）、`security-check.sh` / `.ps1`、`policy-check.sh`、`bench.sh`。
 

@@ -412,7 +412,7 @@ egui 的即时模式里每个字符串每帧重绘，也没有 CSS 兜底：写�
 - 拖拽：`.qzsbox`/`.bin` 同时填"开封"与"检视"，`.pub` 填收件人，其余按"① 是否为空"当私钥或明文；路由是纯函数 `classify_drop()` + 3 条单测。**窗口级真拖放未验**（合成 XDND 源没能让 winit 回 `XdndStatus`），留人工。
 - GUI 的 control 用例修了一个测试竞态（同秒两个测试撞同一临时目录）。
 
-**G2 已全做完（2026-12-07 拆成两刀）：G2a 口令通道跨平台**（匿名管道 + `--passphrase-fd=0`，设计里的 `--passphrase-handle` 因此作废）、**G2b 控制通道命名管道**（`qzsfs_control::session` 两个后端共用；Windows 上 `status`/`cancel`/`unmount`/GUI 挂载会话都通）。**仍未做**：G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放（H2 已于同日补上，见 §6.1）。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）已在两处补齐：Linux 真内核用 QEMU 客户机跑完（`scripts/qemu-smoke.sh`），Windows 用 WinFsp 真挂载跑完（含 1 GiB，见 `docs/WINFSP.md` §5）。详见 [开工计划](开工计划.md) §6.9。
+**G2 已全做完（2026-12-07 拆成两刀）：G2a 口令通道跨平台**（匿名管道 + `--passphrase-fd=0`，设计里的 `--passphrase-handle` 因此作废）、**G2b 控制通道命名管道**（`qzsfs_control::session` 两个后端共用；Windows 上 `status`/`cancel`/`unmount`/GUI 挂载会话都通）。**仍未做**：G3 的 MSI/NSIS（Windows 侧）、窗口级真拖放（H2 已于同日补上，见 §6.1）。因此 G1 验收标准（"建卷 → 挂载 → 写 1 GiB → 卸载"）已在两处补齐：Linux 真内核用 QEMU 客户机跑完（`scripts/qemu-smoke.sh`），Windows 用 WinFsp 真挂载跑完（含 1 GiB，见 `docs/WINFSP.md` §5）。详见 [控制通道 v1](控制通道-v1.md) 与 [WINFSP](WINFSP.md) §5。
 
 
 ---
@@ -450,9 +450,9 @@ egui 的即时模式里每个字符串每帧重绘，也没有 CSS 兜底：写�
 |---|---|---|---|
 | 建卷 → 挂载 → 读写 1 GiB → 卸载 | | 1 GiB 走 CLI（19.0 s）；真内核走 QEMU（64 MiB + 偏移写，`== PASS`） | |
 | X11 会话起界面 | | ✅ Xvfb + openbox（`1080x720`，全流程含解锁/改口令真点） | |
-| Wayland 会话起界面 | | ✅ sway headless（pixman 后端，`1280x800`，界面完整、中文字形正常，见 `docs/TEST-PLAN.md` §20a） | ✅ 同一套 wlroots/EGL 路径，winit 侧无分支 |
+| Wayland 会话起界面 | | ✅ sway headless（pixman 后端，`1280x800`，界面完整、中文字形正常） | ✅ 同一套 wlroots/EGL 路径，winit 侧无分支 |
 | GNOME（mutter）下起界面 | | ✅ mutter 42 `--headless --virtual-monitor 1280x800`，`wl_surface.attach`+`commit` 持续出帧 12 s 无错 | |
-| KDE（KWin）下起界面 | | ⏳ KWin virtual 后端装在跑，见 §20a | ⏳ 同左 |
+| KDE（KWin）下起界面 | | ⏳ KWin virtual 后端未跑通（容器禁止带 capability 的二进制） | ⏳ 同左 |
 | 150% 缩放界面不糊 | | | |
 | fcitx5 / 微软拼音 在口令框与卷名框 | | | |
 | 从文件管理器拖入 `.bin` | | | |
