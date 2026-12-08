@@ -397,6 +397,11 @@ impl eframe::App for UnlockApp {
         // H2：只试一次，失败也不拦着用户输口令（防截屏是加固，不是正确性）。
         #[cfg(windows)]
         DENY_CAPTURE.call_once(|| deny_capture(frame));
+        // Linux 没有等价的防截屏 API（docs/THREAT-MODEL.md §6 第 4 条），
+        // 这条 `let _` 是为了在 Linux 上把"我知道它没用、也不打算假装用了"写进代码，
+        // 而不是靠 `#[allow(unused_variables)]` 把它藏起来。
+        #[cfg(not(windows))]
+        let _ = frame;
         if self.outcome.is_some() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
