@@ -220,7 +220,10 @@ impl Gui {
                         v.lock();
                     }
                     self.last_fsck = None;
-                    self.app.log.push(format!("改口令：{}", idx + 1));
+                    // 日志写路径不写行号：过两天回看"改口令：3"没人知道是哪个卷。
+                    if let Some(p) = &path {
+                        self.app.log.push(format!("改口令 {}", p.display()));
+                    }
                     // 挂着的会话用的是改之前的口令派生的会话密钥，重挂才换得掉。
                     let mounted = path.as_deref().is_some_and(|p| self.mounted_here(p));
                     self.app.note(
@@ -1278,11 +1281,16 @@ impl Gui {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
 
+        // 卷镜像那条路由自己会记一行"打开 …"，这里不再叠一条"拖入 …"。
+        let mut log_drop = true;
         match classify_drop(&path, self.box_key.trim().is_empty(), head_magic(&path)) {
-            DropTarget::Volume => match self.app.add_volume(&path) {
-                Ok(idx) => self.select(Some(idx)),
-                Err(e) => self.app.note(false, e),
-            },
+            DropTarget::Volume => {
+                log_drop = false;
+                match self.app.add_volume(&path) {
+                    Ok(idx) => self.select(Some(idx)),
+                    Err(e) => self.app.note(false, e),
+                }
+            }
             DropTarget::Capsule => {
                 // 既可能想开、也可能只想看头：两边都填上，用户按哪个按钮都顺。
                 self.box_open_in.clone_from(&shown);
@@ -1302,7 +1310,9 @@ impl Gui {
                 self.app.notice = Some((true, format!("明文：{name}")));
             }
         }
-        self.app.log.push(format!("拖入 {shown}"));
+        if log_drop {
+            self.app.log.push(format!("拖入 {shown}"));
+        }
     }
 
     /// 输出已存在且没勾"覆盖"？带口令的动作要先拦下来：`qzsbox` 会**先**撞
