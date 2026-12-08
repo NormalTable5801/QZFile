@@ -112,10 +112,11 @@ QZSFS——建卷、挂载、体检：
 
 ```bash
 qzsfs create  vault.bin --size 8G          # 默认 8 GiB；64 MiB–16 TiB，4 KiB 对齐
-qzsfs mount   vault.bin /mnt/vault --rw    # Linux：挂到路径
-qzsfs mount   vault.bin Q: --rw            # Windows：挂成盘符
+qzsfs mount   vault.bin --rw               # 不写挂载点：挂到临时目录，卸载后自清
+qzsfs mount   vault.bin /mnt/vault --rw    # Linux：指定路径（不存在会替你建）
+qzsfs mount   vault.bin Q: --rw            # Windows：指定盘符（不写则自动挑一个空闲的）
 qzsfs status                               # 当前挂着的卷（含控制会话）
-qzsfs unmount /mnt/vault                   # 或 Q:
+qzsfs unmount /mnt/vault                   # 或 Q:；Ctrl-C 同样走这条收尾路径，别用 kill
 qzsfs fsck    vault.bin                    # 只读一致性扫描，有问题退出码 6
 ```
 

@@ -15,6 +15,10 @@
 //!
 //! 卸载：控制通道里发 `unmount`（CLI 的 `qzsfs unmount` 就是），或 `net use Q: /delete`
 //! 之后按回车，或直接结束进程。
+//!
+//! **Ctrl-C 与 Linux 侧同一语义**（`docs/跨平台整改计划.md` §2 F14）：控制台事件
+//! 处理器只置位，主循环看到之后 `drop(host)` 摘盘符——和 `qzsfs unmount` 走同一条路。
+//! 在此之前 Ctrl-C 是直接终止进程：写回缓存来不及刷、盘符留着、日志一个字都没有。
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -41,6 +45,48 @@ mod imp {
     use qzsfs_control::Event;
     use qzsfs_control::session::{Session, StartOptions};
     use qzsfs_winfsp::mount;
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// 收到 Ctrl-C / Ctrl-Break / 控制台关闭了。
+    ///
+    /// 处理器里**只置位**：`CTRL_CLOSE_EVENT` 只给 5 s 窗口，在处理器里刷缓存
+    /// 就是和系统比快；真正的摘盘符在主循环里做，和 `qzsfs unmount` 同一条路径。
+    static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+    fn shutdown_requested() -> bool {
+        SHUTDOWN.load(Ordering::SeqCst)
+    }
+
+    /// 返回 `TRUE` = 事件已处理，系统别再按默认动作杀进程。
+    ///
+    /// 返回类型是 `windows_core::BOOL`（`windows-result` 里的 newtype，不是 `i32` 别名），
+    /// 所以写 `BOOL::from(true)` 而不是 `1`。
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn on_console_ctrl(_ctrl_type: u32) -> windows::core::BOOL {
+        SHUTDOWN.store(true, Ordering::SeqCst);
+        windows::core::BOOL::from(true)
+    }
+
+    /// 挂载后把 Ctrl-C 接过来：先收尾，再退出。
+    ///
+    /// 在此之前这一端是"直接终止进程"——和 Linux 侧改之前完全一样。
+    #[allow(unsafe_code)]
+    fn install_shutdown_hook() {
+        use windows::Win32::System::Console::{PHANDLER_ROUTINE, SetConsoleCtrlHandler};
+
+        // SAFETY: 只注册本文件里的一个固定函数，不捕获任何指针；返回 `Err` 表示
+        // 没装上（极少见），此时行为退回"默认终止"，不影响挂载本身。
+        // 显式标成 `PHANDLER_ROUTINE`：返回值类型的别名在 windows 0.61 里是
+        // `windows_core::BOOL`，靠类型标注做强制转换，别让编译器去猜。
+        let handler: PHANDLER_ROUTINE = Some(on_console_ctrl);
+        unsafe {
+            // 先清掉从 `qzsfs mount` 继承来的"忽略 Ctrl-C"：那个旗标会被子进程继承，
+            // 不清的话处理器根本不会被调用（父进程要的是自己别先死，不是儿子也别收尾）。
+            let _ = SetConsoleCtrlHandler(None, false);
+            let _ = SetConsoleCtrlHandler(handler, true);
+        }
+    }
 
     fn usage() -> ExitCode {
         eprintln!(
@@ -362,6 +408,7 @@ mod imp {
             mount_point.to_string_lossy(),
             if read_only { "只读" } else { "读写" }
         );
+        install_shutdown_hook();
         let host = match mount(&image, &passphrase, mount_point, read_only) {
             Ok(h) => h,
             Err(e) => {
@@ -389,10 +436,10 @@ mod imp {
             None
         };
 
-        // 主循环：等"有人要求卸载/取消"。没有控制通道时退回原来的两种收尾。
+        // 主循环：等"有人要求卸载/取消"，或 Ctrl-C。
         if let Some(session) = session {
             let code = loop {
-                if session.shared.unmount_requested() {
+                if session.shared.unmount_requested() || shutdown_requested() {
                     break 0u8;
                 }
                 if session.shared.cancelled() {
@@ -400,6 +447,9 @@ mod imp {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             };
+            if shutdown_requested() {
+                println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
+            }
             // 摘盘符：host 一 drop，WinFsp 就把挂载点放掉。
             session.shared.set_mounted(false);
             drop(host);
@@ -414,13 +464,31 @@ mod imp {
             // GUI 场景（无控制通道时）：stdin 就是那根口令管道，读帧之后已经 EOF，
             // 再 `read_line` 会立刻拿到 EOF —— 那会让进程当场退出、挂载一闪而过。
             println!("已挂载（由 GUI 管理生命周期）。");
-            loop {
-                std::thread::sleep(Duration::from_secs(3600));
+            while !shutdown_requested() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            drop(host);
+            return ExitCode::SUCCESS;
+        }
+
+        // 回车退出是给人用的；Ctrl-C 也要能收尾，所以不能阻塞在 `read_line` 上。
+        println!("已挂载，回车退出（Ctrl-C 同样先收尾再退）。");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+            let _ = tx.send(());
+        });
+        loop {
+            if shutdown_requested() {
+                println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
+                break;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
-        println!("已挂载，回车退出（或在资源管理器里断开）。");
-        let mut line = String::new();
-        let _ = std::io::stdin().read_line(&mut line);
         drop(host);
         ExitCode::SUCCESS
     }

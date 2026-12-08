@@ -16,9 +16,13 @@
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
 
 #[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::ExitCode;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::time::Duration;
 
 #[cfg(unix)]
 use fuser::MountOption;
@@ -26,6 +30,189 @@ use fuser::MountOption;
 use qzsfs_fuse::Tree;
 #[cfg(unix)]
 use qzsfs_fuse::control::{Session, StartOptions};
+
+/// 收到 SIGINT / SIGTERM / SIGHUP 了。
+///
+/// handler 里**只置位**：信号处理器只能做 async-signal-safe 的事，
+/// 打印、加锁、分配内存都不在其中。真正的收尾在 100 ms 轮询线程里做。
+#[cfg(unix)]
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+/// 第二次 Ctrl-C：不再客气，直接 `umount2(MNT_DETACH)`。
+#[cfg(unix)]
+static FORCE_SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn shutdown_requested() -> bool {
+    SHUTDOWN.load(Ordering::SeqCst)
+}
+
+#[cfg(unix)]
+extern "C" fn on_shutdown_signal(_sig: libc::c_int) {
+    if SHUTDOWN.swap(true, Ordering::SeqCst) {
+        FORCE_SHUTDOWN.store(true, Ordering::SeqCst);
+    }
+}
+
+/// 接 SIGINT / SIGTERM / SIGHUP，带 `SA_RESTART`。
+///
+/// 少了它：被 SIGINT 杀掉的进程不跑 `Drop`、不调 `umount2`，内核里留下一条
+/// `Transport endpoint is not connected` 的死挂载（F14 第 4 条）。
+#[cfg(unix)]
+fn install_shutdown_hook() {
+    // SAFETY: `sigaction` / `sigemptyset` 只写本进程的信号处置表和这个局部结构体；
+    // `action` 在两次调用期间存活，`SA_RESTART` 让被中断的 syscall 自动重试。
+    #[allow(unsafe_code)]
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_shutdown_signal as extern "C" fn(libc::c_int) as usize;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaction(sig, &action, std::ptr::null_mut());
+        }
+    }
+}
+
+/// root 可以走 `umount2(MNT_DETACH)` 兜底，没有 fusermount 也能收尾。
+#[cfg(unix)]
+fn is_root() -> bool {
+    // SAFETY: `geteuid` 只读本进程的凭证，没有副作用。
+    #[allow(unsafe_code)]
+    let uid = unsafe { libc::geteuid() };
+    uid == 0
+}
+
+#[cfg(unix)]
+fn find_in_path(prog: &str) -> Option<PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join(prog);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    // PATH 被裁过的环境（systemd unit、容器 entrypoint）里，这几条常常是唯一线索。
+    for dir in ["/bin", "/usr/bin", "/sbin", "/usr/sbin"] {
+        let cand = Path::new(dir).join(prog);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// 挂载前三项检查：挂载点、`/dev/fuse`、`fusermount3`。
+///
+/// 顺序有意义：先看挂载点（最常见、最容易修），再看 `/dev/fuse`（容器里没有），
+/// 最后看 fusermount3（没装 fuse3）。**三项全过才起控制会话**——原来的顺序是
+/// 先打"控制通道：…（会话 …）"再挂载，挂载一失败，那句日志看起来就像"已经成功了"。
+///
+/// 返回"这个挂载点目录是不是本次建的"。
+#[cfg(unix)]
+fn preflight(mountpoint: &Path) -> Result<bool, String> {
+    let created = match std::fs::metadata(mountpoint) {
+        Ok(m) if m.is_dir() => false,
+        Ok(_) => return Err(format!("挂载点 {} 存在，但不是目录", mountpoint.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(mountpoint).map_err(|e| {
+                format!(
+                    "建不了挂载点 {}：{e}\n  父目录不可写的话换 ~/mnt/xxx，或加 sudo",
+                    mountpoint.display()
+                )
+            })?;
+            true
+        }
+        Err(e) => return Err(format!("挂载点 {}：{e}", mountpoint.display())),
+    };
+
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/fuse")
+    {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err("/dev/fuse 不存在：这个环境没有 FUSE（容器要 --device /dev/fuse）".into());
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(
+                "/dev/fuse 打不开（PermissionDenied）：容器要 --device /dev/fuse，并给 SYS_ADMIN"
+                    .into(),
+            );
+        }
+        Err(e) => return Err(format!("/dev/fuse 打不开：{e}")),
+    }
+
+    if find_in_path("fusermount3").is_none() && find_in_path("fusermount").is_none() && !is_root() {
+        return Err("找不到 fusermount3：装 fuse3（apt install fuse3 / pacman -S fuse3）".into());
+    }
+    Ok(created)
+}
+
+/// 挂载失败时说人话。原来那句"需要 /dev/fuse 与 fusermount3"是写死的，
+/// 和真实原因无关——`/mnt/d` 那次就是被它指错了方向（F14 第 1、2 条）。
+#[cfg(unix)]
+fn mount_error_hint(e: &std::io::Error, mountpoint: &Path) -> String {
+    if !mountpoint.is_dir() {
+        return format!("挂载点 {} 不存在或不是目录", mountpoint.display());
+    }
+    match e.raw_os_error() {
+        Some(libc::ENOENT) => {
+            "/dev/fuse 或 fusermount3 缺失（apt install fuse3，并确认 /dev/fuse 在）".to_string()
+        }
+        Some(libc::EPERM | libc::EACCES) => {
+            "权限不足：容器没把 /dev/fuse 交给本进程，或这个挂载点不属于你".to_string()
+        }
+        Some(libc::EBUSY) => "这个目录已经挂着东西，先卸掉原来那个".to_string(),
+        Some(libc::EEXIST) => "该目录已经有同名挂载，先 unmount".to_string(),
+        _ => match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                "权限不足：/dev/fuse 或挂载点不可用".to_string()
+            }
+            std::io::ErrorKind::NotFound => "/dev/fuse 或 fusermount3 缺失".to_string(),
+            std::io::ErrorKind::AlreadyExists => "该目录已挂着东西".to_string(),
+            _ => format!("{e}"),
+        },
+    }
+}
+
+/// 与 `qzsfs unmount` 完全相同的收尾顺序，只是由信号触发。
+///
+/// 先 `fusermount3 -u`（非 root 也能用），再 `fusermount -u`，最后
+/// `umount2(MNT_DETACH)`。第二次 Ctrl-C 跳过前两条，直接 MNT_DETACH。
+#[cfg(unix)]
+fn teardown_mount(mnt: &str) {
+    if !FORCE_SHUTDOWN.load(Ordering::SeqCst) {
+        for prog in ["fusermount3", "fusermount"] {
+            if std::process::Command::new(prog)
+                .args(["-u", mnt])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return;
+            }
+        }
+    }
+    detach(mnt);
+}
+
+/// 卸载后：目录是本次建的、且空了，就删掉。
+#[cfg(unix)]
+fn cleanup_mountpoint(path: &Path, created: bool) {
+    if !created {
+        return;
+    }
+    if qzsfs_control::is_mounted(&path.to_string_lossy()) {
+        return;
+    }
+    match std::fs::remove_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+        Err(e) => eprintln!("挂载点 {} 没删掉：{e}", path.display()),
+    }
+}
 
 #[cfg(windows)]
 fn main() {
@@ -157,6 +344,22 @@ fn run() -> ExitCode {
         return ExitCode::from(1);
     };
 
+    // ── 挂载前检查（F14）：三项全过才往下走 ──
+    //
+    // 放在开卷之前、`Session::start` 之前。理由有两个：环境不对时不该先向用户
+    // 要口令；而"会话先起、挂载后失败"正是把协作者带偏的那条日志。
+    // `--control-only` 不挂内核，不该被这三项卡住。
+    let mut created_mountpoint = false;
+    if !control_only {
+        match preflight(&mountpoint) {
+            Ok(created) => created_mountpoint = created,
+            Err(msg) => {
+                eprintln!("挂载前检查没通过：{msg}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
     // H3（Linux 这一半）：关掉 dumpable。先于开卷——口令还在手里的时候就该关。
     // 结果照实回报：`Applied` 之外的任何状态都不许静默吞掉（F2）。
     let h3 = qzsfs_device::harden::deny_dump();
@@ -173,6 +376,8 @@ fn run() -> ExitCode {
         Ok(t) => t,
         Err(e) => {
             eprintln!("开卷失败：{e}");
+            // 挂载点是这次建的、又没挂上：别把自己的垃圾留给用户。
+            cleanup_mountpoint(&mountpoint, created_mountpoint);
             return ExitCode::from(e.exit_code());
         }
     };
@@ -205,6 +410,7 @@ fn run() -> ExitCode {
             }
             Err(e) => {
                 eprintln!("控制通道起不来：{e}");
+                cleanup_mountpoint(&mountpoint, created_mountpoint);
                 return ExitCode::from(2);
             }
         }
@@ -221,9 +427,25 @@ fn run() -> ExitCode {
                 .as_ref()
                 .map_or_else(|| "-".to_string(), |s| s.shared.info.session.clone())
         );
-        let code = session.as_ref().map_or(0, |s| s.wait_for_exit());
+        // Ctrl-C 在这里就是"退出"：control-only 不挂内核，没什么要收尾的。
+        // 信号钩子刻意装在它之后——提前装会把"信号先到、挂载后到"变成竞态。
+        let code = match session.as_ref() {
+            Some(s) => loop {
+                if s.shared.unmount_requested() {
+                    break 0i32;
+                }
+                if s.shared.cancelled() {
+                    break 7i32;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            },
+            None => 0,
+        };
         return ExitCode::from(u8::try_from(code).unwrap_or(2));
     }
+
+    // 信号收尾：Ctrl-C 走与 `qzsfs unmount` 完全相同的路径。
+    install_shutdown_hook();
 
     let mut options = vec![
         MountOption::FSName("qzsfs".to_string()),
@@ -238,34 +460,36 @@ fn run() -> ExitCode {
         options.push(MountOption::RO);
     }
 
-    // 卸载/取消请求 → 让内核先断，mount2 自然返回。
+    // 卸载/取消/信号 → 让内核先断，mount2 自然返回。
     //
-    // 三条路，从"最不打扰"到"最兜底"：
-    // 1. `fusermount3 -u`（桌面机的常规路径，非 root 也能工作）；
-    // 2. `fusermount -u`（老发行版）；
-    // 3. `umount2(MNT_DETACH)` 直接系统调用——initramfs / 容器 / CI 里往往**一个
-    //    fusermount 都没有**，QEMU 客户机实测就是这种情况，前两条都不可用。
-    //    这一步要 root，所以只在前两条失败后才走。
-    if let Some(s) = session.as_ref() {
+    // 之前只有"控制通道说卸载"这一条路，于是 Ctrl-C（默认动作 = 杀进程）就成了
+    // 一条静默的数据损坏路径：`Drop` 不跑、`umount2` 不调，内核挂载点留在
+    // `Transport endpoint is not connected` 状态。现在四条路汇到同一个函数：
+    // 控制通道的 unmount / cancel、SIGINT/SIGTERM/SIGHUP、第二次 Ctrl-C（直接 MNT_DETACH）。
+    //
+    // 兜底不能只有 `fusermount3`：initramfs / 容器 / CI 里往往一个 fusermount 都没有，
+    // QEMU 客户机实测就是这种情况，所以 `umount2(MNT_DETACH)` 这一档必须在。
+    {
+        let shared = session.as_ref().map(|s| std::sync::Arc::clone(&s.shared));
         let mnt = mountpoint.to_string_lossy().into_owned();
-        let shared = std::sync::Arc::clone(&s.shared);
         std::thread::spawn(move || {
+            // `seen_mounted` 防一个真实竞态：信号可能比 `mount2` 更早到。
+            // 那时去摘挂载什么也做不了，只能等它挂上再摘——否则会留下一个
+            // "谁也没卸"的挂载点，而进程还活着。
+            let mut seen_mounted = false;
             loop {
-                if shared.unmount_requested() || shared.cancelled() {
+                seen_mounted |= qzsfs_control::is_mounted(&mnt);
+                let asked = shared
+                    .as_ref()
+                    .is_some_and(|s| s.unmount_requested() || s.cancelled());
+                let signalled =
+                    shutdown_requested() && (seen_mounted || FORCE_SHUTDOWN.load(Ordering::SeqCst));
+                if asked || signalled {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(100));
             }
-            for prog in ["fusermount3", "fusermount"] {
-                if std::process::Command::new(prog)
-                    .args(["-u", &mnt])
-                    .status()
-                    .is_ok_and(|s| s.success())
-                {
-                    return;
-                }
-            }
-            detach(&mnt);
+            teardown_mount(&mnt);
         });
     }
 
@@ -287,10 +511,15 @@ fn run() -> ExitCode {
                 s.shared.set_mounted(false);
                 s.emit(&qzsfs_control::Event::Bye { code: 0 });
             }
+            cleanup_mountpoint(&mountpoint, created_mountpoint);
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("挂载失败：{e}（需要 /dev/fuse 与 fusermount3）");
+            // 不再写"（需要 /dev/fuse 与 fusermount3）"那种固定文案：
+            // 真实原因可能是挂载点不存在、目录已被占用、权限不足，四类的处置完全不同。
+            eprintln!("挂载失败：{e}");
+            eprintln!("  {}", mount_error_hint(&e, &mountpoint));
+            cleanup_mountpoint(&mountpoint, created_mountpoint);
             ExitCode::from(2)
         }
     }

@@ -22,7 +22,7 @@
 | **L1** | 单元测试（访问器、拒绝路径、长度算术、密码学） | 两端 + CI | `cargo test` |
 | **L2** | golden 向量（逐字节） | 两端 + CI | `cargo test` |
 | **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 真机 | 手动脚本 |
-| **L4** | 崩溃与故障注入（`kill -9`、断电） | Linux 主 / Windows 仅进程内 | 手动 |
+| **L4** | 崩溃与故障注入（`kill -9`、断电） | Linux 主 / Windows 仅进程内 | 手动（`kill -9` 档已自动化，断电档见 §5.1） |
 | **L5** | 性能基准（fio / 自研） | Linux NVMe | 手动 |
 | **L6** | 两端比对（哈希、`info --json`、`fsck -n`） | 两端 | 手动 |
 
@@ -105,6 +105,50 @@
 **一致性扫描判据（L2）**：`fsck -n` 现在连 extent 表的**覆盖连续性**一起判——有洞、重叠、越过文件尾、覆盖不足、长度为 0、空文件挂 extent 记 `extent-coverage`；文件 `size` 与块数不匹配记 `size-blocks-mismatch`。短符号链接内联不占块，按 0 块算。
 
 **崩溃恢复（L3）**：`scripts/crash-recovery-smoke.sh`（只用 CLI，不需要 `/dev/fuse`）。写入进程被 `kill -9` 后：`fsck` 必须干净、`open_rw` 重放 journal 后仍干净、目标文件长度是 512 KiB 的整数倍、内容全零。写路径按 128 块一次事务提交，所以"崩在中间"表现为"最后若干个 512 KiB 块没进去"，不允许出现半块或越界尾巴。
+
+### 5.1 断电档（L4 的第二档，已排期，尚未实跑）
+
+`kill -9` 只证明**进程被强杀**这一档：内核还在、页缓存还在、`fsync` 的语义完好。
+它证明不了"掉电"——**唯一能把"回滚"变成"损坏"的路径是底层不兑现 `fsync`**
+（网络盘、部分 FUSE、无掉电保护的 SSD）。这一档必须真的把电切掉，而且要在
+"块正在写"的窗口里切。
+
+**做法（`virsh destroy`，不是 `shutdown`）**
+
+```sh
+# 1. 一次性：建含 QZSFS 卷的目标盘（qcow2，独立于系统盘）
+qemu-img create -f qcow2 /var/lib/libvirt/images/qzsfs-data.qcow2 8G
+
+# 2. 客户机里（QEMU guest，Linux）：
+#    fio 持续写：4 KiB 随机写 + 128 KiB 顺序写各一路，让 journal 一直在提交
+#    sync=0；写 30 s 后由宿主侧切断
+fio --name=w --filename=/mnt/qz/f --rw=randwrite --bs=4k --size=2G --ioengine=libaio \
+    --iodepth=16 --direct=0 --runtime=30 --time_based
+
+# 3. 宿主侧循环 200 轮：
+for i in $(seq 1 200); do
+  virsh destroy qzsfs-guest          # 等价于拔电：QEMU 进程被 SIGKILL，未落盘的写丢失
+  virsh start qzsfs-guest
+  # 客户机里：qzsfs fsck /mnt/vault.qzs → 必须零错误；随后 open_rw 重放 → 再 fsck → 零错误
+done
+```
+
+判据（与 §5 第 8 行同一条，加两条）：
+
+| # | 判据 | 现在 |
+|---|---|---|
+| 1 | 200 轮后 `fsck` 零错误（每轮都查，不是最后查一次） | ⬜ |
+| 2 | 已 `fsync` 的数据一条不丢；最多丢"未提交的那一次事务"（≤128 块 = 512 KiB） | ⬜ |
+| 3 | 不出现"半新半旧"：文件长度是 512 KiB 的整数倍，尾部全零 | ⬜ |
+| 4 | 撕裂块被 AEAD tag 检出（不允许"解得开但内容错"） | ⬜ |
+
+**扇区半写（撕裂写）这一维不能只靠 `virsh destroy`**：它丢的是"还没到盘上的写"，
+到盘上的写仍然是完整的 4 KiB 扇区。要造"写了一半的扇区"，得在 QEMU 侧用
+`blkdebug` 注入（`write_aio` 事件 + `once` 规则，只写前半段），或用 `dm-flakey`
+让某一次写失败。两种做法都还没接进脚本，登记为欠账。
+
+**当前结论**：`crash-200` 的 200/200 只覆盖"进程被强杀"；本档 ⬜。
+在它变 ✅ 之前，对外只能说"断电安全按设计成立、实证不足"，不能说"验过了"。
 
 ## 6. 篡改矩阵
 
@@ -215,6 +259,17 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 | T14 私钥被盗 | 不可测；只验收"文档与文案明示" | — |
 | T15 并发写两端差异 | M5 实测是否有开关 | L3 |
 
+**T6 的实测结论（2026-12-08）：⬜ 未实测。**
+
+- 格式侧已经成立的：A/B 两份超级块各占一整块（块 0 / 块 1），块内是 4 KiB 页对齐的
+  两页，**没有任何一次 4 KiB 写能同时落在两页上**；`tamper.rs::single_superblock_tamper_falls_back`
+  验过"A 坏 → 走 B"这条读路径。
+- 还没成立的：这是**排布推理**，不是掉电实证。真实设备上的"同页"风险来自
+  4 KiB 页内的部分写（sector tear）和写缓存重排，只有 §5.1 的 200 轮断电（外加
+  `blkdebug` 的撕裂注入）能证伪。
+- 结论口径：T6 记为"设计成立、实证缺失"，与 §13 的欠账第 8 条同一个来源；
+  在 §5.1 变 ✅ 之前不许写成"已验"。
+
 **读法**：它存在的意义是每次交付能回答"这次多堵了哪一行"。
 
 ---
@@ -228,6 +283,8 @@ fuzz 语料要进仓库（`tests/corpus/`），失败样本必须转成回归用
 5. **Windows 挂载只剩一条没验**：W4（VS Code 保存）。
 6. **`scripts/crash-smoke.ps1` 未实跑**："建卷 + 强杀"在本机被安全策略拦下，需人工跑一次。
 7. **Windows 写吞吐偏低**：release 3.7 MiB/s（Linux 26 MiB/s），差在每事务的 `FlushFileBuffers`，group commit / 并行加密未做。
+8. **断电档没跑**：L4 只完成了 `kill -9`（`crash-200` 200/200）。§5.1 那套
+   `virsh destroy` 200 轮 + `blkdebug` 撕裂注入仍是 ⬜，T6 因此只能算"设计成立、实证缺失"。
 
 ---
 

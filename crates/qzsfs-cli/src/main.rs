@@ -88,7 +88,7 @@ fn run(args: &[String]) -> Result<(), u8> {
             let m = parse_mount(&args[1..])?;
             mount::mount(
                 &m.image,
-                &m.mountpoint,
+                m.mountpoint.as_deref(),
                 m.rw,
                 m.pass_file.as_deref(),
                 m.pass_fd,
@@ -261,8 +261,9 @@ fn usage() {
       （同一 fd 上按先旧帧、后新帧的顺序读，GUI 的 helper 就是这么写的）
   qzsfs destroy <镜像> --yes [--passphrase-file 文件]
       清空全部密钥槽，数据不可恢复
-  qzsfs mount <镜像> <挂载点> [--rw] [--passphrase-file 文件]
-      前台挂载（转交 qzsfs-fuse / qzsfs-winfsp）；Ctrl-C 或 unmount 结束
+  qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件]
+      前台挂载（转交 qzsfs-fuse / qzsfs-winfsp）；不写挂载点就挂到临时目录
+      Ctrl-C 由后端收尾（等同 unmount），父进程只等它退出
   qzsfs unmount <挂载点>
   qzsfs status
       报内核里挂着的 QZSFS 卷（无控制通道，只报挂载点/源/读写）
@@ -804,13 +805,14 @@ fn bench_cmd(args: &[String]) -> Result<(), u8> {
     bench::run(&plan, &dir)
 }
 
-/// `qzsfs mount <镜像> <挂载点> [--rw] [--passphrase-file 文件]`
+/// `qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件]`
 ///
-/// 只解析、只校验"两个位置参数"，挂载本身交给后端二进制。
-/// `mount` 的解析产物。`pass_fd` 是**转发**给后端的编号，mount 自己不读。
+/// 只解析、只校验位置参数（镜像必填、挂载点可选），挂载本身交给后端二进制。
+/// 挂载点的默认值与创建在 `mount::prepare_mountpoint` 里，CLI 不自己挂。
 struct MountArgs {
     image: PathBuf,
-    mountpoint: PathBuf,
+    /// `None` = 产品自己挑一个临时挂载点（F14）。
+    mountpoint: Option<PathBuf>,
     rw: bool,
     pass_file: Option<String>,
     pass_fd: Option<i32>,
@@ -877,9 +879,18 @@ fn parse_mount(args: &[String]) -> Result<MountArgs, u8> {
         }
     }
     match positional.as_slice() {
+        [image] => Ok(MountArgs {
+            image: image.clone(),
+            mountpoint: None,
+            rw,
+            pass_file,
+            pass_fd,
+            control,
+            session_id,
+        }),
         [image, mnt] => Ok(MountArgs {
             image: image.clone(),
-            mountpoint: mnt.clone(),
+            mountpoint: Some(mnt.clone()),
             rw,
             pass_file,
             pass_fd,
@@ -888,7 +899,7 @@ fn parse_mount(args: &[String]) -> Result<MountArgs, u8> {
         }),
         _ => {
             eprintln!(
-                "用法：qzsfs mount <镜像> <挂载点> [--rw] [--passphrase-file 文件] [--passphrase-fd N]"
+                "用法：qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件] [--passphrase-fd N]"
             );
             Err(1)
         }

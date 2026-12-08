@@ -126,7 +126,17 @@ $env:QZSFS_PASSPHRASE = '...'
 
 # 5. 卸载：资源管理器里"断开"，或
 net use Q: /delete
+# 也可以让后端自己收尾（推荐；会把写回缓存刷完再摘盘符）
+qzsfs unmount Q:
 ```
+
+**Ctrl-C 与 Linux 侧同一语义**（`docs/跨平台整改计划.md` §2 F14 C）：后端装了
+`SetConsoleCtrlHandler`，handler 里**只置位**（`CTRL_CLOSE_EVENT` 只有 5 s 窗口，
+不能在回调里刷缓存），主循环看到之后按 `unmount` 的路径 `drop(host)` 摘盘符、
+回 `bye`、退出码 0。父进程 `qzsfs mount` 忽略 Ctrl-C，只等这个退出码。
+
+在此之前两端都是"直接终止进程"：写回缓存来不及刷，日志一个字都没有——下一节 W9
+只覆盖了"被 kill 之后能恢复"，不覆盖"看起来正常退出、其实是硬杀"。
 
 > 只读挂载用 `--ro`：脏卷也能打开（不重放），适合"先看看里面有什么"。
 > 读写挂载会自动重放 journal，和 Linux 侧 `open_rw` 行为一致。
@@ -185,7 +195,7 @@ cargo test --release -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 W4 是清单里唯一只能人点的：判据是"编辑器自己认为保存成功"，脚本替不了。
 用一个 **≥512 MiB** 的卷（下面按 1 GiB 写），二进制用 release。
 
-终端 1（挂载，会一直占着，`Ctrl-C` 结束）：
+终端 1（挂载，会一直占着；结束时按 `Ctrl-C`——它会先按 `unmount` 的路径收尾，再退出）：
 
 ```powershell
 $env:WINFSP_ROOT = "D:\Program Files (x86)\WinFsp"

@@ -346,7 +346,9 @@ fn cmd_seal(args: &Args) -> Result<(), BoxError> {
             Some(&meta),
             &secrets,
             |done, total| progress.report(done, total),
-        )
+        )?;
+        // 胶囊本身不携带"明文权限"：mode 是给 open 之后的那个文件用的。
+        Ok(None)
     })?;
     progress.finish(plaintext_len);
 
@@ -376,7 +378,8 @@ fn cmd_open(args: &Args) -> Result<(), BoxError> {
                 progress.report(done, total)
             })?;
         plaintext_len = summary.plaintext_len;
-        Ok(())
+        // 权限位跟着明文走：胶囊里记的是封之前的 mode，解封之后还原它。
+        Ok(summary.meta.as_ref().map(|m| m.mode))
     })?;
     progress.finish(plaintext_len);
 
@@ -487,22 +490,30 @@ fn guard_target(path: &Path, force: bool) -> Result<(), BoxError> {
 }
 
 /// 写临时文件 → fsync → 原子改名。任何一步失败都把临时文件删掉，不留半个产物。
+///
+/// 闭包可以带回一个 `Option<u16>`：那是 meta 里记的 POSIX 权限位，
+/// 在**改名之前**落到临时文件上，最终文件不会有"一段时间权限不对"的窗口。
+/// 键生成与封装返回 `None`（它们的产物本身不携带明文权限）。
 fn write_with_temp<F>(target: &Path, write: F) -> Result<u64, BoxError>
 where
-    F: FnOnce(&mut File) -> Result<(), BoxError>,
+    F: FnOnce(&mut File) -> Result<Option<u16>, BoxError>,
 {
+    sweep_stale_temps(target);
     let temp = temp_path(target);
-    let result = (|| -> Result<u64, BoxError> {
+    let result = (|| -> Result<(u64, Option<u16>), BoxError> {
         let mut file = File::create(&temp)?;
-        write(&mut file)?;
+        let mode = write(&mut file)?;
         file.sync_all()?;
+        if let Some(mode) = mode {
+            apply_mode(&temp, mode)?;
+        }
         let len = file.metadata()?.len();
         drop(file);
-        Ok(len)
+        Ok((len, mode))
     })();
 
     match result {
-        Ok(len) => {
+        Ok((len, _)) => {
             fs::rename(&temp, target)?;
             // 目录项也要落盘，否则掉电后可能只剩临时名。
             // 这一句失败不算错：有些文件系统（如部分 FUSE）不支持对目录 fsync。
@@ -523,20 +534,129 @@ where
 fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), BoxError> {
     write_with_temp(target, |file| {
         file.write_all(bytes)?;
-        Ok(())
+        Ok(None)
     })?;
     Ok(())
 }
+
+/// 把 meta 里的权限位落到临时文件上。
+///
+/// 语义（`docs/QZSBOX-SPEC.md` §3）：Unix 上就是 POSIX 权限位，`open` 原样还原；
+/// Windows 没有权限位，只有只读属性——`& 0o444 == 0`（三个读位全关）映射成只读，
+/// 其余**明确忽略**，不假装做到了。
+fn apply_mode(path: &Path, mode: u16) -> Result<(), BoxError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(path, fs::Permissions::from_mode(u32::from(mode & 0o777)))?;
+    }
+    #[cfg(windows)]
+    {
+        if mode & 0o444 == 0 {
+            let mut perms = fs::metadata(path)?.permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(path, perms)?;
+        }
+    }
+    Ok(())
+}
+
+/// 清理同目录下超龄的 `.<name>.qzsbox-tmp-*`。
+///
+/// 它们只可能来自"进程被 Ctrl-C / 掉电打断"：正常路径要么改名成功、要么自己删掉。
+/// 这里**不装信号处理**——qzsbox 需要的是"崩了不自伤"，不是"优雅退出"；
+/// 24 小时是留给"用户正在跑同一个目标"的余量，不是超时。
+fn sweep_stale_temps(target: &Path) {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+    let dir = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "out".into());
+    let prefix = format!(".{name}.qzsbox-tmp-");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(text) = file_name.to_str() else {
+            continue;
+        };
+        if !text.starts_with(&prefix) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > MAX_AGE);
+        if old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// 临时文件名里的序号：同进程内单调递增，保证两次写同一个目标不撞名
+/// （时间戳只负责跨进程区分，时钟精度不该被当成唯一性来源）。
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn temp_path(target: &Path) -> PathBuf {
     let name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "out".into());
-    let temp = format!(".{name}.qzsbox-tmp-{}", std::process::id());
+    // 带时间戳：pid 会被复用，光靠 pid 撞不出名字，却会撞上"上一次同一个 pid 留下的垃圾"。
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = format!(".{name}.qzsbox-tmp-{}-{stamp}-{seq}", std::process::id());
     target.with_file_name(temp)
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    /// 临时名必须是隐藏文件、带 pid，且同进程两次调用不重名。
+    #[test]
+    fn temp_names_are_unique_and_hidden() {
+        let target = Path::new("out.bin");
+        let a = temp_path(target);
+        let b = temp_path(target);
+        assert_ne!(a, b);
+
+        let name = a.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(".out.bin.qzsbox-tmp-"), "{name}");
+        assert!(name.contains(&std::process::id().to_string()), "{name}");
+    }
+
+    /// 24 h 是"留给正在跑的进程"的余量：刚写出来的临时文件绝不能被别人清掉。
+    #[test]
+    fn sweep_keeps_fresh_temps_and_other_files() {
+        let dir = std::env::temp_dir().join(format!("qzsbox-sweep-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("data.bin");
+        let fresh = dir.join(".data.bin.qzsbox-tmp-1-2-3");
+        let other = dir.join("keep.txt");
+        fs::write(&fresh, b"x").unwrap();
+        fs::write(&other, b"x").unwrap();
+
+        sweep_stale_temps(&target);
+
+        assert!(fresh.exists(), "不到 24 h 的临时文件不该被删");
+        assert!(other.exists(), "别的文件更不该动");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
