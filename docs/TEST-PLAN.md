@@ -21,7 +21,7 @@
 | **L0** | 编译期偏移/尺寸自检（`const assert`） | 两端 | `cargo build` | ✅ 两类 crate 均已布 |
 | **L1** | 单元测试（访问器、拒绝路径、长度算术、密码学） | 两端 + CI | `cargo test` | ✅ 79 条单测（qzsfs 16 + qzsbox-format 18 + qzsbox-crypto 14 + qzsbox-core 31）+ 8 条 CLI 黑盒 + 7 条向量 |
 | **L2** | golden 向量（逐字节） | 两端 + CI | `cargo test` | ✅ 4 条（qzsfs 2 + qzsbox 明文前缀 1 + 空胶囊整段 1） |
-| **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 真机 | 手动脚本 | ◐ Linux 已跑；WinFsp W1–W10 已跑 9 条（含 1 GiB），只剩 W4 的 VS Code 保存（步骤见 `docs/WINFSP.md` §5.1） |
+| **L3** | 挂载语义（FUSE / WinFsp、POSIX、10 万文件） | Linux 真机 主 / Windows 真机 | 手动脚本 | ✅ Linux 已跑；WinFsp W1–W10 全部跑过（含 1 GiB），W4 的 VS Code 保存在 2026-12-08 人工通过（记录见 `docs/WINFSP.md` §5.4） |
 | **L4** | 崩溃与故障注入（`kill -9`、断电） | Linux 主 / Windows 仅进程内 | 手动 | ⬜ 阶段 8 |
 | **L5** | 性能基准（fio / 自研） | Linux NVMe | 手动 | ⬜ 阶段 8 |
 | **L6** | 两端比对（哈希、`info --json`、`fsck -n`） | 两端 | 手动 | ◑ 哈希已登记，Windows 侧未跑 |
