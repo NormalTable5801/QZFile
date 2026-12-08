@@ -30,7 +30,8 @@ use qzsfs_gui::actions::Action;
 use qzsfs_gui::control::Attach;
 use qzsfs_gui::handshake::Tools;
 use qzsfs_gui::state::{
-    App, FsckView, Job, JobOutcome, MountJob, spawn_create, spawn_fsck, spawn_passwd, spawn_unlock,
+    App, FsckView, Job, JobOutcome, MountJob, VolumeView, spawn_create, spawn_fsck, spawn_passwd,
+    spawn_unlock,
 };
 
 /// 启动窗口。`initial` 是可选的第一条路径（命令行参数或桌面"打开方式"）。
@@ -452,7 +453,7 @@ impl eframe::App for Gui {
                     );
                     let label = format!(
                         "{name}  ·  {}\n{}",
-                        v.status_text(),
+                        self.volume_state(v),
                         human(v.header.nominal_bytes)
                     );
                     if ui
@@ -621,6 +622,29 @@ impl Gui {
         });
     }
 
+    /// 列表与标题上的状态字：**挂着就优先说挂着**。
+    ///
+    /// `Volume::status_text()` 只看“本窗口有没有看过体摘要”，跟“盘符在不在”是
+    /// 两件事。输了口令、`Q:` 都出来了，左边还写着“未解锁”，只会让人以为没挂上。
+    /// 所以这里先看会话（本窗口起的、别处起的都算），再退回解锁状态。
+    fn volume_state(&self, v: &VolumeView) -> &'static str {
+        if self
+            .mount
+            .as_ref()
+            .is_some_and(|m| m.image == v.path && m.exit.is_none() && m.mounted())
+        {
+            return "已挂载";
+        }
+        if self
+            .sessions
+            .iter()
+            .any(|s| std::path::Path::new(&s.image) == v.path.as_path())
+        {
+            return "已挂载（外部会话）";
+        }
+        v.status_text()
+    }
+
     /// 选中卷的详情。
     fn detail_panel(&mut self, ui: &mut egui::Ui) {
         let Some(idx) = self.selected else {
@@ -636,7 +660,7 @@ impl Gui {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(v.path.display().to_string()).strong());
-            ui.label(RichText::new(format!("· {}", v.status_text())).weak());
+            ui.label(RichText::new(format!("· {}", self.volume_state(&v))).weak());
         });
 
         egui::Grid::new("header-grid")
