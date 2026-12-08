@@ -736,9 +736,10 @@ impl MountJob {
         //    socket 只是个管道名（`\\.\pipe\...`），`Path::exists()` 恒 false——
         //    按文件判会让 Windows 的 GUI 永远停在"开卷中"。会话文件两边都有，用它。
         if self.attach.is_none() && self.exit.is_none() {
+            // `is_none_or`：还没试过（`None`）就当作"该试一次"，语义与 `map_or(true, …)` 相同。
             let due = self
                 .last_try
-                .map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(200));
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(200));
             if due {
                 self.last_try = Some(Instant::now());
                 if let Some(info) = qzsfs_control::find_by_id(&self.dir, &self.session) {

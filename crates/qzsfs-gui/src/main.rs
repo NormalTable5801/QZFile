@@ -28,7 +28,10 @@ fn popup(msg: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
     let text: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
-    let cap: Vec<u16> = "QZSFS 管理台".encode_utf16().chain(std::iter::once(0)).collect();
+    let cap: Vec<u16> = "QZSFS 管理台"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     // `MessageBoxW` 没有安全封装（windows-sys 是纯 FFI），与 H2 那条同一口径。
     #[allow(unsafe_code)]
     unsafe {

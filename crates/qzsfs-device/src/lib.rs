@@ -50,6 +50,8 @@ pub mod harden {
 
 #[cfg(test)]
 mod tests {
+    // 只有 Linux 那条测试用到它；Windows 上不带 cfg 会被算成未使用的 import。
+    #[cfg(target_os = "linux")]
     use super::harden;
 
     #[cfg(target_os = "linux")]

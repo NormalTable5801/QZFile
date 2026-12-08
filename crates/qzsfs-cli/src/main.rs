@@ -348,9 +348,7 @@ fn open_pass_fd(fd: i32) -> Result<Box<dyn std::io::Read>, u8> {
     }
     #[cfg(not(unix))]
     {
-        eprintln!(
-            "--passphrase-fd={fd}：Windows 上只支持 0（stdin）——GUI 递过来的通道就是 0"
-        );
+        eprintln!("--passphrase-fd={fd}：Windows 上只支持 0（stdin）——GUI 递过来的通道就是 0");
         Err(2)
     }
 }

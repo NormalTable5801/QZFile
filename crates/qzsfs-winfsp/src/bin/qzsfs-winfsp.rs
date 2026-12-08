@@ -104,7 +104,8 @@ mod imp {
         let mount_path = Path::new(mount_point);
 
         // 会话参数：两个分支（真挂载 / --control-only）共用。
-        let mut opts = StartOptions::new(&image, mount_path, !read_only).with_backend("qzsfs-winfsp");
+        let mut opts =
+            StartOptions::new(&image, mount_path, !read_only).with_backend("qzsfs-winfsp");
         if let Some(id) = &session_id {
             opts.session = id.clone();
         }

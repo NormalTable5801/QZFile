@@ -7,4 +7,4 @@
 //! 现在载体由 `qzsfs-control` 按平台选：Linux = Unix domain socket，Windows = 命名管道。
 //! `qzsfs-fuse` 这边照旧 `use qzsfs_fuse::control::Session`，一行调用点都不用改。
 
-pub use qzsfs_control::session::{Shared, Session, StartOptions, describe};
+pub use qzsfs_control::session::{Session, Shared, StartOptions, describe};

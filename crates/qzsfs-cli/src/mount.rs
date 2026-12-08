@@ -269,7 +269,10 @@ pub(crate) fn unmount(mountpoint: &Path) -> Result<(), u8> {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        eprintln!("会话 {} 5 s 内没把 {} 摘下来，改用系统兜底", info.session, mnt);
+        eprintln!(
+            "会话 {} 5 s 内没把 {} 摘下来，改用系统兜底",
+            info.session, mnt
+        );
     }
     unmount_fallback(mountpoint)
 }
@@ -305,7 +308,10 @@ fn unmount_fallback(mountpoint: &Path) -> Result<(), u8> {
     let mnt = mountpoint.to_string_lossy().into_owned();
     // `net use` 要 `Q:` 而不是 `Q:\`
     let drive: String = mnt.trim_end_matches(['\\', '/']).to_string();
-    match Command::new("net").args(["use", &drive, "/delete", "/y"]).status() {
+    match Command::new("net")
+        .args(["use", &drive, "/delete", "/y"])
+        .status()
+    {
         Ok(s) if s.success() => {
             println!("已断开 {drive}");
             Ok(())

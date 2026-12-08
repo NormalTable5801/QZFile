@@ -489,12 +489,11 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
 // accept 不能 select），硬套一层抽象只会把两边的差异藏进 if。
 
 #[cfg(not(unix))]
-use interprocess::local_socket::{
-    ConnectOptions, GenericNamespaced, ListenerNonblockingMode, ListenerOptions, Stream,
-    prelude::*,
-};
-#[cfg(not(unix))]
 use interprocess::TryClone;
+#[cfg(not(unix))]
+use interprocess::local_socket::{
+    ConnectOptions, GenericNamespaced, ListenerNonblockingMode, ListenerOptions, Stream, prelude::*,
+};
 
 /// Windows 命名管道的前缀。会话文件里存全名，方便人直接看。
 #[cfg(not(unix))]
@@ -510,10 +509,7 @@ fn to_ns(flat: &str) -> io::Result<interprocess::local_socket::Name<'static>> {
 /// 会话目录下的 `<id>.sock` → 管道扁平名 `qzsfs-<id>`。
 #[cfg(not(unix))]
 fn flat_name(path: &Path) -> String {
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("qzsfs");
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("qzsfs");
     format!("qzsfs-{stem}")
 }
 
