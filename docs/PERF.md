@@ -69,6 +69,39 @@ G1 的验收标准写的是"建卷 → 挂载 → 写 1 GiB → 卸载"。沙箱
 > 说明：19 s 是 **CLI 写路径**的数。挂载态经 FUSE 还有内核往返与写回缓存，数字会不同；
 > QEMU 客户机里 TCG 太慢（≈1 MB/s），不做 1 GiB，留真机。
 
+## 挂载态 1 GiB（真机，待补）
+
+上面那张 1 GiB 表是 **CLI 写路径**。经 FUSE 挂载还多一层内核往返与写回缓存，
+两者不能互相替代；沙箱没有 `/dev/fuse`，QEMU 客户机 TCG 只有 ≈1 MB/s，
+所以这一格只能在真机（Linux，`/dev/fuse` 可用）跑。**两行待填**：
+
+| 项 | 卷 | 结果 |
+| --- | --- | --- |
+| 挂载写 1 GiB（`cp` 进挂载点） | 2 GiB | 待测 |
+| 挂载读 1 GiB（`cp` 出来） | 同上 | 待测 |
+
+命令（三个终端，`/tmp/pass` 里放口令）：
+
+```sh
+cargo build --release -p qzsfs-cli
+./target/release/qzsfs create /data/perf1g.qzs --size 2G --passphrase-file /tmp/pass
+
+# 终端 2：前台挂载，Ctrl-C 结束
+./target/release/qzsfs mount /data/perf1g.qzs /mnt/q --rw --passphrase-file /tmp/pass
+
+# 终端 3：写 → sync → 读回 → 比对
+dd if=/dev/urandom of=/tmp/src1g.bin bs=1M count=1024
+/usr/bin/time -f '写 1 GiB：%e s' cp /tmp/src1g.bin /mnt/q/big.bin
+sync
+/usr/bin/time -f '读 1 GiB：%e s' cp /mnt/q/big.bin /tmp/back1g.bin
+cmp /tmp/src1g.bin /tmp/back1g.bin && echo 一致
+```
+
+卸载与体检：`qzsfs unmount /mnt/q`、`qzsfs fsck /data/perf1g.qzs --passphrase-file /tmp/pass`。
+吞吐 = 1024 MiB ÷ 秒数；`dd … bs=1M count=1024` 就是为了让源文件正好 1 GiB，
+读写都用 `cp`（普通 `read`/`write`，与 FUSE 实际走的路径一致）。
+填完把数字写进上表，并划掉 `docs/开工计划.md` §6.13「没做完」里的这一条。
+
 ## 已知瓶颈（下一步）
 
 - **写路径仍受事务提交次数限制**：每个事务 4 次 fsync（journal、提交点超级块、home、收尾超级块）。

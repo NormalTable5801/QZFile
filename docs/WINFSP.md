@@ -169,7 +169,49 @@ cargo test --release -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 **容量口径**：64 MiB 卷的可用数据区约 61 MiB，**装不下 64 MiB 的文件**（写满会
 `STATUS_DISK_FULL`）。大文件验收要用 512 MiB 及以上的卷。
 
-跑完 W4/W5/W9/W10 后把状态改 ✅，并同步 `TEST-PLAN.md` §5 的 L3 行。
+### 5.1 W4 人手一格：VS Code 保存（Windows）
+
+W4 是清单里唯一只能人点的：判据是"编辑器自己认为保存成功"，脚本替不了。
+用一个 **≥512 MiB** 的卷（下面按 1 GiB 写），二进制用 release。
+
+终端 1（挂载，会一直占着，`Ctrl-C` 结束）：
+
+```powershell
+$env:WINFSP_ROOT = "D:\Program Files (x86)\WinFsp"
+$env:PATH += ";D:\Program Files (x86)\WinFsp\bin"
+cargo build --release -p qzsfs-cli -p qzsfs-winfsp
+
+New-Item -ItemType Directory -Force D:\qzsfs-w4 | Out-Null
+Set-Content -Encoding ascii D:\qzsfs-w4\pass.txt w4-pass
+.\target\release\qzsfs.exe create D:\qzsfs-w4\w4.qzs --size 1G --label w4 `
+    --passphrase-file D:\qzsfs-w4\pass.txt
+.\target\release\qzsfs.exe mount D:\qzsfs-w4\w4.qzs Q: --rw `
+    --passphrase-file D:\qzsfs-w4\pass.txt
+```
+
+终端 2（文件管理器里也一样，这里用 VS Code 的口径）：
+
+```powershell
+code Q:\
+```
+
+1. 在 `Q:\` 里新建 `hello.txt`，写几行中文 → `Ctrl+S` 保存；
+2. 关掉标签页，重新打开 `Q:\hello.txt`，内容与刚写的一致；
+3. 再 `code Q:\hello.txt` 直接从命令行开一次，编辑器里改一行再保存；
+4. 可选加一条更接近日常的：在 `Q:\` 里 `git init`、提交一次——W5 已自动化，
+   但 VS Code 的保存与 git 的写入不是同一条路径，顺手看一眼更稳。
+
+收尾（终端 3）：
+
+```powershell
+.\target\release\qzsfs.exe unmount Q:
+.\target\release\qzsfs.exe fsck D:\qzsfs-w4\w4.qzs --passphrase-file D:\qzsfs-w4\pass.txt
+```
+
+**通过判据**：保存不弹"无法保存"、重新打开内容逐字正确、卸载后 `fsck` 0 问题。
+**记录**：§5 表的 W4 行改成 `✅ 人工（YYYY-MM-DD）`，并同步 `TEST-PLAN.md` §5 的 L3 行。
+**失败先看三处**：`Q:` 被占用（换 `R:`）、`WINFSP_ROOT` 指错（进程起不来、没有盘符）、
+卷太小（写满返回 `STATUS_DISK_FULL`）。
 
 ---
 
