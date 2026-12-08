@@ -118,6 +118,23 @@ impl VolumeView {
     }
 }
 
+/// 两条路径是不是同一个文件。
+///
+/// 界面上的卷路径是用户输入的原文（可能是相对路径、可能是 `D:/x`），会话文件里记的
+/// 却是后端拿到的那一份。两边直接比字符串会让"明明挂着"的卷显示"未解锁"，所以先原样
+/// 比一次，再各自规范化一次；规范化失败（文件已不在）就当不是同一个——宁可这样，也
+/// 不要把两个不同的卷认成一个。
+#[must_use]
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
 /// `key=value` 逐行解析。CLI 的 `--porcelain` 就是这份契约的写方。
 pub fn parse_kv(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut m = std::collections::BTreeMap::new();
@@ -332,13 +349,24 @@ impl App {
         Self::default()
     }
 
-    fn note(&mut self, ok: bool, msg: impl Into<String>) {
+    pub fn note(&mut self, ok: bool, msg: impl Into<String>) {
         self.notice = Some((ok, msg.into()));
     }
 
     /// 把一个卷加入列表（只读明文头）。
+    ///
+    /// 同一个镜像重复打开只会选中原来那一行：两份 `VolumeView` 会各自记一份
+    /// "解锁没解锁"，解锁一条、另一条永远写着"未解锁"，而挂载态两条都显示"已挂载"。
     pub fn add_volume(&mut self, path: impl Into<PathBuf>) -> Result<usize, String> {
         let view = VolumeView::open(path)?;
+        if let Some(idx) = self
+            .volumes
+            .iter()
+            .position(|v| same_path(&v.path, &view.path))
+        {
+            self.note(true, "这个卷已经在列表里");
+            return Ok(idx);
+        }
         let idx = self.volumes.len();
         let line = format!("打开 {}", view.path.display());
         self.log.push(line);
@@ -393,9 +421,9 @@ impl App {
 /// 后台作业的结果。GUI 只认这几种收尾动作。
 #[derive(Debug)]
 pub enum JobOutcome {
-    Opened(Result<VolumeView, String>),
     Unlocked(usize, Result<VolumeView, String>),
-    /// 改口令：成功后旧口令失效，卷要在 UI 里退回"未解锁"。
+    /// 改口令：成功时只有"没挂载"的卷才退回"未解锁"；挂着的会话还用着旧口令派生的
+    /// 密钥，UI 不能说它已经锁上了（见 `ui.rs` 的 `apply_job`）。
     Passwd(usize, Result<(), String>),
     Fscked(usize, Result<FsckView, String>),
     Created {
@@ -520,16 +548,6 @@ impl Job {
         let handle = self.handle.take()?;
         Some(handle.join().map_err(|_| "工作线程崩溃".to_string()))
     }
-}
-
-/// 只读明文头。不碰 KDF、不碰子进程，几毫秒的事。
-#[must_use]
-pub fn spawn_open(path: PathBuf) -> Job {
-    let what = format!("打开 {}", path.display());
-    Job::new(
-        what,
-        std::thread::spawn(move || JobOutcome::Opened(VolumeView::open(path))),
-    )
 }
 
 /// 解锁：`qzsfs info --porcelain` + `qzsfs-unlock`。GUI 全程不碰口令字节。

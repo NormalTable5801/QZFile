@@ -343,6 +343,24 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 
 **H4 已完成 I1 的结构性证明**：长驻 GUI（200+ 依赖、GPU 驱动）在整条路径上没有一次 `write` 到管道，口令只经过短命的 `qzsfs-unlock` 与 mount。代价也已量化：一个独立二进制、两种平台各一套句柄传递、一张失败矩阵（§3.4）。这不是"再加一层防护"，而是把"口令是否可能残留在 GUI 里"从**概率问题**变成**结构上不可能**。
 
+### 6.2 界面文案（egui 没有样式层，字要自己承担信息）
+
+egui 的即时模式里每个字符串每帧重绘，也没有 CSS 兜底：写不清就是看不清。下列口径按 2026-12-08 的界面文案整改落地，改文案时按这九条自查。
+
+| # | 口径 | 反例（整改前真实存在过） |
+|---|---|---|
+| C1 | 每行字只服务当前操作：看到什么、能做什么、发生了什么 | 顶栏"G1：建卷 / 看头 / 解锁 / 体检 / 挂载（控制通道 v1）" |
+| C2 | 不在界面上解释实现 | "口令在弹出的小窗口里输：qzsfs-unlock 写进管道，GUI 只递句柄" |
+| C3 | 常驻文字不做调试输出、不重复叙事 | QZSBOX 面板再画一遍顶栏已有的作业进度 |
+| C4 | 不放假分段标题：全大写、等宽眉题、`①②③④` 编号只在它真是步骤时用 | "① 密钥对""④ 检视（只读，不用密钥）" |
+| C5 | 括号里不塞技术细节；宁可加一行字段 | "标称容量 8.0 GiB（15727 块 × 4 KiB）" |
+| C6 | 提示只在用户会做错、或有不可逆后果时出现 | 每个按钮配一句功能说明 |
+| C7 | 不写"不是 X，而是 Y"式口号，也不要营销定性 | "公钥加密，收件人才能开"配在工具面板顶上 |
+| C8 | 按钮文字说清它真做什么 | 未挂载时按钮写"关闭小窗"，实际是收掉子进程 → 改成"中止" |
+| C9 | 铁律 3 的等价命令继续回显；命令本身算信息，不算装饰 | 建卷、复制挂载命令、QZSBOX 动作的 CLI 行 |
+
+自查动作：把某一行删掉后用户是否少获得信息；不会，就删。
+
 ---
 
 ## 7. 里程碑（与 CLI 主线并行）
@@ -364,7 +382,7 @@ qzsfs-unlock（独立 bin）   仅口令窗口；不链 egui_extras/plot/rfd/qzs
 - **实测踩到的坑**：`Command::spawn()` 之后 `Command` 仍然握着那份 `Stdio`——不 `drop` 就是"父进程永不关写端"，helper 退出后 CLI 等不到 EOF，测试直接 hang（helper 变 zombie）。现在 spawn 完立刻 `drop(helper)` / `drop(cli)`。
 - CLI `--passphrase-fd=<n>`：fd 0/1/2 直接走标准流（`/proc/self/fd` 对 socketpair 打不开），其余 fd 用 `/proc/self/fd/<n>` 重开同一对象（`from_raw_fd` 在 `deny(unsafe_code)` 下编不过）；读到的帧立刻裹 `Zeroizing`。`qzsfs mount --passphrase-fd` **只转发编号**给后端，自己不读。`qzsfs-fuse` 与环境变量/文件三条来源统一成 `Option<Zeroizing<Vec<u8>>>`。
 - GUI 侧 `handshake::run()` 返回 `Handshake { cli_code, cli_stdout, cli_stderr, helper_code }` 与 `summary()`：取消（helper 3）、对端先退（helper 4）、失败（带 CLI stderr）三句话都是"命令怎么说就怎么说"，不猜。
-- `crates/qzsfs-gui/src/secret.rs` **已删除**：GUI 里没有任何口令输入框、没有任何 `Secret` 类型；建卷/解锁/体检一律弹 helper 小窗，悬停提示写明"GUI 不接触口令字节"。
+- `crates/qzsfs-gui/src/secret.rs` **已删除**：GUI 里没有任何口令输入框、没有任何 `Secret` 类型；建卷/解锁/体检一律弹 helper 小窗，按钮悬停只写"弹小窗输口令"（2026-12-08 界面文案整改：悬停不再堆实现说明，见 §6.2）。
 - helper 首帧抢**系统键盘焦点**（`ViewportCommand::Focus` 连抢几帧，直到 `i.focused` 为真）：少这一句，用户刚点过主窗口按钮，随手打的字会落进主窗口的"镜像路径"栏——Xvfb 上实测出过一次明文落在输入框里，这正是 H4 要挡的场景。
 - 窗口级验证（Xvfb + xdotool 真点，不是命令行模拟）：未解锁 → 点"解锁" → 弹出 `解锁 · demo.qzs` → 不点框直接敲口令（9 个点）→ Enter → 窗口自行关闭（不再挂 8 s 等别的事件叫醒）→ 主窗变"已解锁（只读查看，未挂载）"，体摘要 inode 4096、657/15727 块。
 - 门禁：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -D warnings`、`cargo clippy -p qzsfs-gui --features gui --all-targets -D warnings`、`cargo test --workspace`、`cargo deny check licenses`（`deny.toml` 新增 `OFL-1.1`、`Ubuntu-font-1.0`，来自 egui 内置字体）全绿。

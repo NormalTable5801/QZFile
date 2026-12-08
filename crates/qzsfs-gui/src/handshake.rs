@@ -101,22 +101,22 @@ impl Handshake {
     pub fn summary(&self) -> String {
         match (self.cli_code, self.helper_code) {
             (Some(0), _) => "成功".to_string(),
-            (Some(c), Some(3)) => format!("已取消（退出码 {c}）：口令窗口被关掉，没写任何字节"),
+            (Some(c), Some(3)) => format!("已取消（退出码 {c}）：口令窗口被关闭"),
             (Some(c), Some(4)) => {
                 // 干活的那个进程先退了，管道另一端已经不存在。**必须带上它的原话**：
                 // 只说"写管道失败"等于把真正的失败原因（未知参数 / 目标已存在 / 容量不合法）
                 // 全丢了——用户看到的是一句和操作对不上的话。
                 let detail = self.cli_stderr.trim();
                 if detail.is_empty() {
-                    format!("口令没能送出去（退出码 {c}）：对端已经退出，helper 写管道失败")
+                    format!("口令没能送出去（退出码 {c}）：对端已经退出")
                 } else {
                     format!("失败（退出码 {c}）：{detail}")
                 }
             }
-            (Some(c), other) => {
+            (Some(c), _) => {
                 let detail = self.cli_stderr.trim();
                 if detail.is_empty() {
-                    format!("失败（退出码 {c}，helper {other:?}）")
+                    format!("失败（退出码 {c}）")
                 } else {
                     format!("失败（退出码 {c}）：{detail}")
                 }

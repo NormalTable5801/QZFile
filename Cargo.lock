@@ -2536,6 +2536,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "os_pipe",
+ "qzsbox-format",
  "qzsfs-control",
  "qzsfs-crypto",
  "qzsfs-format",

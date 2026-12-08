@@ -20,6 +20,9 @@ gui = ["dep:eframe"]
 # 这里只留"读明文头"要用的格式层 + 槽参数（都是公开信息，与口令无关）。
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+# 拖入分流要看文件头 8 字节的 magic：`.bin` 既可能是卷镜像、也可能是胶囊。
+# 这个 crate 零依赖（只解析头），不给产物多加任何东西。
+qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
 # G0：会话目录 + 控制通道协议（客户端那边只用到 JSON 与 socket，不链后端）。
 qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
 # QZSBOX 检视：把 `inspect --json` 拆成字段表给用户看（纯展示，不碰密钥）。

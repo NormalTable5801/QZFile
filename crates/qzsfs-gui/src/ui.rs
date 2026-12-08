@@ -19,7 +19,7 @@
 //! | H3 禁 dump | 🟡 Linux 有 `prctl`；Windows 无等价能力（文档记为限制） |
 //! | H2 防截屏（Windows） | ✅ `qzsfs-unlock` 调 `WDA_EXCLUDEFROMCAPTURE` |
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,8 +30,8 @@ use qzsfs_gui::actions::Action;
 use qzsfs_gui::control::Attach;
 use qzsfs_gui::handshake::Tools;
 use qzsfs_gui::state::{
-    App, FsckView, Job, JobOutcome, MountJob, VolumeView, spawn_create, spawn_fsck, spawn_passwd,
-    spawn_unlock,
+    App, FsckView, Job, JobOutcome, MountJob, VolumeView, same_path, spawn_create, spawn_fsck,
+    spawn_passwd, spawn_unlock,
 };
 
 /// 启动窗口。`initial` 是可选的第一条路径（命令行参数或桌面"打开方式"）。
@@ -128,11 +128,11 @@ struct Gui {
     new_path: String,
     mountpoint: String,
     mount_rw: bool,
-    last_fsck: Option<FsckView>,
-    last_cli: String,
+    /// 体检结论 + 它是哪个卷的。不记卷名就会画到"当前选中"的那个卷头上。
+    last_fsck: Option<(PathBuf, FsckView)>,
     /// 正在跑的后台作业（解锁 / 体检 / 建卷）。
     job: Option<Job>,
-    /// 本窗口起的挂载会话。
+    /// 本窗口起的挂载会话（一个窗口同时只盯一个）。
     mount: Option<MountJob>,
     /// 外部会话（CLI 起的）——只读地"附加"上去看状态。
     attached: Option<Attach>,
@@ -140,13 +140,20 @@ struct Gui {
     /// 会话目录的快照，2 s 刷一次。
     sessions: Vec<SessionInfo>,
     sessions_at: Instant,
+    /// 顶栏那句提示是什么时候出现的：用来让它到点自己撤掉。
+    notice_seen: Option<(String, Instant)>,
     /// QZSBOX 检视：胶囊路径 + 上次输出（只读，不需要任何密钥）。
     qzsbox_path: String,
-    qzsbox_out: Option<String>,
+    /// 上次检视的结论：`(读的是哪个文件, 原文)`。路径被改过就不再显示，免得
+    /// 旧字段表挂在新输入框下面。
+    qzsbox_out: Option<(String, String)>,
     /// QZSBOX 工作台：密钥对 / 封装 / 开封。
     box_key: String,
     box_name: String,
-    box_pub: Option<String>,
+    /// 公钥框：`(从哪个私钥导出的, 公钥本身)`。换了私钥就不显示。
+    box_pub: Option<(String, String)>,
+    /// 点了「导出公钥」但那把私钥还没回来：成功后用它给 `box_pub` 配对。
+    box_pub_pending: Option<String>,
     box_seal_to: String,
     box_seal_in: String,
     box_seal_out: String,
@@ -170,18 +177,19 @@ impl Gui {
             mountpoint: default_mountpoint(),
             mount_rw: false,
             last_fsck: None,
-            last_cli: String::new(),
             job: None,
             mount: None,
             attached: None,
             attached_stat: None,
             sessions: Vec::new(),
             sessions_at: Instant::now() - Duration::from_secs(10),
+            notice_seen: None,
             qzsbox_path: String::new(),
             qzsbox_out: None,
             box_key: String::new(),
             box_name: String::new(),
             box_pub: None,
+            box_pub_pending: None,
             box_seal_to: String::new(),
             box_seal_in: String::new(),
             box_seal_out: String::new(),
@@ -197,50 +205,51 @@ impl Gui {
     fn apply_job(&mut self, done: Result<JobOutcome, String>) {
         match done {
             Err(e) => self.app.notice = Some((false, e)),
-            Ok(JobOutcome::Opened(res)) => match res {
-                Ok(view) => {
-                    self.app.log.push(format!("打开 {}", view.path.display()));
-                    let idx = self.app.volumes.len();
-                    self.app.volumes.push(view);
-                    self.selected = Some(idx);
-                    self.app.notice = Some((true, "已加入列表（未解锁）".to_string()));
-                }
-                Err(e) => self.app.notice = Some((false, e)),
-            },
             Ok(JobOutcome::Unlocked(idx, res)) => match res {
                 Ok(view) => {
                     self.app.apply_unlocked(idx, view);
                     self.last_fsck = None;
                 }
-                Err(e) => self.app.notice = Some((false, e)),
+                Err(e) => self.app.note(false, e),
             },
             Ok(JobOutcome::Passwd(idx, res)) => match res {
                 Ok(()) => {
+                    let path = self.app.volumes.get(idx).map(|v| v.path.clone());
                     if let Some(v) = self.app.volumes.get_mut(idx) {
                         // 旧口令已经失效，内存里的"已解锁"视图不能继续冒充。
                         v.lock();
                     }
+                    self.last_fsck = None;
                     self.app.log.push(format!("改口令：{}", idx + 1));
-                    self.app.notice =
-                        Some((true, "口令已改；旧口令不再可用，请重新解锁".to_string()));
+                    // 挂着的会话用的是改之前的口令派生的会话密钥，重挂才换得掉。
+                    let mounted = path.as_deref().is_some_and(|p| self.mounted_here(p));
+                    self.app.note(
+                        true,
+                        if mounted {
+                            "口令已改；当前挂载仍在用旧口令，卸载重挂后生效"
+                        } else {
+                            "口令已改；旧口令不再可用，请重新解锁"
+                        },
+                    );
                 }
-                Err(e) => self.app.notice = Some((false, e)),
+                Err(e) => self.app.note(false, e),
             },
             Ok(JobOutcome::Fscked(idx, res)) => match res {
                 Ok(r) => {
+                    let path = self.app.volumes.get(idx).map(|v| v.path.clone());
                     self.app.apply_fsck(idx, r.clone());
-                    self.last_fsck = Some(r);
+                    // 结论跟着卷走：换到别的卷就不该再画出来。
+                    self.last_fsck = path.map(|p| (p, r));
                 }
-                Err(e) => self.app.notice = Some((false, e)),
+                Err(e) => self.app.note(false, e),
             },
             Ok(JobOutcome::Created { cli, res }) => match res {
                 Ok(view) => {
                     self.app.apply_created(&cli, view);
                     let idx = self.app.volumes.len().saturating_sub(1);
-                    self.selected = Some(idx);
-                    self.last_fsck = None;
+                    self.select(Some(idx));
                 }
-                Err(e) => self.app.notice = Some((false, e)),
+                Err(e) => self.app.note(false, e),
             },
             Ok(JobOutcome::Boxed {
                 what,
@@ -250,11 +259,21 @@ impl Gui {
             }) => {
                 self.app.log.push(format!("qzsbox {what}"));
                 if ok && what == "导出公钥" {
-                    self.box_pub = Some(stdout.trim().to_string());
+                    // 公钥跟着私钥走：记下它是哪把钥匙导出来的，换了就不显示。
+                    let key = self
+                        .box_pub_pending
+                        .take()
+                        .unwrap_or_else(|| self.box_key.trim().to_string());
+                    self.box_pub = Some((key, stdout.trim().to_string()));
                     let hint = stderr.trim();
                     self.box_msg = (!hint.is_empty()).then(|| hint.to_string());
-                    self.app.notice = Some((true, "公钥已导出（见下方公钥框）".to_string()));
+                    self.app.note(true, "公钥已导出（见下方公钥框）");
                 } else {
+                    if ok && what == "生成密钥对" {
+                        // 旧公钥对应的那对钥匙要么被覆盖、要么换了路径，不能再挂在框里。
+                        self.box_pub = None;
+                        self.box_pub_pending = None;
+                    }
                     let text = if ok {
                         let mut both = stdout.trim().to_string();
                         let err = stderr.trim();
@@ -272,17 +291,45 @@ impl Gui {
                         }
                     };
                     self.box_msg = Some(text);
-                    self.app.notice = Some((
+                    self.app.note(
                         ok,
                         if ok {
                             format!("qzsbox {what} 完成")
                         } else {
                             format!("qzsbox {what} 失败")
                         },
-                    ));
+                    );
                 }
             }
         }
+    }
+
+    /// 换选中。顺手把只属于上一个卷的界面草稿清掉。
+    ///
+    /// 挂载点和"读写"是窗口里的草稿，不是卷的属性：沿用上一个卷的 `Q:`，下一次挂载
+    /// 必然撞在已占用的盘符上；沿用"读写"更会把本来只想只读看的卷挂成可写。
+    fn select(&mut self, idx: Option<usize>) {
+        if self.selected == idx {
+            return;
+        }
+        self.selected = idx;
+        self.last_fsck = None;
+        self.mountpoint = default_mountpoint();
+        self.mount_rw = false;
+    }
+
+    /// 这个卷现在是不是挂着（本窗口起的会话、别处起的会话都算）。
+    fn mounted_here(&self, path: &Path) -> bool {
+        if self
+            .mount
+            .as_ref()
+            .is_some_and(|m| m.exit.is_none() && m.mounted() && same_path(&m.image, path))
+        {
+            return true;
+        }
+        self.sessions
+            .iter()
+            .any(|s| same_path(Path::new(&s.image), path))
     }
 }
 
@@ -342,6 +389,13 @@ impl eframe::App for Gui {
             self.sessions = list_sessions(&qzsfs_control::session_dir());
             self.sessions_at = Instant::now();
         }
+        // 日志是内存里的一段滚动窗口：只留最近 500 条。挂载跑一晚上会攒下成千上万
+        // 条进度行，不砍就一直涨。
+        const LOG_KEEP: usize = 500;
+        if self.app.log.len() > LOG_KEEP {
+            let over = self.app.log.len() - LOG_KEEP;
+            self.app.log.drain(..over);
+        }
         let busy = self.job.is_some();
         // 会话列表 2 s 刷一次：界面静止时也得让这条定时醒来，否则外部会话退出后
         // 左栏会一直挂着一条点不动的死条目。
@@ -354,16 +408,12 @@ impl eframe::App for Gui {
         Panel::top("top").show(root, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("QZSFS 管理台");
-                ui.separator();
-                ui.label(
-                    RichText::new("G1：建卷 / 看头 / 解锁 / 体检 / 挂载（控制通道 v1）").weak(),
-                );
                 ui.with_layout(ELayout::right_to_left(Align::Center), |ui| {
                     if !self.tools.complete() {
                         // 装错了就说清楚：缺哪个二进制、它去哪儿找过（同目录 → PATH）。
                         ui.label(
                             RichText::new(format!(
-                                "缺 {} 或 {}：带口令的动作会被禁用",
+                                "找不到 {} 或 {}：需要口令的动作不可用",
                                 self.tools.cli.display(),
                                 self.tools.helper.display()
                             ))
@@ -374,7 +424,7 @@ impl eframe::App for Gui {
                     if let Some(job) = &self.job {
                         if ui
                             .button("取消等待")
-                            .on_hover_text("KDF 没有中断点：这只表示不再等它，线程会跑完并丢弃结果")
+                            .on_hover_text("只是不再等待，后台仍会算完")
                             .clicked()
                         {
                             cancel = true;
@@ -395,11 +445,8 @@ impl eframe::App for Gui {
                         }
                     }
                     if cancel && let Some(job) = self.job.take() {
-                        self.app.log.push(format!(
-                            "放弃等待：{}（KDF 不可中断，线程跑完即丢弃）",
-                            job.what
-                        ));
-                        self.app.notice = Some((false, "已放弃等待，后台仍在算".to_string()));
+                        self.app.log.push(format!("放弃等待：{}", job.what));
+                        self.app.notice = Some((false, "已放弃等待".to_string()));
                     }
                     if let Some((ok, msg)) = &self.app.notice {
                         let color = if *ok {
@@ -412,6 +459,21 @@ impl eframe::App for Gui {
                 });
             });
         });
+
+        // 提示只属于"刚发生的那个动作"：过一会儿自己撤掉，否则一小时前那句红字
+        // 会一直挂在顶栏上，看起来像现在的错。成功 4 s、失败 12 s（要看路径）。
+        let cur = self.app.notice.as_ref().map(|(ok, m)| (*ok, m.clone()));
+        match (&cur, &self.notice_seen) {
+            (Some((ok, m)), Some((seen, at))) if seen == m => {
+                let keep = if *ok { 4 } else { 12 };
+                if at.elapsed() >= Duration::from_secs(keep) {
+                    self.app.notice = None;
+                    self.notice_seen = None;
+                }
+            }
+            (Some((_, m)), _) => self.notice_seen = Some((m.clone(), Instant::now())),
+            (None, _) => self.notice_seen = None,
+        }
 
         Panel::left("vols")
             .resizable(true)
@@ -435,7 +497,7 @@ impl eframe::App for Gui {
                         } else {
                             match self.app.add_volume(p) {
                                 Ok(idx) => {
-                                    self.selected = Some(idx);
+                                    self.select(Some(idx));
                                     self.new_path.clear();
                                 }
                                 Err(e) => self.app.notice = Some((false, e)),
@@ -464,8 +526,11 @@ impl eframe::App for Gui {
                     }
                 }
                 if let Some(i) = pick {
-                    self.selected = Some(i);
-                    self.last_fsck = None;
+                    self.select(Some(i));
+                    // 成功提示属于上一个卷，换卷就没意义了；错误留着让人看完。
+                    if matches!(self.app.notice, Some((true, _))) {
+                        self.app.notice = None;
+                    }
                 }
                 if self.app.volumes.is_empty() {
                     ui.add_space(8.0);
@@ -502,6 +567,17 @@ impl eframe::App for Gui {
                     });
                 }
                 if let Some(s) = attach {
+                    // 一个窗口只盯一个外部会话：换目标时说清楚，别让人以为前一个停了。
+                    if let Some(prev) = self
+                        .attached
+                        .as_ref()
+                        .map(|a| a.session.clone())
+                        .filter(|p| *p != s.session)
+                    {
+                        self.app
+                            .log
+                            .push(format!("附加换成 {}（{prev} 仍在跑）", s.session));
+                    }
                     match Attach::connect(&s) {
                         Ok(a) => {
                             let _ = a.send(Command::Ping);
@@ -560,10 +636,7 @@ impl Gui {
     /// 建卷面板：三个输入，校验全部由 core 返回。
     fn create_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(
-            RichText::new("默认 8 GiB，64 MiB–16 TiB，4 KiB 对齐；上限与对齐由 qzsfs-core 判")
-                .weak(),
-        );
+        ui.label(RichText::new("64 MiB–16 TiB，4 KiB 对齐").weak());
 
         egui::Grid::new("create-grid")
             .num_columns(2)
@@ -597,7 +670,7 @@ impl Gui {
         } else if let Ok(p) = &plan {
             ui.label(
                 RichText::new(format!(
-                    "→ {} 块 / 标称 {}；等价命令：{}",
+                    "{} 块，标称 {}；等价命令：{}",
                     p.blocks,
                     human(p.nominal_bytes),
                     p.action().cli()
@@ -616,9 +689,6 @@ impl Gui {
             {
                 self.job = Some(spawn_create(p.clone(), self.tools.clone()));
             }
-            ui.label(
-                RichText::new("口令在弹出的小窗口里输：qzsfs-unlock 写进管道，GUI 只递句柄").weak(),
-            );
         });
     }
 
@@ -627,20 +697,20 @@ impl Gui {
     /// `Volume::status_text()` 只看“本窗口有没有看过体摘要”，跟“盘符在不在”是
     /// 两件事。输了口令、`Q:` 都出来了，左边还写着“未解锁”，只会让人以为没挂上。
     /// 所以这里先看会话（本窗口起的、别处起的都算），再退回解锁状态。
+    /// 判据按规范化后的路径比：用户可能用相对路径打开，会话里记的是另一份写法。
     fn volume_state(&self, v: &VolumeView) -> &'static str {
-        if self
-            .mount
-            .as_ref()
-            .is_some_and(|m| m.image == v.path && m.exit.is_none() && m.mounted())
-        {
-            return "已挂载";
-        }
-        if self
-            .sessions
-            .iter()
-            .any(|s| std::path::Path::new(&s.image) == v.path.as_path())
-        {
-            return "已挂载（外部会话）";
+        if self.mounted_here(&v.path) {
+            // 本窗口正盯着的那个才叫"已挂载"；别处的会话（包括本窗口丢掉记录的那个）
+            // 说清楚是谁在管，免得让人以为可以在本窗口卸载。
+            let mine = self
+                .mount
+                .as_ref()
+                .is_some_and(|m| m.exit.is_none() && m.mounted() && same_path(&m.image, &v.path));
+            return if mine {
+                "已挂载"
+            } else {
+                "已挂载（外部会话）"
+            };
         }
         v.status_text()
     }
@@ -671,11 +741,10 @@ impl Gui {
                 ui.monospace(v.header.format_ver.to_string());
                 ui.end_row();
                 ui.label("标称容量");
-                ui.monospace(format!(
-                    "{}（{} 块 × 4 KiB）",
-                    human(v.header.nominal_bytes),
-                    v.header.total_blocks
-                ));
+                ui.monospace(human(v.header.nominal_bytes));
+                ui.end_row();
+                ui.label("数据块");
+                ui.monospace(format!("{} × 4 KiB", v.header.total_blocks));
                 ui.end_row();
                 ui.label("image_uuid");
                 ui.monospace(&v.header.uuid_hex);
@@ -690,7 +759,6 @@ impl Gui {
 
         if !v.slots.is_empty() {
             ui.add_space(6.0);
-            ui.label(RichText::new("密钥槽").strong());
             egui::Grid::new("slot-grid")
                 .num_columns(3)
                 .spacing([12.0, 2.0])
@@ -711,40 +779,43 @@ impl Gui {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let idle = self.job.is_none() && self.tools.complete();
-            // 已解锁就没有"再解锁"这一说：要重来先"锁定"。
-            if v.unlocked.is_none()
-                && ui
+            let mounted = self.mounted_here(&v.path);
+            // 解锁只做一件事：看一眼体摘要。体检、改口令、挂载各自弹口令窗，跟它无关——
+            // 以前把体检/改口令藏在"已解锁"后面，等于让用户为同一件事输两遍口令。
+            if v.unlocked.is_none() {
+                if ui
                     .add_enabled(idle, egui::Button::new("解锁"))
-                    .on_hover_text("弹出 qzsfs-unlock 小窗口输口令；GUI 不接触口令字节")
+                    .on_hover_text("弹小窗输口令")
                     .clicked()
-            {
-                self.job = Some(spawn_unlock(idx, v.path.clone(), self.tools.clone()));
+                {
+                    self.job = Some(spawn_unlock(idx, v.path.clone(), self.tools.clone()));
+                }
+            } else if ui.add_enabled(idle, egui::Button::new("锁定")).clicked() {
+                if let Some(x) = self.app.volumes.get_mut(idx) {
+                    x.lock();
+                }
+                self.last_fsck = None;
+                self.app.note(true, "已锁定");
             }
-            if v.unlocked.is_some() {
-                if ui.button("锁定").clicked() {
-                    if let Some(x) = self.app.volumes.get_mut(idx) {
-                        x.lock();
-                    }
-                    self.last_fsck = None;
-                }
-                // 体检是另一次开卷：口令一次性、不缓存，所以还得在 helper 里再输一遍。
-                if ui
-                    .add_enabled(idle, egui::Button::new("体检"))
-                    .on_hover_text("再弹一次 qzsfs-unlock；口令不缓存在 GUI 里")
-                    .clicked()
-                {
-                    self.job = Some(spawn_fsck(idx, v.path.clone(), self.tools.clone()));
-                }
-                // 改口令要两段（旧 + 新）：同一个小窗、两个框、同一个 fd 写两帧。
-                if ui
-                    .add_enabled(idle, egui::Button::new("改口令"))
-                    .on_hover_text("弹 qzsfs-unlock 输旧口令与新口令；GUI 不接触任何一段")
-                    .clicked()
-                {
-                    self.job = Some(spawn_passwd(idx, v.path.clone(), self.tools.clone()));
-                }
-            } else {
-                ui.label(RichText::new("先解锁才能体检/挂载").weak());
+            // 体检扫的是盘上的元数据：卷挂着的时候扫到的是一份边写边变的镜像。
+            if ui
+                .add_enabled(idle && !mounted, egui::Button::new("体检"))
+                .on_hover_text(if mounted {
+                    "先卸载再体检：挂载中扫到的是一份边写边变的镜像"
+                } else {
+                    "弹小窗输口令"
+                })
+                .clicked()
+            {
+                self.job = Some(spawn_fsck(idx, v.path.clone(), self.tools.clone()));
+            }
+            // 改口令要两段（旧 + 新）：同一个小窗、两个框、同一个 fd 写两帧。
+            if ui
+                .add_enabled(idle, egui::Button::new("改口令"))
+                .on_hover_text("先输旧口令，再输新口令")
+                .clicked()
+            {
+                self.job = Some(spawn_passwd(idx, v.path.clone(), self.tools.clone()));
             }
         });
 
@@ -770,7 +841,7 @@ impl Gui {
                     ui.end_row();
                     ui.label("journal");
                     ui.monospace(if body.journal_pending {
-                        "未清空（先 recover）"
+                        "未清空，先 recover"
                     } else {
                         "干净"
                     });
@@ -781,7 +852,12 @@ impl Gui {
                 });
         }
 
-        if let Some(r) = &self.last_fsck {
+        if let Some(r) = self
+            .last_fsck
+            .as_ref()
+            .filter(|(p, _)| same_path(p, &v.path))
+            .map(|(_, r)| r)
+        {
             ui.add_space(6.0);
             let (mark, color) = if r.clean {
                 ("✓ 干净", Color32::from_rgb(0x3d, 0x9a, 0x5f))
@@ -815,17 +891,12 @@ impl Gui {
                 ui.label(if st.mounted {
                     RichText::new("已挂载").color(Color32::from_rgb(0x3d, 0x9a, 0x5f))
                 } else {
-                    RichText::new("会话就绪（未挂载）").weak()
+                    RichText::new("未挂载").weak()
                 });
                 ui.label(RichText::new(format!("{} s", st.uptime_secs)).weak());
-                ui.label(
-                    RichText::new(if st.cancel_requested {
-                        "取消已受理"
-                    } else {
-                        ""
-                    })
-                    .weak(),
-                );
+                if st.cancel_requested {
+                    ui.label(RichText::new("取消已受理").weak());
+                }
                 // 挂着的叫"卸载"（真去 umount），只开着会话的叫"结束会话"（让它自己退）。
                 let label = if st.mounted { "卸载" } else { "结束会话" };
                 if ui.button(label).clicked()
@@ -856,53 +927,33 @@ impl Gui {
     /// 3. 动作跑在后台线程里：封装一个几百 MB 的文件不能把界面钉死。
     fn qzsbox_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(RichText::new("QZSBOX 信封 · 工作台").strong());
-        ui.label(
-            RichText::new("公钥加密，收件人才能开；要口令的动作一律弹小窗，GUI 不接触字节").weak(),
-        );
+        ui.label(RichText::new("QZSBOX 信封").strong());
         ui.label(
             RichText::new(
-                "也可以把文件直接拖进窗口：.qzsbox 归到开封/检视，公钥归到封装，其余当明文",
+                "拖入文件：卷镜像进左栏；.qzsbox 进开封与检视；.pub 进收件人公钥；其余进私钥或明文",
             )
             .weak()
             .small(),
         );
 
         let ready = self.tools.qzsbox_ready();
+        if !ready {
+            // 缺这个二进制时按钮全是灰的：不说一声，用户只会以为界面卡了。
+            ui.label(
+                RichText::new(format!(
+                    "找不到 {}：这一栏的动作都用不了",
+                    self.tools.qzsbox.display()
+                ))
+                .color(Color32::from_rgb(0xc0, 0x39, 0x2b)),
+            );
+        }
         // 跑着的时候别让人再点第二个动作：`start_box` 会拒绝，但那只是"点了才说"，
         // 更好的做法是按钮直接灰掉——用户一眼就知道现在在等。
         let idle = self.job.is_none();
-        if let Some(job) = &self.job {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new());
-                ui.label(RichText::new(&job.what).strong());
-                ui.label(RichText::new(format!("{:.1} s", job.elapsed_secs())).weak());
-                match job.snapshot() {
-                    Some((done, total)) => {
-                        let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
-                        ui.add(
-                            egui::ProgressBar::new(frac)
-                                .desired_width(220.0)
-                                .text(format!("{} / {}", human(done), human(total))),
-                        );
-                    }
-                    // 没有中间点的作业（生成密钥、导出公钥）只说"在跑"，
-                    // 不画一条永远 0% 的假进度条。
-                    None => {
-                        ui.label(RichText::new("进行中").weak());
-                    }
-                }
-            });
-            // 进度是工作线程写的，界面不主动重画就看不到它走。
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        ui.checkbox(
-            &mut self.box_force,
-            "输出已存在时覆盖（--force；不勾则原地报冲突）",
-        );
+        ui.checkbox(&mut self.box_force, "输出文件已存在时覆盖")
+            .on_hover_text("不勾时遇到同名文件直接报错");
 
-        egui::CollapsingHeader::new("① 密钥对")
+        egui::CollapsingHeader::new("密钥对")
             .id_salt("box-key")
             .default_open(self.box_pub.is_none())
             .show(ui, |ui| {
@@ -923,17 +974,15 @@ impl Gui {
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(ready && idle, egui::Button::new("生成密钥对"))
-                        .on_hover_text("弹小窗输口令；私钥用口令加密后落盘")
+                        .on_hover_text("弹小窗输口令")
                         .clicked()
                     {
                         let key = self.box_key.trim().to_string();
                         if key.is_empty() {
                             self.app.notice = Some((false, "先给私钥路径".to_string()));
                         } else if self.out_blocked(&key) {
-                            self.app.notice = Some((
-                                false,
-                                format!("{key} 已存在：勾「覆盖」或换个路径（旧私钥冲掉找不回）"),
-                            ));
+                            self.app.notice =
+                                Some((false, format!("{key} 已存在；覆盖会冲掉旧私钥且找不回")));
                         } else {
                             let mut args =
                                 vec!["keygen".to_string(), "--out".to_string(), key.clone()];
@@ -953,13 +1002,15 @@ impl Gui {
                             ready && !self.box_key.trim().is_empty(),
                             egui::Button::new("导出公钥"),
                         )
-                        .on_hover_text("弹小窗输口令，解出公钥指纹并显示")
+                        .on_hover_text("弹小窗输口令")
                         .clicked()
                     {
                         let key = self.box_key.trim().to_string();
                         if !std::path::Path::new(&key).exists() {
                             self.app.notice = Some((false, format!("{key} 不存在")));
                         } else {
+                            // 记下这把钥匙：公钥回来时才知道该把它挂在谁名下。
+                            self.box_pub_pending = Some(key.clone());
                             self.start_box(
                                 "导出公钥",
                                 vec!["export-pub".to_string(), "--key".to_string(), key],
@@ -968,7 +1019,13 @@ impl Gui {
                         }
                     }
                 });
-                if let Some(pubkey) = self.box_pub.clone() {
+                // 公钥只对"导出它的那把私钥"有效：换了私钥路径就不再显示，
+                // 免得复制出去一把对不上的公钥。
+                if let Some((_, pubkey)) = self
+                    .box_pub
+                    .clone()
+                    .filter(|(k, _)| *k == self.box_key.trim())
+                {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("公钥").weak());
                         if ui.small_button("复制").clicked() {
@@ -985,7 +1042,7 @@ impl Gui {
                 }
             });
 
-        egui::CollapsingHeader::new("② 封装（不需要口令）")
+        egui::CollapsingHeader::new("封装")
             .id_salt("box-seal")
             .default_open(false)
             .show(ui, |ui| {
@@ -1045,7 +1102,7 @@ impl Gui {
                 }
             });
 
-        egui::CollapsingHeader::new("③ 开封（要私钥口令）")
+        egui::CollapsingHeader::new("开封")
             .id_salt("box-open")
             .default_open(false)
             .show(ui, |ui| {
@@ -1087,6 +1144,13 @@ impl Gui {
                     if key.is_empty() || inp.is_empty() || out.is_empty() {
                         self.app.notice =
                             Some((false, "私钥 / 胶囊 / 输出 三个都要给".to_string()));
+                    } else if self.out_blocked(&out) {
+                        // 输出已存在又没勾覆盖：先拦下来。放过去的话，小窗会先弹出来
+                        // 等口令，用户输完才被告知目标已存在——白输一遍。
+                        self.app.notice = Some((
+                            false,
+                            format!("{out} 已存在；勾「输出文件已存在时覆盖」，或换个输出路径"),
+                        ));
                     } else {
                         let mut args = vec![
                             "open".to_string(),
@@ -1107,22 +1171,24 @@ impl Gui {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("④ 检视（只读，不用密钥）").strong());
+        ui.label(RichText::new("检视").strong());
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.qzsbox_path)
                     .hint_text(p_hint("/path/to/x.qzsbox", "D:\\x.qzsbox"))
                     .desired_width(300.0),
             );
-            if ui.button("检视").clicked() {
+            // 检视也要跑 `qzsbox inspect`：缺这个二进制时跟上面几段一样灰掉。
+            if ui.add_enabled(ready, egui::Button::new("读取")).clicked() {
                 let path = self.qzsbox_path.trim().to_string();
                 if path.is_empty() {
                     self.app.notice = Some((false, "先给胶囊路径".to_string()));
                 } else {
-                    match run_qzsbox_inspect(&path) {
+                    match run_qzsbox_inspect(&self.tools, &path) {
                         Ok(text) => {
                             self.app.log.push(format!("qzsbox inspect {path}"));
-                            self.qzsbox_out = Some(text);
+                            // 连文件一起记：路径改了就不再显示旧字段表。
+                            self.qzsbox_out = Some((path, text));
                         }
                         Err(e) => {
                             self.qzsbox_out = None;
@@ -1132,7 +1198,13 @@ impl Gui {
                 }
             }
         });
-        if let Some(out) = &self.qzsbox_out {
+        // 字段表只属于"读的那一刻那个文件"：输入框改过就不画，免得对错了胶囊。
+        let inspected = self
+            .qzsbox_out
+            .as_ref()
+            .filter(|(p, _)| *p == self.qzsbox_path.trim())
+            .map(|(_, text)| text.clone());
+        if let Some(out) = &inspected {
             match serde_json::from_str::<serde_json::Value>(out) {
                 Ok(v) => {
                     egui::Grid::new("qzsbox-fields")
@@ -1191,10 +1263,11 @@ impl Gui {
         }
     }
 
-    /// 拖文件进窗口：按扩展名归位到对应的输入框。
+    /// 拖文件进窗口：先看头 8 字节的 magic，再看扩展名，归到对应的位置。
     ///
     /// 只认第一个文件——这是一次"填一格"的交互，不是批量队列。
-    /// 判据只看扩展名，不看内容：内容的事有 `inspect` 和 `open` 去说。
+    /// `.bin` 既是卷镜像的推荐后缀（建卷框自己就提示 `D:\vault.bin`），也可能是胶囊，
+    /// 所以不能只看后缀：拖一个卷进来就当卷打开，别往"开封"框里塞。
     fn accept_dropped(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         let Some(path) = dropped.first().map(|f| f.path().to_path_buf()) else {
@@ -1205,7 +1278,11 @@ impl Gui {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
 
-        match classify_drop(&path, self.box_key.trim().is_empty()) {
+        match classify_drop(&path, self.box_key.trim().is_empty(), head_magic(&path)) {
+            DropTarget::Volume => match self.app.add_volume(&path) {
+                Ok(idx) => self.select(Some(idx)),
+                Err(e) => self.app.note(false, e),
+            },
             DropTarget::Capsule => {
                 // 既可能想开、也可能只想看头：两边都填上，用户按哪个按钮都顺。
                 self.box_open_in.clone_from(&shown);
@@ -1299,7 +1376,10 @@ impl Gui {
     fn mount_panel(&mut self, ui: &mut egui::Ui, image: PathBuf, unlocked: bool) {
         // 退出以后也要留着这一行（用户得看见"后端为什么退了"），
         // 所以判据只认"是不是这个卷"，不认活没活着。
-        let mine_here = self.mount.as_ref().is_some_and(|m| m.image == image);
+        let mine_here = self
+            .mount
+            .as_ref()
+            .is_some_and(|m| same_path(&m.image, &image));
 
         if let Some(m) = self.mount.as_mut().filter(|_| mine_here) {
             ui.horizontal(|ui| {
@@ -1336,28 +1416,21 @@ impl Gui {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(m.mounted(), egui::Button::new("卸载"))
-                    .on_hover_text("让后端先把写回缓存刷完、journal 收干净，再断内核")
+                    .on_hover_text("先落盘再断开")
                     .clicked()
+                    && !m.request_unmount()
                 {
-                    if m.request_unmount() {
-                        self.app.log.push(format!("请求卸载 会话 {}", m.session));
-                    } else if m.mounted() {
-                        self.app.notice = Some((false, "控制通道没连上，卸载要走 CLI".into()));
-                    } else {
-                        // 还没挂上：直接收掉子进程（KDF 中途取消）
-                        m.kill();
-                        self.app.log.push("已结束未挂载的后端进程".to_string());
-                    }
+                    self.app.notice = Some((false, "连不上后端，卸载要用命令行".into()));
                 }
                 if ui
                     .add_enabled(m.mounted(), egui::Button::new("取消"))
-                    .on_hover_text("请求后端放弃当前长操作并退出（不是 kill）")
+                    .on_hover_text("让后端收手并退出")
                     .clicked()
                     && m.request_cancel()
                 {
                     self.app.log.push(format!("请求取消 会话 {}", m.session));
                 }
-                if !m.mounted() && m.exit.is_none() && ui.button("关闭小窗").clicked() {
+                if !m.mounted() && m.exit.is_none() && ui.button("中止").clicked() {
                     m.kill();
                 }
             });
@@ -1375,6 +1448,14 @@ impl Gui {
             return;
         }
 
+        // 一个窗口只盯一个挂载会话。别的卷正挂着时不许再起一个：起第二个会把前一个的
+        // 记录冲掉——盘还挂着，GUI 却没了卸载入口（只剩左栏那条"外部会话"）。
+        let other = self
+            .mount
+            .as_ref()
+            .filter(|m| m.exit.is_none() && !same_path(&m.image, &image))
+            .map(|m| (m.image.clone(), m.mountpoint.clone()));
+
         ui.horizontal(|ui| {
             ui.label("挂载点");
             ui.add(
@@ -1390,17 +1471,15 @@ impl Gui {
             rw: self.mount_rw,
         };
         let mnt_ok = !self.mountpoint.trim().is_empty();
-        let busy = self.job.is_some() || mine_here;
+        let busy = self.job.is_some();
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    mnt_ok && !busy && self.tools.complete(),
-                    egui::Button::new("挂载"),
-                )
-                .on_hover_text("真起 qzsfs mount；口令仍由 qzsfs-unlock 写进管道")
-                .clicked()
-                && mnt_ok
-            {
+            let can = mnt_ok && !busy && other.is_none() && self.tools.complete();
+            let btn = ui.add_enabled(can, egui::Button::new("挂载"));
+            let btn = match &other {
+                Some(_) => btn.on_disabled_hover_text("先卸载那个会话"),
+                None => btn.on_hover_text("弹小窗输口令"),
+            };
+            if btn.clicked() && mnt_ok {
                 match MountJob::start(
                     image.clone(),
                     PathBuf::from(self.mountpoint.trim()),
@@ -1414,10 +1493,10 @@ impl Gui {
                             self.mountpoint.trim(),
                             m.session
                         ));
-                        self.app.notice = Some((true, "已起挂载后端，等会话就绪".to_string()));
+                        self.app.note(true, "正在挂载，等挂载点出现");
                         self.mount = Some(m);
                     }
-                    Err(e) => self.app.notice = Some((false, e)),
+                    Err(e) => self.app.note(false, e),
                 }
             }
             if ui.button("复制等价命令").clicked() {
@@ -1426,27 +1505,27 @@ impl Gui {
             }
             ui.label(
                 RichText::new(if unlocked {
-                    "已解锁只是看过体摘要；挂载会再向你要一次口令"
+                    "挂载要再输一次口令"
                 } else {
-                    "挂载要口令：小窗里输，GUI 不接触字节"
+                    "挂载要口令"
                 })
                 .weak(),
             );
         });
+        if let Some((img, mnt)) = &other {
+            ui.label(
+                RichText::new(format!(
+                    "已有挂载会话：{} → {}，先卸载它",
+                    img.display(),
+                    mnt.display()
+                ))
+                .weak(),
+            );
+        }
         ui.monospace(RichText::new(mount_action.cli()).weak());
 
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("销毁：本版不给一键路径，见 `qzsfs destroy`；改口令在上方按钮")
-                    .weak(),
-            );
-        });
-
-        if !self.last_cli.is_empty() {
-            ui.add_space(6.0);
-            ui.monospace(RichText::new(&self.last_cli).weak());
-        }
+        ui.label(RichText::new("销毁卷请用 qzsfs destroy").weak());
     }
 }
 
@@ -1522,9 +1601,9 @@ fn run_qzsbox_lines(
 
 /// 跑 `qzsbox inspect --json`。这条命令不碰密钥、耗时在毫秒级，
 /// 所以可以就地跑；凡是"可能要等 KDF"的动作都不许这么干（见 `Job`）。
-fn run_qzsbox_inspect(path: &str) -> Result<String, String> {
-    let bin = Tools::discover().qzsbox;
-    let out = std::process::Command::new(&bin)
+fn run_qzsbox_inspect(tools: &Tools, path: &str) -> Result<String, String> {
+    let bin = &tools.qzsbox;
+    let out = std::process::Command::new(bin)
         .args(["inspect", path, "--json"])
         .output()
         .map_err(|e| format!("起不了 {}：{e}", bin.display()))?;
@@ -1539,30 +1618,50 @@ fn run_qzsbox_inspect(path: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// 拖进来的文件要落到哪个框。
+/// 拖进来的文件要落到哪里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DropTarget {
-    /// `.qzsbox` / `.bin`：胶囊本体
+    /// 卷镜像（magic 说了算）：直接当卷打开，进左栏
+    Volume,
+    /// `.qzsbox` / 头是 `QZSBOX01` 的 `.bin`：胶囊本体
     Capsule,
     /// `.pub`：收件人公钥
     RecipientPub,
-    /// 私钥（没有可靠特征，只能靠"① 还空着"来猜）
+    /// 私钥（没有可靠特征，只能靠"私钥框还空着"来猜）
     PrivateKey,
     /// 其余一律当明文
     Plaintext,
 }
 
-/// 按扩展名 + ① 是否为空决定落点。
+/// 文件头 8 字节。读不出来（不存在、太短、没权限）就是 `None`。
+fn head_magic(path: &Path) -> Option<[u8; 8]> {
+    use std::io::Read;
+    let mut buf = [0u8; 8];
+    std::fs::File::open(path).ok()?.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// 决定拖进来的文件落到哪里。
 ///
+/// 判据顺序：**magic 优先**（内容不会撒谎），再退回扩展名，最后按"私钥框空不空"猜。
 /// 单独抽出来是因为这条判断**必须能测**：窗口级真拖一次成本很高（要一个真的
 /// XDND 源），而"拖错框"是用户一眼就能看见的错。
-fn classify_drop(path: &std::path::Path, key_slot_empty: bool) -> DropTarget {
+fn classify_drop(path: &Path, key_slot_empty: bool, magic: Option<[u8; 8]>) -> DropTarget {
+    if magic == Some(qzsfs_format::MAGIC) {
+        return DropTarget::Volume;
+    }
+    if magic == Some(qzsbox_format::MAGIC) {
+        return DropTarget::Capsule;
+    }
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "qzsbox" | "bin" => DropTarget::Capsule,
+        "qzsbox" => DropTarget::Capsule,
+        // `.bin` 是卷镜像的默认后缀：magic 认不出时按卷处理，让 `qzsfs` 去说
+        // "这不是 QZSFS 镜像"，比塞进"开封"框更像话。
+        "bin" => DropTarget::Volume,
         "pub" => DropTarget::RecipientPub,
         _ if key_slot_empty => DropTarget::PrivateKey,
         _ => DropTarget::Plaintext,
@@ -1593,37 +1692,52 @@ mod drop_tests {
     #[test]
     fn capsule_goes_to_open_and_inspect() {
         assert_eq!(
-            classify_drop(Path::new("/x/a.qzsbox"), false),
+            classify_drop(Path::new("/x/a.qzsbox"), false, None),
             DropTarget::Capsule
         );
+        // 后缀是 `.bin`，但头是 QZSBOX 的 magic：仍然是胶囊
         assert_eq!(
-            classify_drop(Path::new("/x/a.BIN"), false),
+            classify_drop(Path::new("/x/a.BIN"), false, Some(qzsbox_format::MAGIC)),
             DropTarget::Capsule
+        );
+    }
+
+    #[test]
+    fn volume_image_is_not_a_capsule() {
+        // 卷镜像的后缀也是 `.bin`：magic 说了算，拖进来就该进卷列表
+        assert_eq!(
+            classify_drop(Path::new("/x/vault.bin"), false, Some(qzsfs_format::MAGIC)),
+            DropTarget::Volume
+        );
+        // 认不出 magic 的 `.bin` 也按卷处理，由 qzsfs 去说"不是 QZSFS 镜像"
+        assert_eq!(
+            classify_drop(Path::new("/x/vault.bin"), false, None),
+            DropTarget::Volume
         );
     }
 
     #[test]
     fn pub_goes_to_recipient() {
         assert_eq!(
-            classify_drop(Path::new("/x/friend.pub"), false),
+            classify_drop(Path::new("/x/friend.pub"), false, None),
             DropTarget::RecipientPub
         );
     }
 
     #[test]
     fn unknown_ext_uses_key_slot_emptiness() {
-        // ① 空的：先当私钥（这是用户刚打开面板最可能拖的东西）
+        // 私钥框空的：先当私钥（这是用户刚打开面板最可能拖的东西）
         assert_eq!(
-            classify_drop(Path::new("/x/me.key"), true),
+            classify_drop(Path::new("/x/me.key"), true, None),
             DropTarget::PrivateKey
         );
-        // ① 已有内容：当明文
+        // 私钥框已有内容：当明文
         assert_eq!(
-            classify_drop(Path::new("/x/me.key"), false),
+            classify_drop(Path::new("/x/me.key"), false, None),
             DropTarget::Plaintext
         );
         assert_eq!(
-            classify_drop(Path::new("/x/note"), true),
+            classify_drop(Path::new("/x/note"), true, None),
             DropTarget::PrivateKey
         );
     }
