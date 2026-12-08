@@ -131,6 +131,17 @@ net use Q: /delete
 > 只读挂载用 `--ro`：脏卷也能打开（不重放），适合"先看看里面有什么"。
 > 读写挂载会自动重放 journal，和 Linux 侧 `open_rw` 行为一致。
 
+**GUI 要单独用 feature 编**（铁律 5：默认不编 GUI）：
+
+```powershell
+cargo build --release -p qzsfs-gui --features gui
+```
+
+这条容易踩：`cargo build --workspace` / `cargo test --workspace` 会构建
+`qzsfs-gui` 的 **bin target**，把 `target\release\qzsfs-gui.exe` 覆盖成 128 KB 的
+桩——双击后弹「这个二进制没有编译 GUI」。所以**门禁跑完、要给人点之前，最后再编一次
+GUI**；看 `qzsfs-gui.exe` 大小就知道：真窗口 7 MB 上下，桩 128 KB。
+
 ---
 
 ## 5. 验收清单（L3）
