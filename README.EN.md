@@ -213,6 +213,7 @@ The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZ
 - Four disciplines are not negotiable: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
 - `unsafe_code = "deny"` plus clippy's `unwrap_used` / `expect_used` / `panic` are the baseline; anything needing `unsafe` starts as an issue
 - One gate command: `scripts/gate.sh` (`pwsh scripts/gate.ps1` on Windows) — the same one CI runs
+- Branches: `dev` is the integration line (daily work lands here, normally ahead of `main`, not promised stable); `main` is the stable line (releases and hotfixes only); **open PRs against `dev`**
 - Commits carry a DCO sign-off (`git commit -s`); there is no CLA, contributions come in under GPL-3.0-or-later and go out the same way
 - A new dependency is a review: `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` change in the same commit
 

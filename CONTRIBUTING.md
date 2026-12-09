@@ -69,6 +69,22 @@ scripts/mount-rw-smoke.sh
 If your change touches the on-disk format, the golden vectors in `crates/*/tests/data/*.hex` and the 8 GiB image check are
 part of the review. A format change is a version bump, a doc change, and a vector regeneration in one commit — not three.
 
+## Branches
+
+Two long-lived branches. Feature branches are optional and can be named however you like; what matters is where they
+merge.
+
+- **`dev`** — integration. This is where work lands. It is expected to stay green (`gate` passes), but the CLI surface
+  and the docs may still move between releases; treat it as the unstable line.
+- **`main`** — stable. This is what a user should clone and what gets tagged. It only moves on a release (a merge from
+  `dev`) or on a hotfix, and a hotfix is merged back into `dev` in the same breath.
+
+So `dev` is normally **ahead of** `main`, sometimes by many commits. `main` being ahead means a hotfix that has not been
+merged back yet.
+
+**Open pull requests against `dev`.** A PR against `main` will be asked to retarget unless it is a hotfix for a released
+bug.
+
 ## Commits and sign-off
 
 - One logical change per commit; English commit message, imperative mood, first line under 72 characters.
