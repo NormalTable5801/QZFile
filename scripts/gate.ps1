@@ -1,8 +1,8 @@
-# QZFile Windows 侧全量门禁（F13）
+﻿# QZFile Windows 侧全量门禁（F13）
 #
-# 与 scripts/gate.sh 一一对应：同样的四道门禁、同样的两个可选开关、
-# 同样"先跑便宜的"。CI 的 windows-2022 job 调本脚本，开发者在本地也调它——
-# 两边跑的不是同一条命令，迟早会漂移。
+# 与 scripts/gate.sh 一一对应：同样的四道 cargo 门禁、同样的两个可选开关、
+# 同样"先跑便宜的"（外加同一条索引执行位检查）。CI 的 windows-2022 job 调本脚本，
+# 开发者在本地也调它——两边跑的不是同一条命令，迟早会漂移。
 #
 # 用法：
 #   pwsh scripts/gate.ps1
@@ -38,16 +38,36 @@ function Invoke-Gate([string[]]$argv) {
     }
 }
 
-# 1) fmt 最便宜，失败信息最明确
+# 1) 索引里的执行位（最便宜，先跑）
+#    Windows 上新建 .sh，索引里默认 100644；那边 core.filemode=false，
+#    工作区 chmod 改不进索引，只有 git update-index --chmod=+x 算数。
+#    挡在这里，免得等到有人直接 ./scripts/x.sh 才 Permission denied。
+if (Test-Path -LiteralPath '.git') {
+    Write-Host '== .sh 索引执行位（必须 100755）'
+    $bad = & git ls-files -s -- '*.sh' |
+        Where-Object { $_ -like '100644 *' } |
+        ForEach-Object { ($_ -split "`t")[1] }
+    if ($bad) {
+        Write-Host '以下 .sh 在索引里不是可执行（100644）：' -ForegroundColor Red
+        $bad | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+        Write-Host '  修：git update-index --chmod=+x <上面这些>' -ForegroundColor Red
+        exit 1
+    }
+}
+else {
+    Write-Host '== .sh 索引执行位（跳过：不是 git 工作树）' -ForegroundColor DarkYellow
+}
+
+# 2) fmt 最便宜，失败信息最明确
 Invoke-Gate @('cargo', 'fmt', '--all', '--check')
 
-# 2) clippy
+# 3) clippy
 Invoke-Gate @('cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
 
-# 3) test 最贵
+# 4) test 最贵
 Invoke-Gate @('cargo', 'test', '--workspace')
 
-# 4) 依赖许可 / 来源 / 漏洞
+# 5) 依赖许可 / 来源 / 漏洞
 if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
     Write-Host '== cargo deny check'
     $log = & cargo deny check 2>&1

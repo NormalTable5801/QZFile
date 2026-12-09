@@ -18,6 +18,23 @@ done
 
 run() { echo "== $*"; "$@"; }
 
+# 0) 索引里的执行位（最便宜，先跑）
+#    在 Windows 上新建 .sh，索引里默认是 100644；而那边 core.filemode=false，
+#    工作区 chmod +x 改不进索引，只有 git update-index --chmod=+x 算数。
+#    挡在这里，免得等到有人直接 ./scripts/xxx.sh 才 Permission denied。
+if [ -e .git ]; then
+  echo "== .sh 索引执行位（必须 100755）"
+  bad=$(git ls-files -s -- '*.sh' | awk '$1 == "100644" { print "  " $4 }')
+  if [ -n "$bad" ]; then
+    echo "以下 .sh 在索引里不是可执行（100644）：" >&2
+    echo "$bad" >&2
+    echo "修：git update-index --chmod=+x <上面这些>" >&2
+    exit 1
+  fi
+else
+  echo "== .sh 索引执行位（跳过：不是 git 工作树）"
+fi
+
 run cargo fmt --all --check
 run cargo clippy --workspace --all-targets -- -D warnings
 run cargo test --workspace
