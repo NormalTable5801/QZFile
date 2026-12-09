@@ -55,4 +55,4 @@ qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
 # 桩（无 `gui` feature）在 Windows 上要弹框说明"这个 exe 没编 GUI"，
 # 否则双击只有控制台闪一下。一条 MessageBoxW，别的什么都不用。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }
