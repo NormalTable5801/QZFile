@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! GUI 侧的控制通道客户端：**一条后台线程管一条连接**，界面只收发消息。
 //!
 //! 为什么不直接在 UI 线程读：`recv` 是阻塞的，一读就得卡住整窗。所以这里

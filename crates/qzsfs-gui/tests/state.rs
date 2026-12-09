@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! GUI 内核的可验证性：这些用例不需要窗口、不需要显示器，`cargo test -p qzsfs-gui` 就能跑。
 //!
 //! 盯四类东西：建卷参数**由 core 判**、动作能回显 CLI、明文头与 porcelain 解析正确、

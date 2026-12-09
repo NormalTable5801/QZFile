@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 写回缓存 + 预读窗口：**两个挂载后端共用这一份**（整改计划 F11）。
 //!
 //! 这段逻辑原来在 `qzsfs-fuse::Tree` 与 `qzsfs-winfsp::QzWinFs` 里各写了一遍，

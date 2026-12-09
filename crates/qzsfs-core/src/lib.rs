@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! QZSFS 只读路径：开卷、选超级块、解槽、读 inode / 目录 / 文件。
 //!
 //! 顺序按 SPEC §3.3 与 §10 固定，不可交换：

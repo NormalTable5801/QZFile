@@ -1,12 +1,12 @@
-# QZFile 单 workspace（docs/开工计划.md 阶段 0）
+# QZFile 单 workspace（docs/KICKOFF-PLAN.md 阶段 0）
 #
-# 结构依据 docs/QZSFS-方案设计.md §9 与 docs/QZSBOX-方案设计.md §9：
+# 结构依据 docs/QZSFS-DESIGN.md §9 与 docs/QZSBOX-DESIGN.md §9：
 # core 不认识操作系统，两个后端只做协议翻译，QZSBOX 是不带挂载的单文件工具。
 #
-# 版本只有一个来源（docs/依赖与环境清单.md §0）：
+# 版本只有一个来源（docs/DEPENDENCIES.md §0）：
 #   - 工具链：rust-toolchain.toml
 #   - crate：本文件写约束，Cargo.lock 冻结实际版本（不手写版本号）
-#   - 系统依赖：docs/依赖与环境清单.md
+#   - 系统依赖：docs/DEPENDENCIES.md
 
 [workspace]
 resolver = "3"
@@ -38,9 +38,15 @@ edition = "2024"
 # 不写死具体补丁版本：升级走一次 review 并同步 rust-toolchain.toml（依赖清单 §1）
 rust-version = "1.98"
 publish = false
+# 许可与仓库元数据（开源口径）：Windows 产物因静态链入 winfsp/winfsp-sys（GPL-3.0）
+# 而整体落在 GPL-3.0，见 THIRD-PARTY-NOTICES.md §1.1。
+license = "GPL-3.0-or-later"
+authors = ["QZFile contributors"]
+# TODO(开源): 换成真实仓库地址，同时改 packaging/PKGBUILD 的 url
+repository = "https://github.com/OWNER/qzfile"
 
 # ── crate 依赖白名单 ───────────────────────────────────────────────
-# 目前为空：阶段 2 起按 docs/依赖与环境清单.md §3 逐条加入，且每条都必须
+# 目前为空：阶段 2 起按 docs/DEPENDENCIES.md §3 逐条加入，且每条都必须
 # 同时出现在 deny.toml 的许可白名单里。新增一条 = 一次 review。
 #
 # 名单（只记"用不用"，版本由 cargo 解析）：

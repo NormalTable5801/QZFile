@@ -82,7 +82,8 @@ QZFile $version ($triple)
   .\qzsfs.exe --help
   .\qzsfs-gui.exe
 
-本包不随附 WinFsp，也不对外发布（README §公开范围与许可）。
+本包不随附 WinFsp（前置依赖，自行安装），也不随附其 MSI。
+本包按 GPL-3.0 分发，附带的 THIRD-PARTY-NOTICES.md 与 LICENSES/ 必须随包保留。
 "@ | Set-Content -LiteralPath (Join-Path $stage 'START-HERE.txt') -Encoding utf8
 
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

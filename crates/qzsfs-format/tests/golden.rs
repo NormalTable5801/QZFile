@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 空卷明文头的 golden 向量（阶段 2，SPEC §3）。
 //!
 //! 判据只有一句：**同样的输入，任何平台都必须产出逐字节相同的 1096 B**。

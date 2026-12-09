@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 公开测试向量：每一个都逐字节对 RFC 原文，不自造。
 //!
 //! | 向量 | 来源 | 覆盖对象 |

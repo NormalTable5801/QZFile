@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 胶囊字节布局、带边界检查的访问器、偏移自检、golden 向量
 //!
-//! 见 docs/QZSBOX-SPEC.md（字节级）与 docs/QZSBOX-方案设计.md §4–§6。
+//! 见 docs/QZSBOX-SPEC.md（字节级）与 docs/QZSBOX-DESIGN.md §4–§6。
 //!
 //! 本 crate 是胶囊格式的唯一事实来源：常量、偏移、长度算术、明文前缀校验
 //! 都在这里；`qzsbox-core` / `qzsbox-crypto` 只引用它，不自己复制数字。

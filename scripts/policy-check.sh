@@ -44,7 +44,7 @@ if tree_has "$GUI_TREE" image; then
     parent=$(cargo tree -p qzsfs-gui --features gui -e normal -i image --prefix none 2>/dev/null \
         | sed -n '2p' | sed 's/^[^A-Za-z0-9_-]*//' | awk '{print $1}')
     if [ "$parent" = "eframe" ]; then
-        note "image 由 eframe 带入（内嵌图标用），无直接依赖——见 docs/UI-技术选型评估.md §8"
+        note "image 由 eframe 带入（内嵌图标用），无直接依赖——见 docs/UI-ASSESSMENT.md §8"
     else
         bad "image 不是 eframe 带进来的（父节点 $parent）：有人在直接解图片"; sec1=1
     fi

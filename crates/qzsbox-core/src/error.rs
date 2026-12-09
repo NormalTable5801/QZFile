@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsbox` 的退出码映射（docs/ERRORS.md §1）。
 //!
 //! 格式层的 [`QbError`] 只覆盖"读到的东西不对"；进程层还会遇到"不是给我的"

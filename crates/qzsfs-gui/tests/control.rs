@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! GUI 的控制通道客户端：拿一个**假后端**（真的 socket、真的 JSON，但不挂卷）
 //! 验"连上 → 收到 stat → 发卸载 → 收 bye"这条链路。
 //!

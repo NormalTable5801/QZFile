@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 胶囊长度算术（QZSBOX-SPEC §2 / §6）
 //!
 //! 一条原则：**长度全部算出来，不靠扫描**。截断与尾随垃圾在这一层就被抓成

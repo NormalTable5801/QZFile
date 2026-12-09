@@ -1,4 +1,4 @@
-# 两平台空跑流水线（docs/开工计划.md 阶段 0）
+# 两平台空跑流水线（docs/KICKOFF-PLAN.md 阶段 0）
 #
 # 它现在只证明三件事：仓库能在两个平台编译、lint 基线一致、依赖许可与来源合规。
 # 后面每一步都要往这里加断言，而不是加一个"可跳过的检查"——
@@ -48,7 +48,7 @@ jobs:
           $hostTriple = (rustc -vV | Select-String '^host:').Line.Split(':')[1].Trim()
           Write-Host "host triple: $hostTriple"
           if ($hostTriple -ne 'x86_64-pc-windows-msvc') {
-            throw "需要 x86_64-pc-windows-msvc（docs/依赖与环境清单.md §1.1）"
+            throw "需要 x86_64-pc-windows-msvc（docs/DEPENDENCIES.md §1.1）"
           }
 
       # Windows 侧不再手写三条命令：跑的就是开发者本地那条 gate.ps1（F13）。

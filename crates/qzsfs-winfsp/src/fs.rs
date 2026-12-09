@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `FileSystemContext` 的 WinFsp 实现：路径 → inode，句柄 → inode，目录项 → `DirInfo`。
 //!
 //! 写路径和 fuse 侧**共用同一份缓存**：`qzsfs_core::WriteCache`（F11）。

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsbox` 二进制的黑盒用例：只看命令行行为与退出码，不碰密码学细节。
 //!
 //! Argon2id 的 256 MiB 参数不适合进快速 CI，所以这里不跑 `keygen`/`open` 的完整链路

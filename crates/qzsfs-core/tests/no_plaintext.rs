@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 验收项"密文序确认"：镜像里不该出现明文文件名、明文内容或明文目录项。
 //! 做法是把整镜像当字节流扫一遍，找几个足够长的特征串。
 

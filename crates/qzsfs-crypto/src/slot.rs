@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 密钥槽（SPEC §4）：128 B，口令槽 type=0 / kdf_id=0（Argon2id）。
 //!
 //! 字段布局与偏移一一对应 §4.1 表；改任何偏移都要同步改 `qzsfs-format` 的 golden。

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 从私钥算公钥、以及身份指纹（SPEC §10 / §11）。
 //!
 //! 三个函数都很短，但都**只在这里实现一次**：CLI、keyring、测试必须走同一条路径，

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 密钥派生：X25519 → HKDF-SHA256 → `k_wrap` / `k_chunk` / `k_meta`。
 //!
 //! 所有派生参数的出处都是 docs/QZSBOX-SPEC.md §8：

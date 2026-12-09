@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs` 的黑盒用例：用 `mini-mkfs` 建镜像，只经进程边界验证命令面与退出码。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -573,6 +576,8 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
         "image_uuid",
         "inodes",
         "journal",
+        "journal_blocks",
+        "journal_frames",
         "label",
         "nominal_bytes",
         "seq",

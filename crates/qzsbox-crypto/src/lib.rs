@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! QZSBOX v1 密码层：X25519 + HKDF-SHA256 + XChaCha20-Poly1305。
 //!
-//! 见 docs/QZSBOX-SPEC.md §8（密钥派生与 AEAD 参数）与 docs/依赖与环境清单.md §3（crate 白名单）。
+//! 见 docs/QZSBOX-SPEC.md §8（密钥派生与 AEAD 参数）与 docs/DEPENDENCIES.md §3（crate 白名单）。
 //!
 //! 这一层只做"薄封装"，三条纪律：
 //!

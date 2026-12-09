@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs-winfsp`：把 QZSFS 卷挂到 Windows 上。
 //!
 //! ```text
@@ -16,13 +19,13 @@
 //! 卸载：控制通道里发 `unmount`（CLI 的 `qzsfs unmount` 就是），或 `net use Q: /delete`
 //! 之后按回车，或直接结束进程。
 //!
-//! **Ctrl-C 与 Linux 侧同一语义**（`docs/跨平台整改计划.md` §2 F14）：控制台事件
+//! **Ctrl-C 与 Linux 侧同一语义**（`docs/CROSS-PLATFORM-REMEDIATION.md` §2 F14）：控制台事件
 //! 处理器只置位，主循环看到之后 `drop(host)` 摘盘符——和 `qzsfs unmount` 走同一条路。
 //! 在此之前 Ctrl-C 是直接终止进程：写回缓存来不及刷、盘符留着、日志一个字都没有。
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 #[cfg(not(windows))]
 fn main() {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 胶囊的流式 seal / open / inspect（docs/QZSBOX-SPEC.md §2–§9）。
 //!
 //! 内存占用与文件大小无关：只有 `CHUNK_SIZE` 的读缓冲与一条记录的输出缓冲，

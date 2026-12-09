@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 密钥槽管理：改密、销毁。
 //!
 //! 两者的共同点：**只改明文头里的槽区，然后重封两份超级块**。超级块的 tag 覆盖

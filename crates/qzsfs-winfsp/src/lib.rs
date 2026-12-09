@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! Windows WinFsp 后端，只做协议翻译，不做语义修正。
 //!
 //! 语义全部落在 `qzsfs-core`：这里是 WinFsp 的 `FileSystemContext` 适配层。

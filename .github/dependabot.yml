@@ -1,0 +1,55 @@
+# 依赖更新策略：与 deny.toml 的"白名单只增不改"配套——自动更新只提 PR，不自动合并。
+# 任何新 crate 进入 Cargo.lock，都要在同一次 review 里过 licenses / advisories / sources 三关。
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    # 密码学相关 crate 单独成组，避免和 UI 依赖混在一个 PR 里被顺手合并
+    groups:
+      crypto:
+        patterns:
+          - "aes-gcm"
+          - "aes-siv"
+          - "argon2"
+          - "hkdf"
+          - "hmac"
+          - "sha2"
+          - "blake3"
+          - "chacha20poly1305"
+          - "x25519-dalek"
+          - "ed25519-dalek"
+          - "zeroize"
+          - "subtle"
+          - "rand_chacha"
+          - "getrandom"
+      gui:
+        patterns:
+          - "eframe"
+          - "egui*"
+          - "rfd"
+          - "epaint*"
+          - "tracing*"
+    labels:
+      - dependencies
+    commit-message:
+      prefix: "deps"
+    # 版本升级单独提，安全修复也单独提；两者都不允许绕过 gate
+    ignore:
+      # toolchain 由 rust-toolchain.toml 固定，升级走一次 review 并同步 MSRV
+      - dependency-name: "rust-toolchain"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    labels:
+      - dependencies
+      - ci
+    commit-message:
+      prefix: "ci"

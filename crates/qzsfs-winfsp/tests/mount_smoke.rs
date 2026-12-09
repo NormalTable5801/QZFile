@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! WinFsp 真机挂载冒烟（L3，`#[ignore]`，需要 WinFsp 服务 + 一个空闲盘符）。
 //!
 //! 跑法：

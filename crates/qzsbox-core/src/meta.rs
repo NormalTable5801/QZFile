@@ -1,8 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! Meta 段：固定五个键、固定键序、无空格的 JSON（docs/QZSBOX-SPEC.md §5 / §13.4）。
 //!
 //! 为什么自己写这 80 行而不引 serde：
 //!
-//! 1. 依赖白名单里没有 JSON 库（`docs/依赖与环境清单.md` §3），而 Meta 的字段是**封闭的**五个；
+//! 1. 依赖白名单里没有 JSON 库（`docs/DEPENDENCIES.md` §3），而 Meta 的字段是**封闭的**五个；
 //! 2. 更重要：Meta 是**逐字节被回读校验**的（同样的输入必须写出同样的字节），
 //!    通用库的输出格式（键序、浮点、转义）会随版本变，这里不能接受这种不确定性。
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs-gui` 入口。默认不编 GUI（铁律 5）：没有 `gui` feature 时只报一句就退。
 //!
 //! 编译窗口：`cargo build --release -p qzsfs-gui --features gui`。
@@ -7,7 +10,7 @@
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 全局布局与容量算术（SPEC §2 / §9）
 //!
 //! D2 的结论落在本模块：`--size` 定义的是**标称容量**（= `total_blocks × 4096`），

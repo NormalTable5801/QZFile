@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 篡改矩阵：把镜像里各类块各改一个字节，确认读端**报码而不是 panic**。
 //!
 //! 这不是模糊测试，是一张固定表：每一行对应 SPEC 里一处"认证覆盖到哪里"的承诺。

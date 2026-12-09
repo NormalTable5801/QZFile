@@ -1,114 +1,114 @@
-# QZSBOX 字节级 SPEC（v0.1）
+# QZSBOX Byte-Level SPEC (v0.1)
 
-> 依据：`docs/QZSBOX-方案设计.md` §3–§6（v0.6）。本文把"胶囊长什么样"写到能照着实现：常量、偏移、字段、校验顺序、拒绝码。
-> 与 QZSFS 的 SPEC 同一条纪律：**定长区先行、无扫描找边界、解析确定性、未知一律拒绝**。
-> 设计结论不改。原文没写死、实现必须二选一的地方，集中放在 §13，逐条标注"本文补齐"，评审时只看那一节。
+> Basis: `docs/QZSBOX-DESIGN.md` §3–§6 (v0.6). This document specifies "what a capsule looks like" in enough detail to implement directly: constants, offsets, fields, validation order, rejection codes.
+> Same discipline as the QZSFS SPEC: **fixed-length regions first, no scanning for boundaries, deterministic parsing, reject anything unknown**.
+> Design conclusions are unchanged. Where the original left a point open and the implementation must choose one of two options, the choices are collected in §13, each marked "added by this document"; reviewers only need that section.
 
 ---
 
-## 1. 常量
+## 1. Constants
 
-| 名称 | 值 | 说明 |
+| Name | Value | Notes |
 |---|---|---|
-| `MAGIC` | `"QZSBOX01"` | 8 B，无 NUL |
-| `FORMAT_VER` | 1 | 未知版本拒绝 |
-| `CAPSULE_TYPE_PLAIN` | 1 | v1 唯一产出 |
-| `CAPSULE_TYPE_SIGNED` | 2 | v1 **读端拒绝**，写端不产生 |
-| `AEAD_ID_XCHACHA20_POLY1305` | 1 | 其他值拒绝 |
-| `KDF_ID_HKDF_SHA256` | 1 | 其他值拒绝 |
-| `CHUNK_SIZE` | 65536 | 固定；其他值拒绝 |
+| `MAGIC` | `"QZSBOX01"` | 8 B, no NUL |
+| `FORMAT_VER` | 1 | Unknown versions rejected |
+| `CAPSULE_TYPE_PLAIN` | 1 | The only output of v1 |
+| `CAPSULE_TYPE_SIGNED` | 2 | **Rejected by the v1 reader**; never produced by the writer |
+| `AEAD_ID_XCHACHA20_POLY1305` | 1 | Other values rejected |
+| `KDF_ID_HKDF_SHA256` | 1 | Other values rejected |
+| `CHUNK_SIZE` | 65536 | Fixed; other values rejected |
 | `HEADER_LEN` | 64 | |
-| `SLOT_LEN` | 112 | v1 `slot_count` 恒为 1 |
-| `SLOT_COUNT_V1` | 1 | 其他值拒绝 |
+| `SLOT_LEN` | 112 | `slot_count` is always 1 in v1 |
+| `SLOT_COUNT_V1` | 1 | Other values rejected |
 | `META_MAX` | 1024 | `meta_len ∈ 0..=1024` |
 | `TAG_LEN` | 16 | Poly1305 |
 | `NONCE_LEN` | 24 | XChaCha20 |
 | `FILE_KEY_LEN` | 32 | |
-| `TRAILER_HDR_LEN` | 4 | 仅 type=2 |
-| `SIG_ENTRY_LEN` | 72 | 8 指纹 + 64 签名，仅 type=2 |
+| `TRAILER_HDR_LEN` | 4 | type=2 only |
+| `SIG_ENTRY_LEN` | 72 | 8-byte fingerprint + 64-byte signature, type=2 only |
 
-所有整数**小端**。所有长度单位是字节，除非写明"块"。
+All integers are **little-endian**. All lengths are in bytes unless stated as "blocks".
 
 ---
 
-## 2. 全局布局
+## 2. Global layout
 
 ```
-偏移            区段      长度
-0               Header    64 B        明文
-64              Slot      112 B       明文（含 8 B 收件人指纹）
-176             Meta      meta_len B  AEAD 密文；meta_len=0 表示没有 meta
-176+meta_len    Body      Σ(len_i+16) 每块一条记录
-[末尾]          Trailer   4+72n B     仅 type=2；v1 读端看到 type=2 直接拒绝
+offset          region    length
+0               Header    64 B        plaintext
+64              Slot      112 B       plaintext (contains the 8 B recipient fingerprint)
+176             Meta      meta_len B  AEAD ciphertext; meta_len=0 means no meta
+176+meta_len    Body      Σ(len_i+16) one record per chunk
+[end]          Trailer   4+72n B     type=2 only; the v1 reader rejects type=2 outright
 ```
 
-- 总长 = `176 + meta_len + plaintext_len + n_chunks × 16 + (type=2 ? trailer : 0)`
+- Total length = `176 + meta_len + plaintext_len + n_chunks × 16 + (type=2 ? trailer : 0)`
 - `n_chunks = max(1, ceil(plaintext_len / 65536))`
-- 空文件 + 无 meta 的最小胶囊 = **192 B**（64 + 112 + 16，一条 0 长度记录的 tag）
-- 长度全部由 `plaintext_len` / `meta_len` **算出**，不靠扫描：截断与尾随垃圾必然导致长度不符 → 拒绝（码 3）
+- Smallest capsule (empty file, no meta) = **192 B** (64 + 112 + 16, the tag of one zero-length record)
+- All lengths are **computed** from `plaintext_len` / `meta_len`, never discovered by scanning: truncation and trailing garbage inevitably break the length equation → reject (code 3)
 
 ---
 
-## 3. Header（0..64）
+## 3. Header (0..64)
 
-| 偏移 | 长度 | 字段 | 值 / 规则 |
+| Offset | Length | Field | Value / rule |
 |---|---|---|---|
 | 0 | 8 | `magic` | `QZSBOX01` |
-| 8 | 1 | `format_ver` | 1；其他 → 码 6 |
-| 9 | 1 | `capsule_type` | 1；**2 → 码 6（不继续解密）**；其他 → 码 6 |
-| 10 | 1 | `aead_id` | 1；其他 → 码 6 |
-| 11 | 1 | `kdf_id` | 1；其他 → 码 6 |
-| 12 | 4 | `chunk_size` | 65536；其他 → 码 6 |
-| 16 | 8 | `plaintext_len` | u64，原始字节数 |
-| 24 | 2 | `slot_count` | 1；其他（含 0、2–65535）→ 码 6 |
-| 26 | 2 | `meta_len` | 0–1024；>1024 → 码 6 |
-| 28 | 36 | `reserved` | 全 0；非 0 → 码 6 |
+| 8 | 1 | `format_ver` | 1; otherwise → code 6 |
+| 9 | 1 | `capsule_type` | 1; **2 → code 6 (stop decrypting)**; otherwise → code 6 |
+| 10 | 1 | `aead_id` | 1; otherwise → code 6 |
+| 11 | 1 | `kdf_id` | 1; otherwise → code 6 |
+| 12 | 4 | `chunk_size` | 65536; otherwise → code 6 |
+| 16 | 8 | `plaintext_len` | u64, raw byte count |
+| 24 | 2 | `slot_count` | 1; any other value (including 0, 2–65535) → code 6 |
+| 26 | 2 | `meta_len` | 0–1024; >1024 → code 6 |
+| 28 | 36 | `reserved` | All zero; non-zero → code 6 |
 
-**明文头里没有创建时间、没有文件名、没有发送者**。`inspect` 不带口令只能报：类型、指纹、`plaintext_len`、`meta_len`。这条是 §12"无密钥的 inspect 不足以推断内容"的结构保证，不是文案克制。
+**The plaintext header carries no creation time, no file name, no sender.** Without a passphrase, `inspect` can report only: type, fingerprint, `plaintext_len`, `meta_len`. This is the structural guarantee behind §12 "a keyless inspect cannot infer content", not mere restraint in wording.
 
 ---
 
-## 4. Slot（64..176）
+## 4. Slot (64..176)
 
-| 偏移 | 长度 | 字段 |
+| Offset | Length | Field |
 |---|---|---|
-| 0 | 8 | `recipient_tag` = 收件人 `identity_tag` |
+| 0 | 8 | `recipient_tag` = the recipient's `identity_tag` |
 | 8 | 32 | `ephemeral_pub` |
 | 40 | 24 | `wrap_nonce` |
-| 64 | 48 | `wrapped_file_key` = 32 B 密文 + 16 B tag |
+| 64 | 48 | `wrapped_file_key` = 32 B ciphertext + 16 B tag |
 
-`recipient_tag` 明文暴露"发给谁"（威胁模型 §2.2 不防第 4 条），换来 `inspect` 不碰私钥就能判断"这是不是给我的"（码 4 与码 3 的分工靠它）。
+`recipient_tag` exposes in plaintext "who this is for" (threat model §2.2, unprotected item 4), in exchange for letting `inspect` decide "is this for me" without touching the private key (the 4-versus-3 split depends on it).
 
 ---
 
-## 5. Meta（176..176+meta_len）
+## 5. Meta (176..176+meta_len)
 
-- 明文是 JSON，密钥 `k_meta`，nonce = `0^24`，AAD = `header[0..64] ‖ slot[0..112]`（共 176 B）
-- `meta_len = 0` → 整段不存在（无 tag、无密文），不是"空密文"
-- `meta_len ≠ 0` → 必须是 `AEAD(json) ‖ tag`，长度 = len(json) + 16
-- 原始文件名只存在这里；磁盘上任何位置不得出现明文名
+- The plaintext is JSON, key `k_meta`, nonce = `0^24`, AAD = `header[0..64] ‖ slot[0..112]` (176 B total)
+- `meta_len = 0` → the region does not exist at all (no tag, no ciphertext), not "empty ciphertext"
+- `meta_len ≠ 0` → must be `AEAD(json) ‖ tag`, length = len(json) + 16
+- The original file name lives only here; no plaintext name may appear anywhere on disk
 
-字段（键序固定，见 §13.4）：
+Fields (key order fixed, see §13.4):
 
 ```json
-{"name":"季度报告.pdf","mtime":1767225600,"mode":420,"note":"","sender_hint":"zhang"}
+{"name":"quarterly-report.pdf","mtime":1767225600,"mode":420,"note":"","sender_hint":"zhang"}
 ```
 
-`mode` 是 POSIX 权限位（例 420 = 0o644），`seal` 从源文件的权限位取；`sender_hint`
-是**自称**，界面必须标注不可信。
+`mode` holds POSIX permission bits (e.g. 420 = 0o644), taken from the source file by `seal`; `sender_hint`
+is **self-declared** and the UI must mark it untrusted.
 
-`mode` 的还原语义（`open` 这一侧，两端都要能对上）：
+`mode` restoration semantics (the `open` side; both ends must agree):
 
-| 平台 | `open` 的行为 | 判据 |
+| Platform | `open` behavior | Criterion |
 |---|---|---|
-| Unix | `set_permissions(mode & 0o777)`，原样还原 | `stat -c %a out` 与胶囊里的值一致 |
-| Windows | 只有只读属性：`mode & 0o444 == 0`（三个读位全关）→ 置只读；其余**明确忽略** | `(Get-Item out).IsReadOnly` |
+| Unix | `set_permissions(mode & 0o777)`, restored verbatim | `stat -c %a out` matches the value in the capsule |
+| Windows | Read-only attribute only: `mode & 0o444 == 0` (all three read bits clear) → set read-only; everything else **explicitly ignored** | `(Get-Item out).IsReadOnly` |
 
-这条是**有意的取舍**，不是"还没做"：Windows 没有 POSIX 权限位，硬造一个映射
-（例如把 `0o755` 变成"可执行"）只会让同一份胶囊在两个系统上解出不同的可见属性。
-还原发生在**改名之前**（临时文件上设好再 `rename`），所以不会出现"文件先落地、
-权限后补"的窗口。早期版本 `seal` 记了 `mode` 但 `open` 不读——那种"记而不用"
-比不记更坏，现已按上表落地。
+This is a **deliberate trade-off**, not "not done yet": Windows has no POSIX permission bits, and inventing a
+mapping (say, turning `0o755` into "executable") would make the same capsule yield different visible attributes
+on the two systems. Restoration happens **before the rename** (set on the temporary file, then `rename`), so there
+is no window where "the file lands first and permissions follow". An earlier version recorded `mode` in `seal` but
+did not read it in `open` — "recorded but unused" is worse than not recording, and it now follows the table above.
 
 ---
 
@@ -116,67 +116,67 @@
 
 ```
 record_i  = ciphertext_i ‖ tag(16)
-len_i     = CHUNK_SIZE，末块为 plaintext_len mod CHUNK_SIZE
+len_i     = CHUNK_SIZE, last chunk = plaintext_len mod CHUNK_SIZE
 n_chunks  = max(1, ceil(plaintext_len / CHUNK_SIZE))
-nonce_i   = 0^16 ‖ BE64(i)                    // 24 B，高 16 B 恒 0
+nonce_i   = 0^16 ‖ BE64(i)                    // 24 B, high 16 B always zero
 aad_i     = BLAKE3(header ‖ slot) ‖ BE64(i) ‖ final
-final     = 1（本条是最后一块）/ 0（否则）      // 1 B
+final     = 1 (this is the last chunk) / 0 (otherwise)   // 1 B
 ```
 
-- `plaintext_len = 0` → `n_chunks = 1`、`len_0 = 0`：空文件也有完整认证
-- 第 i 块的 `len_i` 由 `plaintext_len` 决定，**不允许从文件实际长度反推**
-- `0^16 ‖ BE64(i)` 是 nonce 而不是 counter 状态：`i` 从 0 起，单胶囊最大 `2^64` 块，不重用
+- `plaintext_len = 0` → `n_chunks = 1`, `len_0 = 0`: even an empty file is fully authenticated
+- `len_i` for chunk i is determined by `plaintext_len` and **must never be inferred from the actual file length**
+- `0^16 ‖ BE64(i)` is a nonce, not counter state: `i` starts at 0, up to `2^64` chunks per capsule, never reused
 
 ---
 
-## 7. Trailer（仅 type=2）
+## 7. Trailer (type=2 only)
 
-| 偏移 | 长度 | 字段 |
+| Offset | Length | Field |
 |---|---|---|
-| 0 | 1 | `sig_count` n（v2 写端 1，读端 1–8） |
-| 1 | 3 | `reserved` 全 0；非 0 → 码 6 |
+| 0 | 1 | `sig_count` n (1 when written by v2, 1–8 when read) |
+| 1 | 3 | `reserved` all zero; non-zero → code 6 |
 | 4 | 72n | n × { `signer_tag`(8) ‖ `sig`(64) } |
 
-**v1 的行为只有一条**：读到 `capsule_type = 2` 就在 §9 第 3 步返回码 6，**不解析 trailer、不解密**。原因不是"还没实现"，而是"忽略签名的解密比不支持签名更危险"（设计 §7.3 第 1 条）。
+**v1 has exactly one behavior**: on reading `capsule_type = 2` it returns code 6 at step 3 of §9 and **parses no trailer and decrypts nothing**. The reason is not "not implemented yet" but "decrypting while ignoring a signature is more dangerous than not supporting signatures" (design §7.3 item 1).
 
 ---
 
-## 8. 密钥派生
+## 8. Key derivation
 
-| 名称 | 派生 | 长度 | 用途 |
+| Name | Derivation | Length | Purpose |
 |---|---|---|---|
-| `ss` | `X25519(eph_sk, recipient_pub)` | 32 | 共享秘密；**全零即拒绝**（低阶点） |
-| `k_wrap` | `HKDF-SHA256(ss, salt=SHA256(recipient_pub ‖ eph_pub), info="qzsbox:v1:wrap")` | 32 | 封 `file_key` |
-| `file_key` | `CSPRNG(32)`，每胶囊唯一 | 32 | 每胶囊一个新 key，复用即断言触发 |
-| `k_chunk` | `HKDF-SHA256(file_key, salt=0^32, info="qzsbox:v1:chunk")` | 32 | Body 每块 |
+| `ss` | `X25519(eph_sk, recipient_pub)` | 32 | Shared secret; **an all-zero result is rejected** (low-order point) |
+| `k_wrap` | `HKDF-SHA256(ss, salt=SHA256(recipient_pub ‖ eph_pub), info="qzsbox:v1:wrap")` | 32 | Wraps `file_key` |
+| `file_key` | `CSPRNG(32)`, unique per capsule | 32 | One new key per capsule; reuse trips an assertion |
+| `k_chunk` | `HKDF-SHA256(file_key, salt=0^32, info="qzsbox:v1:chunk")` | 32 | Per chunk of the Body |
 | `k_meta` | `HKDF-SHA256(file_key, salt=0^32, info="qzsbox:v1:meta")` | 32 | Meta |
 
-`wrapped_file_key` 的 AAD = `header[0..64] ‖ recipient_tag ‖ eph_pub`（104 B）：换头、换槽、换 ephemeral 公钥都会让解封失败。
+The AAD of `wrapped_file_key` = `header[0..64] ‖ recipient_tag ‖ eph_pub` (104 B): swapping the header, the slot, or the ephemeral public key all make unwrapping fail.
 
 ---
 
-## 9. 解析顺序（固定，不可交换）
+## 9. Parse order (fixed, non-interchangeable)
 
-读端只做一遍，遇到第一个不满足就返回对应码：
+The reader makes a single pass and returns the corresponding code at the first unmet condition:
 
-1. 长度 ≥ 176 → 否则码 6（连头都不完整，不是"文件坏了"）
-2. `magic` → 码 6；`format_ver` → 码 6
-3. **`capsule_type` ≠ 1 → 码 6**（含 =2）
-4. `aead_id` / `kdf_id` / `chunk_size` / `slot_count` / `meta_len` / `reserved` → 码 6
-5. 按 `meta_len` + `plaintext_len` 算期望总长；与实际文件长度不等 → 码 3
-6. 按 `recipient_tag` 选私钥；无匹配 → 码 4
-7. 解锁私钥（口令）→ 失败码 5
-8. `X25519` 全零 → 码 3；解封 `file_key` 失败 → 码 3（**与"密钥不对"同一句话，避免 oracle**）
-9. 逐块解 Body；任一块失败 → 码 3，删除临时文件
-10. `fsync` → 原子改名；目标存在 → 码 7
+1. Length ≥ 176 → otherwise code 6 (not even a full header; this is not "a broken file")
+2. `magic` → code 6; `format_ver` → code 6
+3. **`capsule_type` ≠ 1 → code 6** (including =2)
+4. `aead_id` / `kdf_id` / `chunk_size` / `slot_count` / `meta_len` / `reserved` → code 6
+5. Compute the expected total length from `meta_len` + `plaintext_len`; a mismatch with the actual file length → code 3
+6. Select the private key by `recipient_tag`; no match → code 4
+7. Unlock the private key (passphrase) → failure code 5
+8. All-zero `X25519` output → code 3; failure to unwrap `file_key` → code 3 (**the same message as "wrong key", to avoid an oracle**)
+9. Decrypt the Body chunk by chunk; any failure → code 3, delete the temporary file
+10. `fsync` → atomic rename; target exists → code 7
 
-第 1–5 步全部**不碰密码学**，所以 `inspect` 可以只跑到第 5 步。
+Steps 1–5 **touch no cryptography**, so `inspect` can stop after step 5.
 
 ---
 
-## 10. 私钥文件（`QZSKEY01`）
+## 10. Private key file (`QZSKEY01`)
 
-| 偏移 | 长度 | 字段 | 值 |
+| Offset | Length | Field | Value |
 |---|---|---|---|
 | 0 | 8 | magic | `QZSKEY01` |
 | 8 | 1 | version | 1 |
@@ -188,30 +188,30 @@ final     = 1（本条是最后一块）/ 0（否则）      // 1 B
 | 20 | 4 | `p_cost` | 4 |
 | 24 | 32 | `salt` | |
 | 56 | 24 | `nonce` | |
-| 80 | … | `wrapped_blob` | 明文 + 16 B tag |
+| 80 | … | `wrapped_blob` | plaintext + 16 B tag |
 
-`wrapped_blob` 明文 = `ver(1) ‖ enc_sk(32) ‖ enc_pub(32) ‖ sign_sk(32) ‖ sign_pub(32) ‖ created(8) ‖ name_len(1) ‖ name`，最短 138 B；总长 = 80 + 138 + n + 16。
+`wrapped_blob` plaintext = `ver(1) ‖ enc_sk(32) ‖ enc_pub(32) ‖ sign_sk(32) ‖ sign_pub(32) ‖ created(8) ‖ name_len(1) ‖ name`, minimum 138 B; total = 80 + 138 + n + 16.
 
-AAD = 头部 `0..80`：把 KDF 参数、salt、nonce 绑进认证，改低 `m_cost` 降不了成本，只会解不开。
+AAD = header `0..80`: KDF parameters, salt, and nonce are bound into authentication, so lowering `m_cost` cannot lower the cost — it only makes the file undecryptable.
 
-**v1 也生成 `sign_*`，但不用**（设计 §7.7：`identity_tag` 同时绑 enc 与 sign，v1 只生成 enc 会让已核过的指纹全部作废）。
+**v1 generates `sign_*` but does not use them** (design §7.7: `identity_tag` binds both enc and sign; if v1 generated only enc, every already-verified fingerprint would be invalidated).
 
 ---
 
-## 11. 公钥与指纹
+## 11. Public keys and fingerprints
 
-| 项 | 形式 |
+| Item | Form |
 |---|---|
-| enc 公钥 | bech32，HRP `qzsbox`，32 B → 整串 65 字符 |
-| sign 公钥 | bech32，HRP `qzsboxsign`，整串 69 字符 |
+| enc public key | bech32, HRP `qzsbox`, 32 B → 65 characters total |
+| sign public key | bech32, HRP `qzsboxsign`, 69 characters total |
 | `identity_tag` | `BLAKE3("qzsbox-id-v1" ‖ enc_pub ‖ sign_pub)[0..8]` |
-| 指纹展示 | `identity_tag` 的 16 位十六进制，4-4-4-4 分组（`19A4 32B0 40EB 3324`） |
+| Fingerprint display | 16 hex digits of `identity_tag`, grouped 4-4-4-4 (`19A4 32B0 40EB 3324`) |
 
-一个身份固定两行，永不同时只给一半。
+One identity always shows two lines; never only half of one.
 
 ---
 
-## 12. 字节级自检（实现必须带）
+## 12. Byte-level self-checks (mandatory in the implementation)
 
 ```
 const _: () = assert!(HEADER_LEN == 64);
@@ -221,39 +221,39 @@ const _: () = assert!(176 == HEADER_LEN + SLOT_LEN);
 const _: () = assert!(CHUNK_SIZE == 65536);
 ```
 
-golden：空胶囊 = `header(64) ‖ slot(112) ‖ tag(16)` = 192 B。前 176 B 是确定性明文，进 golden 文件；末 16 B 是 AEAD tag，由 fixed key 生成后一并钉住（阶段 3 落地）。
-空胶囊的 `plaintext_len = 0`、`meta_len = 0`、`n_chunks = 1`、`len_0 = 0` —— 这四个值必须同时成立，少一个就不是 192 B。
+golden: an empty capsule = `header(64) ‖ slot(112) ‖ tag(16)` = 192 B. The first 176 B are deterministic plaintext and go into the golden file; the last 16 B are the AEAD tag, generated with a fixed key and pinned alongside (landed in phase 3).
+An empty capsule has `plaintext_len = 0`, `meta_len = 0`, `n_chunks = 1`, `len_0 = 0` — all four must hold at once; without any one of them it is not 192 B.
 
 ---
 
-## 13. 原文没写死、本文补齐的五处
+## 13. Five points the original left open, closed here
 
-> 这五处的共同点：不写死，两端 golden 就不可能逐字节一致。评审只需对这张表投票。
+> Common to all five: without fixing them, byte-identical goldens on both ends are impossible. Reviewers only need to vote on this table.
 
-| # | 项 | 原文状态 | 本文取值 | 若不同意会怎样 |
+| # | Item | Original state | Value here | What happens if disagreed |
 |---|---|---|---|---|
-| B1 | `k_chunk` / `k_meta` 的 `info` 串与 salt | 设计 §5.1 只写 `info="...:chunk"` / `"...:meta"` | `"qzsbox:v1:chunk"` / `"qzsbox:v1:meta"`，salt = `0^32`（RFC 5869 缺省） | 同一个人两次实现不兼容；向量无法对齐 |
-| B2 | `aad_i` 里 `final` 字节的取值 | 只写 `final(1 字节)` | 最后一块 = 1，其余 = 0 | 末块可被伪装成中间块（截断攻击） |
-| B3 | 私钥 `created` 的单位 | 只写 8 B | Unix 秒，u64 LE | 时间显示差 10 亿倍 |
-| B4 | Meta JSON 的规范化 | 举例，未规定键序/空白 | 键序固定为 `name, mtime, mode, note, sender_hint`，无空格、无换行、UTF-8 原样（不转 `\uXXXX`），未知键拒绝 | 两端封装同一文件产出不同字节，golden 作废 |
-| B5 | 头里 `meta_len` 计的是明文还是区段 | §2 写总长 `176 + meta_len + body`，§5 又写"区段 = len(json) + 16"，两式只能同时成立于一种读法 | **区段长度**：`meta_len` = `len(json) + 16`（有 meta 时），因此 JSON 上限是 1008 B | 两种读法差 16 B：一端写的胶囊另一端必然判"长度不符"（码 3） |
+| B1 | `info` strings and salt for `k_chunk` / `k_meta` | Design §5.1 writes only `info="...:chunk"` / `"...:meta"` | `"qzsbox:v1:chunk"` / `"qzsbox:v1:meta"`, salt = `0^32` (the RFC 5869 default) | Two implementations by the same person are incompatible; vectors cannot align |
+| B2 | The value of the `final` byte in `aad_i` | Only "`final` (1 byte)" is written | 1 for the last chunk, 0 otherwise | The last chunk can be disguised as a middle chunk (truncation attack) |
+| B3 | Unit of the private key's `created` | Only "8 B" is written | Unix seconds, u64 LE | Times display off by a billion |
+| B4 | Canonicalization of the Meta JSON | Examples only; no key order or whitespace specified | Fixed key order `name, mtime, mode, note, sender_hint`, no spaces, no newlines, UTF-8 verbatim (no `\uXXXX`), unknown keys rejected | Sealing the same file on two ends yields different bytes and the golden is void |
+| B5 | Whether `meta_len` in the header counts plaintext or the whole region | §2 gives the total as `176 + meta_len + body`, while §5 says "region = len(json) + 16"; both can hold only under one reading | **Region length**: `meta_len` = `len(json) + 16` (when meta exists), so the JSON limit is 1008 B | The two readings differ by 16 B: a capsule written with one is always "length mismatch" (code 3) on the other |
 
-B5 的取舍理由：§2 的总长公式是**长度核算的唯一依据**（`inspect` 只跑到第 5 步就要给出 `total_len`），而 §5 描述的是区段内容。让 `meta_len` 直接等于区段长度，两处公式才都是"读出来的数直接相加"，不用在核算时额外记住"+16"这个偏移——少一个能被写错的地方。
+Rationale for B5: the total-length formula in §2 is the **sole basis for length accounting** (`inspect` must produce `total_len` already at step 5), while §5 describes the region's content. Making `meta_len` equal the region length means both formulas are "add the numbers you read", with no extra "+16" to remember during accounting — one less place to get wrong.
 
-B2 值得单独说：`final` 是**防截断**的那一位。只有"最后一块才能自称最后"，去掉它之后，把 3 块的胶囊砍成 2 块、并把第 2 块标成末块，就成了一份合法的短文件——`plaintext_len` 也被改小，AAD 里只有长度算式兜不住。
+B2 deserves a separate note: `final` is the **anti-truncation** bit. Only the last chunk may call itself last; without it, cutting a 3-chunk capsule down to 2 chunks and marking chunk 2 as final yields a valid shorter file — `plaintext_len` is reduced as well, and the length arithmetic in the AAD cannot catch it.
 
 ---
 
-## 14. 与既有文档的关系
+## 14. Relationship to existing documents
 
-| 本文 | 来源 | 关系 |
+| This document | Source | Relationship |
 |---|---|---|
-| §1–§7 | 设计 §4.1–§4.6 | 原文照搬，补校验顺序与拒绝码 |
-| §8 | 设计 §5.1 / §5.2 | 补全两处 `info` 串（§13 B1） |
-| §9 | 设计 §5.2 | 把 10 步写成"不满足即返回哪一码" |
-| §10–§11 | 设计 §6.2 / §6.3 / §7.6 | 原文照搬 |
-| §12 | 设计 §4.1 / §12 | 新增：自检断言与空胶囊 golden 的形状 |
-| §13 | — | **本文新增**，五处待评审；B5 是阶段 3 实现时发现的公式冲突，不是新设计 |
-| 退出码 | `docs/ERRORS.md` §1 | 码 0–7 与文案归属不在此重复 |
+| §1–§7 | Design §4.1–§4.6 | Copied verbatim; validation order and rejection codes added |
+| §8 | Design §5.1 / §5.2 | The two `info` strings completed (§13 B1) |
+| §9 | Design §5.2 | The 10 steps rewritten as "which code is returned when unmet" |
+| §10–§11 | Design §6.2 / §6.3 / §7.6 | Copied verbatim |
+| §12 | Design §4.1 / §12 | New: self-check assertions and the shape of the empty-capsule golden |
+| §13 | — | **New here**, five points to review; B5 is a formula conflict found while implementing phase 3, not a new design |
+| Exit codes | `docs/ERRORS.md` §1 | Codes 0–7 and message ownership are not repeated here |
 
-**不覆盖**：CLI 命令面（设计 §8）、bech32 的实现细节（引用 BIP-173）、性能目标（设计 §10）、v2 签名格式（设计 §7.6，v1 不实现）。
+**Not covered**: the CLI command surface (design §8), bech32 implementation details (see BIP-173), performance targets (design §10), the v2 signature format (design §7.6, not implemented in v1).

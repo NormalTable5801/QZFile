@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 协议契约测试：**一行一条 JSON** 这件事，靠这一组用例钉住。
 //!
 //! 为什么要有它：协议是三方（后端 / CLI / GUI）共用的，谁改一个字段名都不会

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! inode（SPEC §6）：256 B 定长，15 个一页，**绝不跨块**。
 
 use qzsfs_format::BLOCK_SIZE;

@@ -46,7 +46,7 @@ else
     bindir="$root/target/debug"
 fi
 
-# crate 名 ≠ bin 名：这几个必须一一对上（见 docs/开工计划 §6.2）
+# crate 名 ≠ bin 名：这几个必须一一对上（见 docs/KICKOFF-PLAN §6.2）
 for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-unlock:qzsfs-unlock \
             qzsfs-fuse:qzsfs-fuse qzsfs-gui:qzsfs-gui qzsfs-mkfs:mini-mkfs; do
     src=${pair%%:*}; bin=${pair##*:}
@@ -72,7 +72,8 @@ Upstream-Name: qzfile
 Files: *
 Copyright: 2026 QZFile author
 License: GPL-3.0-or-later
- 本项目为个人学习与自用，不对外分发；开源时按 GPL-3.0 兼容处理。
+ 本项目以 GPL-3.0-or-later 发布；随包分发的二进制整体按 GPL-3.0 处理（静态链入
+ winfsp/winfsp-sys 两个 GPL-3.0 crate，见仓库 THIRD-PARTY-NOTICES.md §1.1）。
  On Debian systems the full text of the GPL-3.0 can be found in
  /usr/share/common-licenses/GPL-3.
 EOF

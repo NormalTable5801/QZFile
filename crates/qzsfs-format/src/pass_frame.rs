@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! H4 的口令帧：`[u32 LE 长度][口令字节]`，写一次、读一次、两端都关。
 //!
 //! 为什么要有帧而不是裸字节：管道是流，读到 EOF 才知道结束；帧让**读方**能

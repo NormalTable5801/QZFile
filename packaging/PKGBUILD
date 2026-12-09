@@ -1,4 +1,4 @@
-# Arch PKGBUILD（KDE Plasma 6 / Arch 是三条平等实现之一，见 docs/开工计划 §7）
+# Arch PKGBUILD（KDE Plasma 6 / Arch 是三条平等实现之一，见 docs/KICKOFF-PLAN §7）
 #
 # 用法（先切进 packaging/，再跑）：
 #   cd packaging && makepkg -f
@@ -19,7 +19,8 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="QZSFS 单文件加密卷 + QZSBOX 公钥信封（含 egui 管理台）"
 arch=('x86_64' 'aarch64')
-url="https://localhost/qzfile"
+# TODO(开源): 换成真实仓库地址（与 Cargo.toml 的 repository 一致）
+url="https://github.com/OWNER/qzfile"
 license=('GPL-3.0-or-later')
 depends=('glibc' 'fuse3')
 makedepends=('cargo' 'rust')

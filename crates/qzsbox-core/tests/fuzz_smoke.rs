@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 胶囊头冒烟：随机前缀 + 随机声明长度，`inspect` 只许返回 `Err`，不许 panic。
 //!
 //! 与 `qzsfs-format/tests/fuzz_smoke.rs` 同一套思路：固定种子、确定性、失败可复现。

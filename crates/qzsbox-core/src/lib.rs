@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! QZSBOX 核心：把"读一个文件、写一个胶囊"变成单向流式状态机。
 //!
 //! 见 docs/QZSBOX-SPEC.md（字节布局与解析顺序）与 docs/ERRORS.md（退出码）。

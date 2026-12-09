@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 设备层 + 运行时加固。
 //!
 //! 这里现在只放 H3：**不让别人把我们的内存 dump 走**。口令窗口、挂载后端都调用它。
@@ -18,7 +21,7 @@
 
 // 平台范围：Windows / Linux。第三种目标在这里红，而不是走 Windows 分支的语义。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 /// H3 的实际结果。`Unsupported` 不是失败：那个平台确实没有等价能力。
 ///

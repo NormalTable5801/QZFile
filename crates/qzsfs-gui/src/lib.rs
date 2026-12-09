@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs-gui` 的可测内核：状态机、动作、H4 握手。**不依赖 egui**。
 //!
 //! 分层照 UI §3.3：egui 只画状态、只发意图；所有规则（容量范围、对齐、卷标上限）

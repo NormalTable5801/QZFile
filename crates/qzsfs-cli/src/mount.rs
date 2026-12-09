@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `mount` / `unmount` / `status`：CLI 与挂载后端之间的那层壳。
 //!
 //! 这一层只做三件活：**找兄弟二进制、转发参数、汇总内核说法**。
@@ -8,7 +11,7 @@
 //! 和内核/系统那半边（Linux 的 `/proc/self/mountinfo`；Windows 没有挂载表，
 //! 盘符是否还在由会话的 `mounted` 表达）。队列深度、缓存命中这类一概不编。
 //!
-//! **挂载点由产品负责**（F14，`docs/跨平台整改计划.md` §2）。原来第二个位置参数
+//! **挂载点由产品负责**（F14，`docs/CROSS-PLATFORM-REMEDIATION.md` §2）。原来第二个位置参数
 //! 是必填、且路径原样转发，于是"Linux 挂载点必须是已存在的空目录"这条内核约束
 //! 落在使用者头上；`/mnt/d` 那次事故就是被它绊住的（`No such file or directory`
 //! 被当成 `/dev/fuse` 缺失）。现在的规则：
@@ -132,18 +135,44 @@ fn reject_duplicate(image: &Path) -> Result<(), u8> {
     Ok(())
 }
 
-/// 建目录；返回"是不是本进程建的"。已存在但要不是目录，当场说清楚。
+/// 建目录没成功时的两种情形：占位的是文件，或者根本建不出来。
 #[cfg(unix)]
-fn ensure_dir(dir: &Path) -> Result<bool, String> {
+enum DirError {
+    /// 路径已经存在，但不是目录。
+    NotADir,
+    /// `create_dir_all` 的原错误，交给 `report_dir_problem` 分型。
+    Io(std::io::Error),
+}
+
+/// 建目录；返回"是不是本进程建的"。
+#[cfg(unix)]
+fn ensure_dir(dir: &Path) -> Result<bool, DirError> {
     match std::fs::metadata(dir) {
         Ok(m) if m.is_dir() => Ok(false),
-        Ok(_) => Err(format!("{} 存在，但不是目录", dir.display())),
+        Ok(_) => Err(DirError::NotADir),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}：{e}", dir.display()))?;
+            std::fs::create_dir_all(dir).map_err(DirError::Io)?;
             Ok(true)
         }
-        Err(e) => Err(format!("{}：{e}", dir.display())),
+        Err(e) => Err(DirError::Io(e)),
     }
+}
+
+/// 显式挂载点建不出来时说什么：**是什么 → 为什么 → 怎么办**。
+///
+/// `(os error 2)` 只在不认识这个错误码时才出现。`/proc` 上 `mkdir` 回的正是
+/// `ENOENT`，原样抛给用户只会让人去查 `/dev/fuse`——F14 的真实教训。
+#[cfg(unix)]
+fn report_dir_problem(path: &Path, err: &DirError) {
+    eprintln!("挂载点不能用：{}", path.display());
+    match err {
+        DirError::NotADir => eprintln!("  这个路径已经存在，但不是目录"),
+        DirError::Io(e) => match qzsfs_control::explain_dir_creation(e) {
+            Some(why) => eprintln!("  {why}"),
+            None => eprintln!("  建不出来：{e}"),
+        },
+    }
+    eprintln!("  换一个可写的：qzsfs mount <卷> ~/mnt/<名字>，或加 sudo");
 }
 
 /// 默认挂载点候选目录，顺序就是"越短命越好"：登录期的运行目录 → 临时目录 → 家目录。
@@ -206,14 +235,13 @@ fn dir_is_empty(dir: &Path) -> bool {
 #[cfg(unix)]
 fn prepare_dir(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, u8> {
     let (path, created) = match requested {
-        Some(p) => {
-            let created = ensure_dir(p).map_err(|e| {
-                eprintln!("挂载点不能用：{e}");
-                eprintln!("  挂载点要是一个目录；父目录不可写的话换 ~/mnt/xxx，或加 sudo");
-                2
-            })?;
-            (p.to_path_buf(), created)
-        }
+        Some(p) => match ensure_dir(p) {
+            Ok(created) => (p.to_path_buf(), created),
+            Err(err) => {
+                report_dir_problem(p, &err);
+                return Err(2);
+            }
+        },
         None => {
             let name = default_mount_name(image);
             let mut last = String::from("没有候选目录");
@@ -225,7 +253,14 @@ fn prepare_dir(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, 
                         picked = Some((cand, created));
                         break;
                     }
-                    Err(e) => last = e,
+                    Err(DirError::NotADir) => {
+                        last = format!("{} 存在，但不是目录", cand.display());
+                    }
+                    Err(DirError::Io(e)) => {
+                        let why = qzsfs_control::explain_dir_creation(&e)
+                            .map_or_else(|| e.to_string(), str::to_string);
+                        last = format!("{}：{why}", cand.display());
+                    }
                 }
             }
             match picked {

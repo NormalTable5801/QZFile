@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs doctor`：只读体检。回答一个问题——**这个卷现在敢不敢用来存东西**。
 //!
 //! 分两段：不带口令只用明文头（结构层），带口令再往下一层（开卷、journal、fsck）。

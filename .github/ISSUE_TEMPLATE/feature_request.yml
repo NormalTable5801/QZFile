@@ -1,0 +1,63 @@
+name: Feature request
+description: Propose a capability, or argue that an existing refusal is wrong
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The project's default answer to a new feature is "no" until it survives the four disciplines: single profile, no
+        semantic downgrade, unknown means reject, no home-grown cryptography. A proposal that says *why the feature can be
+        built without a second behaviour* is far more likely to land than one that says who else has it.
+
+        Features already declined on purpose are listed in `docs/PROJECT-OUTLINE.md` (deniable volumes, compatibility
+        modes, ecosystem plugins) and the known-gaps list in the README.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can you not do today, and what do you do instead? Concrete use beats hypothetical use.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: Command surface, file format impact (does it need a new field?), and what happens on old volumes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: disciplines
+    attributes:
+      label: How it survives the disciplines
+      description: |
+        - Does it add a configuration switch or a second code path?
+        - What does an old or unknown volume do — reject, or degrade?
+        - Does it touch the format, the crypto layer, or only the CLI/GUI?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - QZSFS format / SPEC
+        - QZSFS core (mount, journal, fsck)
+        - QZSBOX
+        - CLI
+        - GUI
+        - Build / packaging / CI
+        - Documentation
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I checked the README's known-gaps list and the design docs before filing this.
+          required: true

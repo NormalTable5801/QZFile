@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! M3 写路径：分配器 + 写事务（journal 先落盘 → home → 超级块）。
 //!
 //! 一次 `put_file` 的顺序是固定的，和 SPEC §8 / §10 一致：
@@ -32,8 +35,9 @@ use crate::volume::{MountError, Volume};
 /// 普通文件。
 pub const MODE_FILE: u16 = 0o100_644;
 
-/// 一个事务最多搬多少块数据（留在 journal 容量内：帧数 = 块数 + 少量元数据帧）。
-/// 64 MiB 卷的 journal 只有 256 帧，取 128 块（512 KiB）留足余量。
+/// 单位常量：真正的每事务块数见 `Volume::txn_blocks()`——`journal_frames - 16`
+/// （留 16 帧给元数据），再夹在 `1..=CHUNK_BLOCKS * 3`。
+/// **不是"固定 128 块一次事务"**：64 MiB 卷 journal 只有 256 帧，一个事务就是 240 块。
 const CHUNK_BLOCKS: u64 = 128;
 /// 符号链接。
 pub const MODE_SYMLINK: u16 = 0o120_777;
@@ -745,7 +749,7 @@ impl Volume {
 impl Volume {
     /// 在 `parent` 目录下建一个普通文件并写入 `data`，返回新 inode 号。
     ///
-    /// M3 的边界（写进 `docs/开工计划.md`）：父目录 ≤ 4 块（不新建 extent 树），
+    /// M3 的边界（写进 `docs/KICKOFF-PLAN.md`）：父目录 ≤ 4 块（不新建 extent 树），
     /// 文件按连续 extent 分配（≤ 4 块走 inline，> 4 块用一个 extent 叶节点）。
     pub fn put_file(&mut self, parent: u64, name: &str, data: &[u8]) -> Result<u64, MountError> {
         self.put_file_inner(parent, name, data, false)

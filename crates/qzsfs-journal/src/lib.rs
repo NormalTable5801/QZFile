@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! Journal 帧（SPEC §8）：4224 B 一条，`desc → data... → commit` 构成一个事务。
 //!
 //! 这一层只管**帧的编解码与校验**，不管环形缓冲怎么滚、谁该 commit——

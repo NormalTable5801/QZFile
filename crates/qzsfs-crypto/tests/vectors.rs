@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 标准向量 + 往返 + 负向。向量出处写在每个用例的注释里——**不允许自证**。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

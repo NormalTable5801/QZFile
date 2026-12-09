@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 开卷与读块（SPEC §3.3 / §10）：这是只读路径的全部入口。
 
 use std::fs::File;

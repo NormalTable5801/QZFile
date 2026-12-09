@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 文件名确定性加密（SPEC §7.1）：AES-SIV-CMAC-256（RFC 5297），32 B 密钥 = `k_name`。
 //!
 //! 同一个名字 + 同一个 `parent_inode ‖ dir_generation` 永远得到同一段密文，

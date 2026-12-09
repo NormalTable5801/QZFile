@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may break the CLI surface; the
+on-disk format changes only with a SPEC version bump.
+
+## [0.1.0] — 2026-12-09
+
+First public release. The design is frozen (QZSFS v0.8, QZSBOX v0.6, both byte-level SPECs v0.1) and the implementation
+covers the full CLI surface on both platforms.
+
+### Added
+
+- **QZSFS** — a single-file encrypted volume, mounted as a normal filesystem: `create`, `passwd`, `info`, `ls`, `cat`,
+  `stat`, `put`, `mkdir`, `rm`, `rmdir`, `mv`, `truncate`, `recover`, `fsck`, `doctor`, `bench`, `mount`, `unmount`,
+  `status`, `cancel`, `destroy`.
+- **QZSBOX** — a public-key envelope for a single file: `keygen`, `export-pub`, `seal`, `open`, `inspect`.
+  Confidentiality only; v1 does not sign.
+- **Mount backends**: FUSE3 on Linux, WinFsp on Windows, both accepted on real hardware (WinFsp drive letter with 1 GiB
+  read/write; FUSE3 mount point, plus a QEMU real-kernel smoke run).
+- **GUI** (`--features gui`): create, mount, health check, passphrase change, QZSBOX workbench, drag-and-drop import.
+  Passphrases never live in the GUI process — it spawns `qzsfs-unlock` and talks over a single pipe.
+- **Control channel v1**: one JSON object per line over `AF_UNIX` or a Windows named pipe; `status`, `cancel`, `unmount`
+  and GUI mount sessions share one implementation.
+- **Documentation**: 16 design documents — project outline, both design docs, two byte-level SPECs, threat model, error
+  table, test plan, kickoff plan, UI assessment, control channel, dual-platform workflow, dependency inventory, WinFsp
+  backend notes, cross-platform remediation, performance.
+- **Licensing and governance**: GPL-3.0-or-later, per-file SPDX headers, third-party notices for the GPL-3.0 WinFsp
+  bindings and the four embedded fonts, security policy, contribution guide, code of conduct, issue and PR templates.
+
+### Security
+
+- AES-256-GCM block layer; AES-256-SIV deterministic name encryption with ASCII-folded lookup keys (case-insensitive
+  matching lives here, not in a separate index).
+- Position binding: block AAD is `block_id ‖ class`, directory entries additionally bind `parent_inode ‖ dir_generation`.
+- Strict parsing: unknown version, undefined feature bits, non-zero reserved fields and `capsule_type=2` are rejected.
+- Passphrase entry never through argv; `--passphrase-fd`, `--passphrase-file`, or the `QZSFS_PASSPHRASE` /
+  `QZSBOX_PASSPHRASE` environment variables only.
+- Supply chain: `Cargo.lock` committed, `cargo deny` in CI over licenses, sources, and advisories.
+
+### Known gaps
+
+Refused or reported as errors, never silently approximated: `rekey`, `lease break`, `fsck -y`, whole-image rollback
+detection, cross-host write leases, multi-level B+tree directories (a directory holds at most 255 blocks ≈ 1 MiB of
+entries), memory-page locking (`mlock` / `SeLockMemoryPrivilege`). QZSBOX v1 does not authenticate the sender. See the
+README "known gaps" list and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).

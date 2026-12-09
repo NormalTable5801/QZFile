@@ -1,97 +1,95 @@
-# QZSFS 性能基线（M6 第一版）
+# QZSFS Performance Baseline (first M6 version)
 
-> 目的不是刷分，是给后面的优化留一把尺子：知道现在慢在哪、每次改动有没有变好。
-> 所有数字都是 `scripts/bench.sh` 跑出来的，命令与参数固定，换机器只需重跑。
+> The goal is not a high score but a ruler for later optimization: know where it is slow now, and whether each change helped.
+> Every number comes from `scripts/bench.sh` with fixed commands and parameters; changing machines only requires a rerun.
 
-## 环境
+## Environment
 
-| 项 | 值 |
+| Item | Value |
 | --- | --- |
-| CPU / 内存 | 沙箱容器，x86_64，2 vCPU |
-| 文件系统 | `/home/user` 独立挂载（支持稀疏文件），`/tmp` 为 overlay |
-| 构建 | `cargo build --release`（opt-level 3） |
-| 卷 | 512 MiB，`journal_frames = 2048`，块 4096 B |
-| 版本 | 2026-12-06，M4 收尾（写回缓存 + 分配器 hint + 预读 + 提交点） |
+| CPU / memory | sandbox container, x86_64, 2 vCPU |
+| File system | `/home/user` is a separate mount (sparse files supported); `/tmp` is overlay |
+| Build | `cargo build --release` (opt-level 3) |
+| Volume | 512 MiB, `journal_frames = 2048`, block 4096 B |
+| Version | 2026-12-06, end of M4 (write-back cache + allocator hint + read-ahead + commit points) |
 
-## 结果
+## Results
 
-`QZSFS_BIN_DIR=target/release scripts/bench.sh`：
+`QZSFS_BIN_DIR=target/release scripts/bench.sh`:
 
-| 场景 | 耗时（中位数） | 吞吐 |
+| Scenario | Time (median) | Throughput |
 | --- | --- | --- |
 | `mkfs` 512 MiB | 408 ms | — |
-| `put` 64 MiB（单文件） | 2464 ms | **26.0 MiB/s** |
+| `put` 64 MiB (single file) | 2464 ms | **26.0 MiB/s** |
 | `cat` 64 MiB | 201 ms | **318 MiB/s** |
-| 200 × `put` 4 KiB | 3390 ms | 59 文件/s |
-| 200 × `cat` 4 KiB | 3375 ms | 59 文件/s |
-| `fsck` 512 MiB / 202 文件 | 54 ms | — |
+| 200 × `put` 4 KiB | 3390 ms | 59 files/s |
+| 200 × `cat` 4 KiB | 3375 ms | 59 files/s |
+| `fsck` 512 MiB / 202 files | 54 ms | — |
 
-同一轮里 `qzsfs info` 报 `write_ops = 19091`，与"64 MiB 数据块 16384 + 元数据约 2700"对得上。
+In the same run `qzsfs info` reports `write_ops = 19091`, consistent with "16384 data blocks for 64 MiB plus about 2700 metadata blocks".
 
-## 这次改了什么、值多少
+## What changed this round, and what it is worth
 
-1. **事务大小从固定 128 块改成按 journal 容量算**（上限 384 块，受 desc 帧 515 个目标限制）。
-   512 MiB 卷一个事务从 512 KiB 变成 1.5 MiB，fsync 次数降到 1/3。
-   实测 64 MiB 写 **10.1 → 26.0 MiB/s**（2.6×）。64 MiB 小卷仍是 128 块，行为不变。
-2. **分配器 hint**：顺序写在盘上连续，不再每块从 0 扫；`write_ops` 从 19686 降到 19091，
-   省的是重复写位图页的零头。卷越大收益越明显（8 GiB 卷的 O(n²) 扫描被消掉）。
-3. **写回缓存（fuse + WinFsp 共用 `qzsfs_core::WriteCache`，2026-12-08 起）**：4 KiB 小块写合并到 1 MiB 再提交，随机小写不再"一次 write 一次事务"。
-   这一项只在挂载路径上体现，CLI 基准测不到；QEMU 客户机里 128×512 B 写一次提交
-   （`stat` 立刻看到 64 KiB）已验证功能正确，吞吐数字留给有 `/dev/fuse` 的 CI。
-   Windows 侧同策略的实测是 32 MiB 写 14.1 s / 读 4.1 s（`mount_smoke`，debug 构建），
-   **只作"能用"的证据，不作性能结论**——两端对等表还没做（`docs/跨平台整改计划.md` F11）。
-4. **按段读 + 128 KiB 预读**：`cat` 64 MiB 从整文件读改成按段读，FUSE 顺序读每 128 KiB
-   只解一次 extent；CLI 的 `cat` 本身是一次整读，所以这里只体现"318 MiB/s 不是瓶颈"。
+1. **Transaction size changed from a fixed 128 blocks to a function of journal capacity** (upper bound 384 blocks, limited by the 515 targets of a desc frame).
+   On a 512 MiB volume one transaction grew from 512 KiB to 1.5 MiB, cutting fsyncs to a third.
+   Measured 64 MiB write **10.1 → 26.0 MiB/s** (2.6×). After the change a 64 MiB volume uses **240 blocks (960 KiB)** —
+   its journal has only 256 frames, and after the 16-frame metadata margin exactly 240 remain; it is not "still 128 blocks".
+2. **Allocator hint**: sequential writes land contiguously on disk instead of scanning from 0 for every block; `write_ops` fell from 19686 to 19091,
+   saving the change from repeatedly rewriting bitmap pages. The larger the volume, the bigger the gain (the O(n²) scan disappears on 8 GiB volumes).
+3. **Write-back cache (shared by fuse + WinFsp via `qzsfs_core::WriteCache`, since 2026-12-08)**: 4 KiB small writes are merged into 1 MiB before commit, so random small writes are no longer "one transaction per write".
+   This shows up only on the mount path and is invisible to CLI benchmarks; in the QEMU guest, 128×512 B writes produce one commit
+   (`stat` sees 64 KiB immediately), which verifies correctness — throughput numbers wait for CI with `/dev/fuse`.
+   The Windows side under the same policy measured 32 MiB write in 14.1 s / read in 4.1 s (`mount_smoke`, debug build),
+   **evidence of "it works" only, not a performance conclusion** — the two-sided parity table is still missing (`docs/CROSS-PLATFORM-REMEDIATION.md` F11).
+4. **Segmented reads + 128 KiB read-ahead**: `cat` 64 MiB changed from reading the whole file to segmented reads, and FUSE sequential reads resolve each extent only once per 128 KiB;
+   the CLI `cat` is a single whole-file read anyway, so this only shows that "318 MiB/s is not the bottleneck".
 
-## 1 GiB 单文件（2026-12-07，G1 验收口径）
+## 1 GiB single file (2026-12-07, G1 acceptance basis)
 
-G1 的验收标准写的是"建卷 → 挂载 → 写 1 GiB → 卸载"。沙箱没有 `/dev/fuse`，
-所以这一格先用 **CLI 写路径**（同一条 `write_file_at`）量，挂载态那一段由 QEMU 客户机覆盖。
+G1's acceptance criterion reads "create volume → mount → write 1 GiB → unmount". The sandbox has no `/dev/fuse`,
+so this cell is measured first through the **CLI write path** (the same `write_file_at`), and the mounted case is covered by the QEMU guest.
 
-| 项 | 结果 |
+| Item | Result |
 | --- | --- |
-| 卷 | 2 GiB，`journal_frames` 默认 |
-| `qzsfs put` 1 GiB | **19.0 s（≈56 MiB/s）**，峰值 RSS **258 MiB** |
-| `qzsfs cat` 1 GiB | 4.4 s（≈244 MiB/s），md5 与源文件一致 |
-| `qzsfs fsck` | 0.7 s，262146 块、0 项问题 |
+| Volume | 2 GiB, default `journal_frames` |
+| `qzsfs put` 1 GiB | **19.0 s (≈56 MiB/s)**, peak RSS **258 MiB** |
+| `qzsfs cat` 1 GiB | 4.4 s (≈244 MiB/s), md5 matches the source file |
+| `qzsfs fsck` | 0.7 s, 262146 blocks, 0 issues |
 
-同一台机器上，**修之前**这一格跑 25 分钟还没写完。两个原因，都是真 bug：
+On the same machine, **before the fix** this cell ran 25 minutes without finishing. Two causes, both real bugs:
 
-1. **`put` 把整个文件读进内存**：`fs::read` 之后才 `put_file(&data)`，1 GiB 的文件就要
-   1 GiB 常驻。改成先建空文件、再按 4 MiB 偏移 `write_file_at`，峰值 RSS 从 1 GiB 降到
-   258 MiB（含 rayon 线程池与 extent 树缓存）。
-2. **`phys_of` 是 O(n × extent 树)**：它对每个逻辑块调一次 `map_block`，而 `map_block`
-   每次都 `collect_extents()`——把整棵 extent 树从磁盘读出来再排序。写 1 GiB 就是
-   26 万次 × 1024 个叶节点。改成**整棵树只读一次**、按 extent 顺序平铺展开；
-   `map_block` 顺手从线性扫改成 `partition_point` 二分。这一项贡献了 19 s 里的绝大部分。
+1. **`put` read the whole file into memory**: `fs::read` followed by `put_file(&data)` kept 1 GiB resident for a 1 GiB file. Changed to create an empty file first and then `write_file_at` in 4 MiB offsets; peak RSS fell from 1 GiB to
+   258 MiB (including the rayon thread pool and extent-tree caches).
+2. **`phys_of` was O(n × extent tree)**: it called `map_block` for every logical block, and `map_block` called `collect_extents()` every time — reading the entire extent tree from disk and sorting it. Writing 1 GiB meant
+   260k calls × 1024 leaf nodes. Changed to **read the tree once** and flatten it in extent order;
+   `map_block` also switched from a linear scan to a `partition_point` binary search. This item accounts for most of the 19 s.
 
-顺带：`put` 现在每 256 MiB 往 stderr 打一行进度（`已写 512 MiB / 1024 MiB`），
-1 GiB 这种量级不再是"黑屏几分钟"。
+Incidentally: `put` now prints a progress line to stderr every 256 MiB (the CLI prints it in Chinese, e.g. `已写 512 MiB / 1024 MiB`), so a 1 GiB run is no longer "a black screen for minutes".
 
-> 说明：19 s 是 **CLI 写路径**的数。挂载态经 FUSE 还有内核往返与写回缓存，数字会不同；
-> QEMU 客户机里 TCG 太慢（≈1 MB/s），不做 1 GiB，留真机。
+> Note: 19 s is the **CLI write path**. The mounted path adds kernel round trips and the write-back cache through FUSE, so numbers will differ;
+> TCG in the QEMU guest is too slow (≈1 MB/s), so no 1 GiB run there — that waits for a real machine.
 
-## 挂载态 1 GiB（真机，待补）
+## Mounted 1 GiB (real machine, to be filled)
 
-上面那张 1 GiB 表是 **CLI 写路径**。经 FUSE 挂载还多一层内核往返与写回缓存，
-两者不能互相替代；沙箱没有 `/dev/fuse`，QEMU 客户机 TCG 只有 ≈1 MB/s，
-所以这一格只能在真机（Linux，`/dev/fuse` 可用）跑。**两行待填**：
+The 1 GiB table above is the **CLI write path**. A FUSE mount adds one layer of kernel round trips and the write-back cache,
+and the two cannot substitute for each other; the sandbox has no `/dev/fuse` and the QEMU guest under TCG reaches only ≈1 MB/s,
+so this cell can only run on a real machine (Linux with `/dev/fuse`). **Two rows to fill**:
 
-| 项 | 卷 | 结果 |
+| Item | Volume | Result |
 | --- | --- | --- |
-| 挂载写 1 GiB（`cp` 进挂载点） | 2 GiB | 待测 |
-| 挂载读 1 GiB（`cp` 出来） | 同上 | 待测 |
+| Mounted write 1 GiB (`cp` into the mount point) | 2 GiB | to be measured |
+| Mounted read 1 GiB (`cp` out) | same | to be measured |
 
-命令（三个终端，`/tmp/pass` 里放口令）：
+Commands (three terminals, passphrase in `/tmp/pass`):
 
 ```sh
 cargo build --release -p qzsfs-cli
 ./target/release/qzsfs create /data/perf1g.qzs --size 2G --passphrase-file /tmp/pass
 
-# 终端 2：前台挂载，Ctrl-C 结束
+# terminal 2: foreground mount, end with Ctrl-C
 ./target/release/qzsfs mount /data/perf1g.qzs /mnt/q --rw --passphrase-file /tmp/pass
 
-# 终端 3：写 → sync → 读回 → 比对
+# terminal 3: write → sync → read back → compare
 dd if=/dev/urandom of=/tmp/src1g.bin bs=1M count=1024
 /usr/bin/time -f '写 1 GiB：%e s' cp /tmp/src1g.bin /mnt/q/big.bin
 sync
@@ -99,29 +97,28 @@ sync
 cmp /tmp/src1g.bin /tmp/back1g.bin && echo 一致
 ```
 
-卸载与体检：`qzsfs unmount /mnt/q`、`qzsfs fsck /data/perf1g.qzs --passphrase-file /tmp/pass`。
-吞吐 = 1024 MiB ÷ 秒数；`dd … bs=1M count=1024` 就是为了让源文件正好 1 GiB，
-读写都用 `cp`（普通 `read`/`write`，与 FUSE 实际走的路径一致）。
-填完把数字写进上表。
+Unmount and check: `qzsfs unmount /mnt/q`, `qzsfs fsck /data/perf1g.qzs --passphrase-file /tmp/pass`.
+Throughput = 1024 MiB ÷ seconds; `dd … bs=1M count=1024` makes the source exactly 1 GiB,
+and `cp` is used for both directions (ordinary `read`/`write`, the same path FUSE takes).
+Write the numbers into the table above once measured.
 
-## 已知瓶颈（下一步）
+## Known bottlenecks (next steps)
 
-- **写路径仍受事务提交次数限制**：每个事务 4 次 fsync（journal、提交点超级块、home、收尾超级块）。
-  1.5 MiB/事务时 64 MiB 要 43 次提交。要么把提交点超级块省掉（需要 journal 里自带"已提交"标记
-  且重放能扫环），要么让多个事务共用一次 fsync（group commit，得先做并发）。
-- **单个 4 KiB 文件写入约 17 ms**，其中大半是 CLI 进程启动与 Argon2 解卷，不是写路径本身；
-  FUSE 常驻进程下这个数字才有意义。
-- **fsck 只做块级归属检查**，54 ms 属于"还没开始扫目录内容"的量级，随文件数增长会变慢。
-- **没有并行加密**：seal 单线程；多核机器上按块并行能再快一截，但要先解决事务内块序。
+- **The write path is still limited by transaction commits**: 4 fsyncs per transaction (journal, commit-point superblock, home, closing superblock).
+  At 1.5 MiB per transaction, 64 MiB needs 43 commits. Either drop the commit-point superblock (requires a "committed" marker inside the journal and replay that can scan the ring), or share one fsync across transactions (group commit, which needs concurrency first).
+- **A single 4 KiB file write takes about 17 ms**, most of it CLI process startup and Argon2 volume unlock rather than the write path itself;
+  this number only becomes meaningful with a resident FUSE process.
+- **fsck performs only block-ownership checks**; 54 ms is the magnitude of "directory contents not yet scanned" and will slow down as file counts grow.
+- **No parallel encryption**: seal is single-threaded; per-block parallelism on multi-core machines could gain more, but block ordering within a transaction must be solved first.
 
-## 复现
+## Reproduction
 
 ```sh
 cargo build --release -p qzsfs-cli -p qzsfs-mkfs
 QZSFS_BIN_DIR=target/release scripts/bench.sh /tmp/bench
 ```
 
-FUSE 路径（需要真 Linux + `/dev/fuse`）：
+FUSE path (requires real Linux with `/dev/fuse`):
 
 ```sh
 QZSFS_BIN_DIR=target/release scripts/mount-rw-smoke.sh

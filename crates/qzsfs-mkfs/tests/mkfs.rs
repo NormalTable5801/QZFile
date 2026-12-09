@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 空卷镜像的可验证性质：布局、解锁、体字段、根目录、确定性、篡改。
 //!
 //! 8 GiB 整镜像 golden 需要建一个 8 GiB 稀疏文件再全量哈希，所以默认不跑：

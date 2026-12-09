@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs-fuse`：把镜像挂到一个目录上。默认只读；加 `--rw` 走 M3 写路径
 //! （`create/mkdir/unlink/rmdir/rename/write/setattr(size)`）。
 //!
@@ -13,7 +16,7 @@
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
@@ -117,10 +120,9 @@ fn preflight(mountpoint: &Path) -> Result<bool, String> {
         Ok(_) => return Err(format!("挂载点 {} 存在，但不是目录", mountpoint.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(mountpoint).map_err(|e| {
-                format!(
-                    "建不了挂载点 {}：{e}\n  父目录不可写的话换 ~/mnt/xxx，或加 sudo",
-                    mountpoint.display()
-                )
+                let why = qzsfs_control::explain_dir_creation(&e)
+                    .map_or_else(|| e.to_string(), str::to_string);
+                format!("建不了挂载点 {}：{why}", mountpoint.display())
             })?;
             true
         }

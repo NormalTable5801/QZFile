@@ -1,80 +1,80 @@
-# 家族错误码表（ERRORS v0.1）
+# Family Error Code Table (ERRORS v0.1)
 
-> 一张表管三个 CLI（`qzsfs` / `qzsbox` / `qzsfs-unlock`）与两个挂载后端。D8 的结论。
-> QZSBOX 原有 0–7 全部保留，不重编号；QZSFS 在此之上加 8、9。GUI 只做 `code → 文案` 映射，**不自定义码值**（UI §4.6）。
-> 铁律：**码值稳定，文案可变，含义不可漂移**。改一条要走一次 review，并在 §4 的文案快照里同步。
+> One table governs three CLIs (`qzsfs` / `qzsbox` / `qzsfs-unlock`) and two mount backends. This is the conclusion of D8.
+> QZSBOX's original 0–7 are all kept and never renumbered; QZSFS adds 8 and 9 on top. The GUI only maps `code → message` and **never defines its own code values** (UI §4.6).
+> Iron rule: **code values are stable, messages may change, meanings must never drift**. Changing one requires a review and a matching update to the message snapshots in §4.
 
 ---
 
-## 1. 退出码
+## 1. Exit codes
 
-| 码 | 语义 | QZSFS | QZSBOX | 用户的下一步 |
+| Code | Meaning | QZSFS | QZSBOX | The user's next step |
 |---|---|---|---|---|
-| 0 | 成功 | ✅ | ✅ | — |
-| 1 | 用法错误 | ✅ | ✅ | 看 `--help`；参数缺失或互斥 |
-| 2 | I/O 错误 | ✅ | ✅ | 源不存在、盘满、权限、镜像长度不足 |
-| 3 | 认证失败 | ✅ | ✅ | 数据坏了（篡改/截断/错密钥）：重传或跑 `fsck` |
-| 4 | 密钥不匹配 | ✅ | ✅ | 不是这把钥匙的事：换槽/换密钥文件 |
-| 5 | 解锁失败 | ✅ | ✅ | 口令错或 Argon2 参数被改：重输，不重试到死 |
-| 6 | 格式不支持 | ✅ | ✅ | 未知 magic/版本/算法位/保留位；或 v1 遇到 `capsule_type=2` |
-| 7 | 状态冲突 | ✅ | ✅ | 目标已存在、已挂载、布局字段自相矛盾 |
-| 8 | 回滚检测拒绝 | ✅ | — | 镜像比本机记录旧：确认来源后走 `lease break`/恢复流程 |
-| 9 | 需要人工干预 | ✅ | — | `write_ops` 到期要 `rekey`、自检不变量失败、回滚记录损坏 |
+| 0 | Success | ✅ | ✅ | — |
+| 1 | Usage error | ✅ | ✅ | Check `--help`; missing or mutually exclusive arguments |
+| 2 | I/O error | ✅ | ✅ | Source missing, disk full, permissions, image too short |
+| 3 | Authentication failure | ✅ | ✅ | Data is damaged (tampering/truncation/wrong key): resend, or run `fsck` |
+| 4 | Key mismatch | ✅ | ✅ | Not a problem with this key: switch slot or key file |
+| 5 | Unlock failure | ✅ | ✅ | Wrong passphrase or changed Argon2 parameters: retype, do not retry forever |
+| 6 | Unsupported format | ✅ | ✅ | Unknown magic/version/algorithm bits/reserved bits; or v1 meeting `capsule_type=2` |
+| 7 | State conflict | ✅ | ✅ | Target exists, already mounted, or layout fields contradict each other |
+| 8 | Rollback rejected | ✅ | — | The image is older than this machine's record: verify the source, then use `lease break`/recovery |
+| 9 | Manual intervention required | ✅ | — | `write_ops` exhausted and `rekey` needed, self-check invariant failed, rollback record corrupted |
 
-**3 / 4 / 5 三者必须分开，但 3 内部必须统一**：密钥错与密文坏对外同一句话（QZSBOX 附录的原始要求），否则成为 padding oracle。QZSFS 的块 tag 失败归 3，密钥槽解不开归 5，八个槽都不匹配归 4。
+**Codes 3 / 4 / 5 must stay distinct from one another, but 3 must stay uniform inside**: a wrong key and corrupted ciphertext produce the same outward message (the original requirement in the QZSBOX appendix), otherwise it becomes a padding oracle. In QZSFS, a failed block tag maps to 3, failing to unwrap a key slot maps to 5, and no match among all eight slots maps to 4.
 
 ---
 
-## 2. errno 映射（挂载后端用）
+## 2. errno mapping (used by mount backends)
 
-core 只产生家族错误码；后端把它翻成 POSIX errno。**同一操作两端必须同一个 errno**（Strict Profile）。
+core produces only family error codes; the backend translates them into POSIX errno. **The same operation must yield the same errno on both ends** (Strict Profile).
 
-| 场景 | errno | 来源 |
+| Scenario | errno | Source |
 |---|---|---|
-| 块 AEAD 失败、journal 不可恢复 | `EIO` | 3 |
-| 未知/不支持的能力（xattr、ADS、immutable） | `ENOTSUP` | 6 |
-| 文件名非法（保留字符、保留设备名、结尾点/空格） | `EPERM` | 6 |
-| 名字超 255 UTF-16 unit、路径超 4096 B | `ENAMETOOLONG` | 6 |
-| 大小写折叠后重名 | `EEXIST` | 7 |
-| 目标已存在（`open --force` 缺省） | `EEXIST` | 7 |
-| `mmap` 期间 `truncate` | `EBUSY` | 7 |
-| 只读挂载 / `write_ops` 用尽 | `EROFS` | 9 |
-| 容量用尽（标称容量或宿主盘） | `ENOSPC` | 2 |
-| 权限位不匹配 | `EACCES` | — |
-| 不存在 | `ENOENT` | — |
+| Block AEAD failure, unrecoverable journal | `EIO` | 3 |
+| Unknown/unsupported capability (xattr, ADS, immutable) | `ENOTSUP` | 6 |
+| Illegal file name (reserved characters, reserved device names, trailing dot/space) | `EPERM` | 6 |
+| Name over 255 UTF-16 units, path over 4096 B | `ENAMETOOLONG` | 6 |
+| Duplicate name after case folding | `EEXIST` | 7 |
+| Target already exists (`open --force` omitted) | `EEXIST` | 7 |
+| `truncate` while `mmap`ped | `EBUSY` | 7 |
+| Read-only mount / `write_ops` exhausted | `EROFS` | 9 |
+| Out of capacity (nominal capacity or host disk) | `ENOSPC` | 2 |
+| Permission bits do not match | `EACCES` | — |
+| Not found | `ENOENT` | — |
 
-三条不许出现的分支：`EBUSY` 用于"删除/改名已打开文件"（统一 POSIX，成功）、`ENOTSUP` 用于 setuid 执行（位保留、语义不生效，不报错）、任何"平台不支持 → 降级"的分支。
+Three branches that must never appear: `EBUSY` for "deleting/renaming an open file" (uniform POSIX: succeeds), `ENOTSUP` for setuid execution (bits preserved, semantics inert, no error), and any "platform unsupported → downgrade" branch.
 
 ---
 
-## 3. 控制协议（JSONL）
+## 3. Control protocol (JSONL)
 
-| 情况 | 处理 |
+| Situation | Handling |
 |---|---|
-| 未知 `v` | 拒绝，退出码 6（版本是硬边界） |
-| 未知 `type` / 未知字段 | 忽略并记录——**全项目唯一允许宽容读的地方**，因为控制协议不参与数据正确性 |
-| `seq` 跳号 | 告警，不重放；需要全量时发 `info` |
+| Unknown `v` | Reject, exit code 6 (the version is a hard boundary) |
+| Unknown `type` / unknown field | Ignore and log — **the only place in the project where lenient reading is allowed**, because the control protocol does not participate in data correctness |
+| `seq` gap | Warn, do not replay; request `info` when a full snapshot is needed |
 
-`error` 事件的 `code` 只能是 §1 的 0–9，`msg` 是给人看的，`hint` 是下一步动作。
-
----
-
-## 4. 文案规则（快照测试的基线）
-
-1. `qzsbox open` 成功只说"**认证通过：内容完整、未被篡改**"，**不得**出现"来自/发送者/已验证身份"。
-2. `qzsbox inspect` 对 `type=1` 固定打印"匿名投递：无法验证来源"。
-3. 错误口令 100 次的输出必须逐字相同（退出码 5），不得出现"接近了/再试一次"。
-4. `qzsfs info` 不带 `-k` 时，使用率一栏打印"需要口令"，而不是猜一个数。
-5. 任何"我们保证……"的文案，必须能在 SPEC 找到对应小节，否则删掉（纪律 1.2）。
+The `code` of an `error` event can only be 0–9 from §1; `msg` is for humans, `hint` is the next action.
 
 ---
 
-## 5. 与既有文档的关系
+## 4. Message rules (baseline for snapshot tests)
 
-| 本文 | 来源 |
+1. A successful `qzsbox open` says only "**Authentication passed: content intact, untampered**", and **must not** contain "from/sender/verified identity".
+2. `qzsbox inspect` always prints "Anonymous delivery: origin cannot be verified" for `type=1`.
+3. Output for 100 wrong passphrases must be word-for-word identical (exit code 5), with no "getting closer/try again".
+4. When `qzsfs info` runs without `-k`, the usage column prints "passphrase required" rather than guessing a number.
+5. Any "we guarantee…" message must have a matching SPEC section, or it is deleted (discipline 1.2).
+
+---
+
+## 5. Relationship to existing documents
+
+| This document | Source |
 |---|---|
-| §1 的 0–7 | QZSBOX 附录（原样保留） |
-| §1 的 8、9 | 新增（开工计划 D7、D2） |
-| §2 | QZSFS §7.4.2 / §2.2 的能力边界 |
+| §1 codes 0–7 | QZSBOX appendix (kept verbatim) |
+| §1 codes 8, 9 | New (kickoff plan D7, D2) |
+| §2 | Capability boundaries of QZSFS §7.4.2 / §2.2 |
 | §3 | UI §4.5 |
-| §4 | QZSBOX §7.3、QZSFS §12、纪律 1.2 |
+| §4 | QZSBOX §7.3, QZSFS §12, discipline 1.2 |

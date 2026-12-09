@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! QZSFS 的 FUSE 前端：把 `qzsfs-core` 的 inode / 目录 / 文件接口摊成内核要的回调。
 //! 只读打开时写意图一律 `EROFS`；`open_rw` 打开后 `create/mkdir/unlink/rmdir/rename/
 //! write/setattr(mode|uid|gid|times|size)/link/symlink` 落到 core 的写路径。

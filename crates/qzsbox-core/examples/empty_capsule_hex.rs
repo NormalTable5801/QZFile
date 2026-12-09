@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 生成 192 B 空胶囊的 golden（QZSBOX-SPEC §12 的最后一行欠账）。
 //!
 //! 用法（仓库根）：

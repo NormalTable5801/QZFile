@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsbox` 命令行：无网络、无后台、单文件（QZSBOX §11 M3）。
 //!
 //! 只做四件事：参数解析、文件落盘（临时文件 + 原子改名）、口令来源、退出码。
@@ -7,7 +10,7 @@
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `mkfs`：镜像写入器。两条路径，**同一套布局代码**：
 //!
 //! - [`build`] + [`ImageSpec`]：确定性（同一 seed 同一字节）。整镜像 golden 与

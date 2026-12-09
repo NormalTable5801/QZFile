@@ -1,14 +1,17 @@
 [package]
 name = "qzsfs-crypto"
+description = "KDF, AEAD, SIV name encryption, key slots, and key zeroization for QZSFS."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true
 
-# 每条都在 docs/依赖与环境清单.md §3 的白名单内（hmac 为阶段 4 新增，已记 review）。
+# 每条都在 docs/DEPENDENCIES.md §3 的白名单内（hmac 为阶段 4 新增，已记 review）。
 [dependencies]
 aes-gcm.workspace = true
 aes-siv.workspace = true

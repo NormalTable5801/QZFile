@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 生成 golden 明文头 hexdump（阶段 2 的 golden 向量，SPEC §3）。
 //!
 //! 用法（仓库根）：

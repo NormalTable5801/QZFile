@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 空胶囊明文前缀的 golden 向量（阶段 2，QZSBOX-SPEC §12）。
 //!
 //! 判据与其他 golden 相同：**同样的输入，任何平台都必须产出逐字节相同的 176 B**。

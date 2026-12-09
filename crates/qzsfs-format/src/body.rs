@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 超级块加密体（SPEC §3.2）：2968 B 的定长结构，`mini-mkfs` 写、`qzsfs-core` 读。
 //!
 //! 同一份编码/解码只留一处——建卷端和挂载端各写一遍字段偏移，是"能编过、

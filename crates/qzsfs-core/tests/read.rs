@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 只读路径：用 `mini-mkfs` 建的真镜像当夹具，开卷 → 列目录 → 按名解析 → 读文件。
 //!
 //! 这些用例的价值在"跨 crate"：镜像由另一个 crate 按 SPEC 写成，

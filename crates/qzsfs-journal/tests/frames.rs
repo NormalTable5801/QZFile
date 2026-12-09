@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 帧层：编解码往返、四类篡改、类型约束。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

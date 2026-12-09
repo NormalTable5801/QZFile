@@ -17,7 +17,8 @@
 - [仓库结构](#仓库结构)
 - [文档](#文档)
 - [开发与验收](#开发与验收)
-- [公开范围与许可](#公开范围与许可)
+- [许可](#许可)
+- [参与](#参与)
 
 ## 这是什么
 
@@ -32,7 +33,7 @@
 
 ## 现状
 
-版本 `0.1.0`。设计已冻结（QZSFS v0.8 / QZSBOX v0.6 / 两份字节级 SPEC v0.1），实现按 [开工计划](docs/开工计划.md) 推进。
+版本 `0.1.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。设计已冻结（QZSFS v0.8 / QZSBOX v0.6 / 两份字节级 SPEC v0.1），实现按 [开工计划](docs/KICKOFF-PLAN.md) 推进。
 
 | 成员 | 状态 | 可用命令 |
 |---|---|---|
@@ -104,7 +105,9 @@ cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
 - **先测试，最后编 GUI**。`cargo test --workspace` 会构建不带 `gui` 的 bin target，把上一步的 exe 覆盖成约 129 KB 的桩（桩双击会弹框说"没有编译 GUI"，不静默闪退）
 - 换行与编码转换由 `.gitattributes` 全局禁止（`* -text`），别改 `core.autocrlf`
 
-打包：`scripts/package-zip.ps1`（Windows）、`scripts/package-deb.sh`、`scripts/package-appimage.sh`、`packaging/PKGBUILD`（Arch）。这些产物只用于装到自己机器上，见[许可](#公开范围与许可)。
+打包：`scripts/package-zip.ps1`（Windows）、`scripts/package-deb.sh`、`scripts/package-appimage.sh`、`packaging/PKGBUILD`（Arch）。自己装或对外发布都行；对外发布时按[许可](#许可)同时提供对应源码。
+
+没有预编译安装包，也不会发布到 crates.io（workspace 全部 `publish = false`）：从源码构建，或用上面这几个脚本打成 deb / PKGBUILD / zip 再装。
 
 ## 快速开始
 
@@ -154,28 +157,30 @@ scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 ```
 
-16 个 crate，按 [QZSFS §9](docs/QZSFS-方案设计.md) / [QZSBOX §9](docs/QZSBOX-方案设计.md) 的边界划分：core 不认识操作系统，两个后端只做协议翻译。
+16 个 crate，按 [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md) 的边界划分：core 不认识操作系统，两个后端只做协议翻译。
 
 ## 文档
 
 | 文件 | 内容 |
 |---|---|
-| [项目大纲](docs/项目大纲.md) | 定位、精神、家族结构、边界账 |
-| [QZSFS 方案设计](docs/QZSFS-方案设计.md) | 磁盘格式、密钥层级、Strict Profile、里程碑与验收 |
-| [QZSBOX 方案设计](docs/QZSBOX-方案设计.md) | 胶囊格式、加密流程、v1 不做签名的能力边界 |
+| [项目大纲](docs/PROJECT-OUTLINE.md) | 定位、精神、家族结构、边界账 |
+| [QZSFS 方案设计](docs/QZSFS-DESIGN.md) | 磁盘格式、密钥层级、Strict Profile、里程碑与验收 |
+| [QZSBOX 方案设计](docs/QZSBOX-DESIGN.md) | 胶囊格式、加密流程、v1 不做签名的能力边界 |
 | [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
 | [QZSBOX 字节级 SPEC](docs/QZSBOX-SPEC.md) | 胶囊布局、头与槽、Meta/Body、密钥派生、解析顺序 |
 | [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、四张账、泄露面、威胁 → 落点 → 状态 |
 | [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
 | [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、篡改矩阵、欠账 |
-| [开工计划](docs/开工计划.md) | 阶段顺序与理由、待决项、负向验收 |
-| [UI 技术选型评估](docs/UI-技术选型评估.md) | 运行形态、安全不变量 I1–I6、控制协议 |
-| [控制通道 v1](docs/控制通道-v1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
-| [双系统开发](docs/双系统开发.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |
-| [依赖与环境清单](docs/依赖与环境清单.md) | 工具链、系统依赖、crate 白名单、协作规则 |
+| [开工计划](docs/KICKOFF-PLAN.md) | 阶段顺序与理由、待决项、负向验收 |
+| [UI 技术选型评估](docs/UI-ASSESSMENT.md) | 运行形态、安全不变量 I1–I6、控制协议 |
+| [控制通道 v1](docs/CONTROL-CHANNEL-V1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
+| [双系统开发](docs/DUAL-PLATFORM.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |
+| [依赖与环境清单](docs/DEPENDENCIES.md) | 工具链、系统依赖、crate 白名单、协作规则 |
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
-| [跨平台整改计划](docs/跨平台整改计划.md) | F1–F13 的对等整改、负向验收、不做清单 |
+| [跨平台整改计划](docs/CROSS-PLATFORM-REMEDIATION.md) | F1–F13 的对等整改、负向验收、不做清单 |
 | [性能](docs/PERF.md) | 基准口径与实测数字 |
+
+社区与合规文件：`CONTRIBUTING.md`（贡献流程与门禁）、`SECURITY.md`（漏洞披露与不在范围内的威胁）、`CHANGELOG.md`（版本记录）、`THIRD-PARTY-NOTICES.md` + `LICENSES/`（第三方许可）。
 
 ## 开发与验收
 
@@ -187,23 +192,32 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 测试分六层：单元 / golden 向量 / 真挂载语义 / 崩溃注入 / 性能 / 威胁覆盖。每层跑在哪台机器、判据是什么，见 [测试计划](docs/TEST-PLAN.md)。
 
-还有几条不可用 `cargo test` 替代的人工验收，脚本在 `scripts/`：`mount-readonly-smoke.sh`、`mount-rw-smoke.sh`（Linux 真挂载）、`qemu-smoke.sh`（QEMU 真内核，补 `/dev/fuse`）、`crash-200.sh` / `crash-smoke.ps1`（断电 200 次）、`security-check.sh` / `.ps1`、`policy-check.sh`、`bench.sh`。
+还有几条不可用 `cargo test` 替代的人工验收，脚本在 `scripts/`：`mount-readonly-smoke.sh`、`mount-rw-smoke.sh`（Linux 真挂载）、`qemu-smoke.sh`（QEMU 真内核，补 `/dev/fuse`）、`crash-200.sh` / `crash-smoke.ps1`（进程强杀 200 次）、`scripts/powercut/`（QEMU 整机 `kill -9` 200 轮：`prepare.sh` + `run.py`）、`security-check.sh` / `.ps1`、`policy-check.sh`、`bench.sh`。
 
-一条纪律：**CI 绿 ≠ 两端一致**。跨平台结论只能由两端各跑一遍再比对得出，见 [双系统开发](docs/双系统开发.md)。
+一条纪律：**CI 绿 ≠ 两端一致**。跨平台结论只能由两端各跑一遍再比对得出，见 [双系统开发](docs/DUAL-PLATFORM.md)。
 
-## 公开范围与许可
+## 许可
 
-**本项目仅个人学习与自用：不对外分发、不公开源码、不发布任何二进制。**
-仓库里的 `scripts/package-deb.sh`、`packaging/PKGBUILD`、`scripts/package-appimage.sh` 只为**往自己的机器上装**（省得每次手拷二进制）——产物不外发、不上架、不进任何仓库或镜像。
-实现代码暂不公开；格式 SPEC 与测试向量可按 QZSBOX §1 对外发布，用于审计与互操作——**公开规范不等于开源实现**。
+**GPL-3.0-or-later**：全文在 [LICENSE](LICENSE)，源码文件逐个带 SPDX 头（`GPL-3.0-or-later`）。可以自由使用、修改、再分发，商用也不受限；分发时须以同一许可提供对应源码，且不得附加额外限制。
 
-将来若要开源，再单独讨论；届时 GPL-3.0 依赖（`winfsp` / `winfsp-sys`）本就兼容，补 LICENSE 与第三方许可声明即可。在此之前唯一要守的：**不发二进制、不上架、不随包分发**。
+有一处必须说清的区别：**Windows 产物作为一个整体落在 GPL-3.0（v3）**。原因不是 WinFsp 本体——那是运行时前置依赖，不随包分发，本体是 GPLv3 + FLOSS 例外；而是 `winfsp` / `winfsp-sys` 两个 Rust 绑定本身是 GPL-3.0，被静态链进 exe。所以发布 Windows 二进制时，源码归档要同时提供（同一 tag 即可）。Linux / Arch 产物不含这两个 crate，就是纯 or-later。
 
-Windows 侧的许可结构（两层，别混）：
+- 第三方组件清单、GPL 义务的落点、Windows 二进制为什么是 v3：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 内置字体的许可原文（Hack / Noto Emoji / Ubuntu Light / emoji-icon-font）：[LICENSES/](LICENSES/)，随二进制分发时须一并保留
+- 安全策略与漏洞披露渠道：[SECURITY.md](SECURITY.md)
 
-- 对 **WinFsp 本体**是间接调用——只在运行时 delay-load 它提供的 DLL，不链接、不随包分发；本体 GPLv3 + FLOSS 例外不传染本项目代码
-- **`winfsp` / `winfsp-sys` 两个 Rust 绑定是 GPL-3.0**，静态链进 Windows 产物。所以"只在 Windows 上间接调用 WinFsp"并不等于绕开 GPL——只是不发布，就不需要处理。细节见 [WINFSP §6](docs/WINFSP.md)
+**没有担保，也未经过第三方安全审计。** 格式与测试做得再细，"没人攻破过"也不等于"被密码学者审过"——别把丢了就回不来的数据放进去。
 
-## 作者
+## 参与
 
-个人项目：设计、实现、验收由作者一人完成。暂不接受外部贡献（实现不公开）。
+欢迎 issue 与 PR，也欢迎只来挑设计文档的错。开工前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：
+
+- 四条纪律不谈判：单一 profile、语义零降级、未知即拒绝、不自行实现密码原语
+- `unsafe_code = "deny"` 与 clippy 的 `unwrap_used` / `expect_used` / `panic` 是基线，需要 `unsafe` 的改动先开 issue
+- 门禁只有一条命令：`scripts/gate.sh`（Windows 是 `pwsh scripts/gate.ps1`），CI 跑的就是它
+- 提交带 DCO 签名（`git commit -s`），不签 CLA；贡献以 GPL-3.0-or-later 进、以同许可出
+- 新增依赖 = 一次 review，要同时改 `docs/DEPENDENCIES.md` §3、`deny.toml`、`THIRD-PARTY-NOTICES.md`
+
+安全问题是例外：**不要**开公开 issue，按 [SECURITY.md](SECURITY.md) 走私密渠道。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+
+设计、实现、验收至今由作者一人完成；外部贡献按同一套门禁审核，不因为"是外面来的"放宽，也不因为"是外面来的"收紧。

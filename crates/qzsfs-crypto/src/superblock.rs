@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 超级块体（SPEC §3）：明文头 1096 B 作 AAD，体 2968 B 走 AES-256-GCM。
 //!
 //! # 关于"两个 tag"

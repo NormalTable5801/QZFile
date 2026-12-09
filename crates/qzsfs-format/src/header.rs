@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 超级块明文头（SPEC §3）
 //!
 //! 只处理 0..1096 这段明文：magic、版本、容量、uuid、seq、nonce、密钥槽。

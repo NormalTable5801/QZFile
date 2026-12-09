@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 动作 → 等价 CLI 命令。
 //!
 //! UI §6 铁律 3：**每个动作必须回显等价 CLI 命令**，GUI 不提供 CLI 做不到的能力。

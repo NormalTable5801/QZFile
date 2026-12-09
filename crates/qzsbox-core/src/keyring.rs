@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 私钥文件 `QZSKEY01`（SPEC §10）：Argon2id 派生的口令密钥 + XChaCha20-Poly1305。
 //!
 //! 文件布局：

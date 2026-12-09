@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 公钥外发编码：bech32（BIP-173），HRP `qzsbox` / `qzsboxsign`（SPEC §11）。
 //!
 //! 为什么是 bech32 而不是 base64：它有校验和、全小写、没有容易看错的字符配，

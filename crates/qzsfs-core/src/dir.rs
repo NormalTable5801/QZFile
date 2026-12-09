@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 目录块（SPEC §7.1）：24 B 头 + 条目，条目按 16 B `key` 升序。
 //!
 //! 条目里的 `name_ct` 是 SIV(原名)，`key` 是 `BLAKE3(SIV(fold(name)))`——一个是显示用、

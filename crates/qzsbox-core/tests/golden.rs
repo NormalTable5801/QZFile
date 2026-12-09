@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 192 B 空胶囊的整段 golden（QZSBOX-SPEC §12）。
 //!
 //! 与前三条 golden 不同，这一条跨进了密码学：末 16 B 是 XChaCha20-Poly1305 的 tag，

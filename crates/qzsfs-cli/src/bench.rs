@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs bench`：三组基准（顺序、随机 4K、元数据），在**自己的临时卷**上跑。
 //!
 //! 与 SPEC §10 示例的差别只有一处，写在这里免得日后当成 bug：

@@ -1,0 +1,24 @@
+# 编辑器基线（与 rustfmt.toml / .gitattributes 对齐）
+# 依据 QZSFS §12：不依赖平台特性的二进制 I/O，换行与编码不做任何转换。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+[*.md]
+# 文档里的行尾空格用于强制换行，不自动清理
+trim_trailing_whitespace = false
+
+[*.{sh,ps1}]
+indent_size = 2
+
+[Makefile]
+indent_style = tab

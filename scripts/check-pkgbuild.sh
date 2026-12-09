@@ -7,7 +7,7 @@
 # --features gui 的桩）、动态依赖是不是只有 glibc 那一层。
 #
 # 真正的 `makepkg -f` 仍然要在 Arch 上跑（本机没有 pacman/makepkg）——
-# 这条限制写在 docs/开工计划.md §6.11，这里只把"能验证的部分"验掉。
+# 这条限制写在 docs/KICKOFF-PLAN.md §6.11，这里只把"能验证的部分"验掉。
 #
 # 用法：scripts/check-pkgbuild.sh
 set -eu

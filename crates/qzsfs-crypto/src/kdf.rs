@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! Argon2id 与 HKDF-SHA256。SPEC §4.1 的全部 `qzsfs:v1:*` 派生串都在这里落地。
 
 use argon2::{Algorithm, Argon2, Params, Version};

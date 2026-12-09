@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 密钥槽管理（`passwd` / `destroy`）的边界：改密之后旧口令必须失效、新口令必须能读；
 //! 销毁之后任何口令都解不开，但格式仍然合法、明文头仍然读得出。
 //!

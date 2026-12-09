@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! H4 的 GUI 侧：**只递句柄，不写字节**。
 //!
 //! 一次"带口令的动作"由三个进程组成：

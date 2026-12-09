@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 控制通道 v1（G0）：挂载后端与"想知道它在干什么"的人之间的那条线。
 //!
-//! 设计口径见 `docs/控制通道-v1.md`。三条硬约束：
+//! 设计口径见 `docs/CONTROL-CHANNEL-V1.md`。三条硬约束：
 //!
 //! 1. **只在本机**：Unix socket（权限 0600，在 `$XDG_RUNTIME_DIR` 或临时目录下），
 //!    不监听任何网络地址；
@@ -15,7 +18,7 @@
 // 平台范围只有一个答案：Windows 与 Linux。第三种目标必须在这里红，
 // 而不是"编译通过、然后走 Windows 分支的语义"（F1 / 整改计划 §2）。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read as _, Write};
@@ -117,6 +120,23 @@ pub fn ensure_dir(dir: &Path) -> io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+/// "挂载点建不出来"的人话解释，认不出就返回 `None`。
+///
+/// 同一个原因在不同文件系统上回不同的码：`/proc` 上 `mkdir` 回 `ENOENT`，
+/// `/sys` 回 `EROFS`，家目录权限不对回 `EACCES`——对用户是同一件事（这个位置
+/// 建不了目录），但 `(os error 2)` 只会把人引去查 `/dev/fuse`（F14 就是被这
+/// 一句话带偏的）。认得出的情形给一句能照做的解释；认不出的（`ENOSPC` 之类）
+/// 让调用方把原文附上，别猜。
+#[must_use]
+pub fn explain_dir_creation(e: &io::Error) -> Option<&'static str> {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied
+        | io::ErrorKind::ReadOnlyFilesystem
+        | io::ErrorKind::NotFound => Some("父目录不可写，或这个位置不允许建目录"),
+        _ => None,
+    }
 }
 
 /// 会话 id：`<pid>-<启动秒>`，人能读，唯一性够用（同一进程不可能挂两次）。

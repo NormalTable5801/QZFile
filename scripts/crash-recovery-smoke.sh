@@ -27,7 +27,13 @@ $RUN_MKFS --size 256MiB --out "$IMG" >/dev/null
 echo "== 造 64 MiB 源文件（全零，便于校验）"
 dd if=/dev/zero of="$SRC" bs=1M count=64 status=none
 
-echo "== 后台写 /big.bin，等它至少提交 512 KiB 后 kill -9"
+# 事务粒度按卷的 journal 容量算（core::write::txn_blocks）：frames - 16，夹在 1..=384。
+# 256 MiB 卷 journal 4096 帧 → 384 块（1.5 MiB），不是固定的 128 块。
+frames=$($RUN_CLI info --porcelain "$IMG" | sed -n 's/^journal_frames=//p')
+case "$frames" in ''|*[!0-9]*) echo "读不到 journal_frames（qzsfs info --porcelain）"; exit 1 ;; esac
+TXB=$((frames - 16)); [ "$TXB" -lt 1 ] && TXB=1; [ "$TXB" -gt 384 ] && TXB=384
+TXB_BYTES=$((TXB * 4096))
+echo "== 本卷每事务 $TXB 块 = $TXB_BYTES 字节；后台写 /big.bin，等它至少提交一次事务后 kill -9"
 $RUN_CLI put "$IMG" /big.bin "$SRC" >"$WORK/put.log" 2>&1 &
 PID=$!
 committed=0
@@ -35,7 +41,7 @@ for _ in $(seq 1 300); do
   # 另一个进程只读打开，看到的是"上一次提交"的快照
   size=$($RUN_CLI cat "$IMG" /big.bin 2>/dev/null | wc -c || true)
   case "$size" in ''|*[!0-9]*) size=0 ;; esac
-  if [ "$size" -ge 524288 ]; then
+  if [ "$size" -ge "$TXB_BYTES" ]; then
     committed=$size
     break
   fi
@@ -56,12 +62,19 @@ $RUN_CLI put "$IMG" /probe.txt "$WORK/probe.txt" >/dev/null
 echo "== 恢复后再扫一遍"
 $RUN_CLI fsck "$IMG" || { echo "恢复后 fsck 不干净"; exit 1; }
 
-echo "== 校验 /big.bin：长度是 512 KiB 的整数倍、内容全零、不超过源文件"
+echo "== 校验 /big.bin：长度落在整事务边界（$TXB 块）、内容全零、不超过源文件"
+STEP=4194304 # put 每次 write_file_at 的块大小；4 MiB 切不整时末尾留余数，也是合法边界
 $RUN_CLI cat "$IMG" /big.bin >"$OUT"
 got=$(wc -c <"$OUT")
 src=$(wc -c <"$SRC")
 [ "$got" -le "$src" ] || { echo "读回 $got 字节，比源文件 $src 还大"; exit 1; }
-[ $((got % 524288)) -eq 0 ] || { echo "读回 $got 字节，不是 512 KiB 的整数倍（半截事务露出来了）"; exit 1; }
+[ $((got % 4096)) -eq 0 ] || { echo "读回 $got 字节，不是整块"; exit 1; }
+if [ $((got % TXB_BYTES)) -ne 0 ] &&
+  [ $(( (got % STEP) % TXB_BYTES )) -ne 0 ] &&
+  [ "$got" -ne "$src" ]; then
+  echo "读回 $got 字节，既不是整事务（$TXB 块 = $TXB_BYTES 字节）也不在 4 MiB 调用边界上（半截事务露出来了）"
+  exit 1
+fi
 nz=$(tr -d '\0' <"$OUT" | wc -c)
 [ "$nz" -eq 0 ] || { echo "读回内容里有 $nz 个非零字节（写坏了）"; exit 1; }
 echo "   读回 $got 字节，全零"

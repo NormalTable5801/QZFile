@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 生成空胶囊明文前缀（176 B）的 golden hexdump（QZSBOX-SPEC §12）。
 //!
 //! 用法（仓库根）：

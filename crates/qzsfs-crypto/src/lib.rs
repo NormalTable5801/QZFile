@@ -1,7 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! QZSFS v1 加密层：Argon2id → HKDF → 密钥槽 / AES-256-GCM 块层 / AES-SIV 文件名。
 //!
 //! 依据 docs/SPEC.md §4（密钥槽）、§5（块层）、§7.1（目录项）与
-//! docs/依赖与环境清单.md §3（白名单）。三条纪律：
+//! docs/DEPENDENCIES.md §3（白名单）。三条纪律：
 //!
 //! 1. 原语全部来自审计过的 crate，本 crate 只做"按 SPEC 拼参数"；
 //! 2. 所有派生串写死（`"qzsfs:v1:*"`），改一个字节就是改格式版本；

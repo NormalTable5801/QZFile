@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 磁盘结构定义、序列化、带边界检查的访问器、偏移自检、版本升级
 //!
-//! 见 docs/QZSFS-方案设计.md 与 docs/QZSBOX-方案设计.md 的 §9（工程结构），
+//! 见 docs/QZSFS-DESIGN.md 与 docs/QZSBOX-DESIGN.md 的 §9（工程结构），
 //! 字节级定义见 docs/SPEC.md。
 //!
 //! 本 crate 是"格式的唯一事实来源"：常量、偏移、布局算术、明文头校验都在这里，

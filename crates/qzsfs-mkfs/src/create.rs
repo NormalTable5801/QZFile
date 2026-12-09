@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 真实建卷（`qzsfs create`）：与 golden 路径共用 [`crate::build`]，只换三处输入。
 //!
 //! 三处差别，别的一概相同（同一份 `Layout`、同一套超级块封法）：

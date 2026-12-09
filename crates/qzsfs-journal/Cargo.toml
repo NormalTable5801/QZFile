@@ -1,9 +1,12 @@
 [package]
 name = "qzsfs-journal"
+description = "Write-ahead log for QZSFS: append, commit, replay, checkpoint."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true

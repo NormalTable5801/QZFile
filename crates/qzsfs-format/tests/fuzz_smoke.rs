@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 畸形输入冒烟：**不用 nightly、不用 cargo-fuzz**，直接喂随机与变异字节。
 //!
 //! 为什么要有这一层：`docs/TEST-PLAN.md` §7 要求"阶段 3 起建 fuzz harness"，

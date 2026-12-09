@@ -1,268 +1,268 @@
-# QZFile 威胁模型（v0.1）
+# QZFile Threat Model (v0.1)
 
-> 范围：把各文档里的威胁模型合并成**一份账**——大纲 §3 的边界账、QZSFS §2.3 / §5.3 / §5.4、QZSBOX §2.3 / §7、UI §1.1 / §6.1。
-> 本文只做三件事：把"防谁 / 不防谁 / 剩下什么"逐条对齐；把每条防护落到"由哪一层保证、哪条验收覆盖"；把 v1 的缺口写在正文（纪律 1.2）。
-> **不引入任何新结论**。与来源冲突时以成员文档为准，并在 §8 记一条缺陷，不在本文私自改判。
-> 依据版本：大纲 v0.5 / QZSFS v0.8 / QZSBOX v0.6 / UI v1.7 / SPEC v0.1。
-
----
-
-## 0. 一页
-
-1. 防的是"数据离开控制之后"的三种失控：静止时被拷走（QZSFS）、传递时被看见（QZSBOX）、实现本身被怀疑（向量与自检）。
-2. 不防的是"控制之内"的一切：已解锁的运行时、管理员/root、私钥被盗、侧信道、跨机回滚、以及**使用者自己省掉的那一步核指纹**。
-3. "剩下什么"全部列在 §3，不接受"未列出的泄露"——列不出来就是没设计完。
-
-一句话：**我们保证的是"别人看不见"，不是"他在说话"**（QZSBOX §7）。
+> Scope: merge the threat models scattered across documents into **one ledger** — the boundary ledger in Outline §3, QZSFS §2.3 / §5.3 / §5.4, QZSBOX §2.3 / §7, UI §1.1 / §6.1.
+> This document does three things only: align "protects against / does not protect against / what remains" item by item; land every protection on "which layer guarantees it, which acceptance covers it"; and put v1's gaps in the body (discipline 1.2).
+> **No new conclusions are introduced.** Where it conflicts with a source, the member document wins and a defect is recorded in §8 — this document never quietly overrules.
+> Versions relied on: Outline v0.5 / QZSFS v0.8 / QZSBOX v0.6 / UI v1.7 / SPEC v0.1.
 
 ---
 
-## 1. 攻击者模型（本文的公共前提）
+## 0. One page
 
-| 攻击者 | 能做什么 | 在不在防护范围 |
+1. What is protected against are the three losses of control "after data leaves your control": copied at rest (QZSFS), seen in transit (QZSBOX), implementation itself suspected (vectors and self-checks).
+2. What is not protected is everything "inside control": an unlocked runtime, administrators/root, stolen private keys, side channels, cross-machine rollback, and **the one step the user skips — verifying the fingerprint**.
+3. "What remains" is listed in full in §3; no unlisted leakage is accepted — if it cannot be listed, the design is unfinished.
+
+In one sentence: **we guarantee "others cannot see it", not "he really said it"** (QZSBOX §7).
+
+---
+
+## 1. Attacker model (the common premise of this document)
+
+| Attacker | Capabilities | In scope |
 |---|---|---|
-| **离线持有者**（拿到 `.bin`） | 读任意字节、改任意字节、回滚到旧副本、整文件替换 | ✅ 防读取与篡改；⚠️ 回滚只做本机 best-effort |
-| **通道上的旁观者**（IM / 邮件 / 网盘 / U 盘） | 读、改、截断、拼接、丢弃、重放 | ✅ 防读与改；❌ 不防替换、重放、来源（QZSBOX §7） |
-| **通道上的中间人**（含公钥分发环节） | 用**收件人的公钥**重封一份假的；把自己的公钥换给收件人 | ❌ 设计上不防；只能靠带外核对指纹与哈希 |
-| **本机其他进程（未解锁）** | 读镜像文件、看进程列表 | ✅ 读不到明文 |
-| **本机其他进程（已解锁）** | 读 mount 进程内存、键盘记录、注入 | ❌ 不防 |
-| **本机管理员 / root / 内核级恶意软件** | 一切 | ❌ 不防 |
-| **物理接触已解锁机器** | 冷启动、DMA、拆盘、肩窥 | ❌ 不防（页面文件另见 §2.1 约束） |
-| **实现层供应链** | 投毒依赖、替换工具链、改 CI | ⚠️ 部分：白名单 + 向量 + `deny`/`audit`（依赖清单 §3、QZSFS §5.5）；不防上游作者本身 |
+| **Offline holder** (has the `.bin`) | Read any byte, modify any byte, roll back to an old copy, replace the whole file | ✅ Reading and tampering prevented; ⚠️ rollback only best-effort locally |
+| **Observer on the channel** (IM / email / cloud storage / USB stick) | Read, modify, truncate, splice, drop, replay | ✅ Read and modify prevented; ❌ replacement, replay, origin not protected (QZSBOX §7) |
+| **Man in the middle on the channel** (including public-key distribution) | Re-seal a fake with **the recipient's public key**; swap his own public key to the recipient | ❌ Not protected by design; only out-of-band fingerprint and hash checks |
+| **Other local processes (volume locked)** | Read the image file, watch the process list | ✅ No plaintext readable |
+| **Other local processes (volume unlocked)** | Read the mount process's memory, keylog, inject | ❌ Not protected |
+| **Local administrator / root / kernel-level malware** | Everything | ❌ Not protected |
+| **Physical access to an unlocked machine** | Cold boot, DMA, disk removal, shoulder surfing | ❌ Not protected (page file see the constraint in §2.1) |
+| **Implementation supply chain** | Poison dependencies, swap the toolchain, modify CI | ⚠️ Partial: allowlist + vectors + `deny`/`audit` (dependency inventory §3, QZSFS §5.5); does not protect against the upstream author |
 
-**读法**：这张表决定"能不能把某件事写进保证"。任何落在 ❌ 行的，文案里不许出现"安全""保护"字样（ERRORS §4）。
-
----
-
-## 2. 三张账
-
-模板固定四栏：**防谁 / 不防谁 / 剩下什么 / 关键约束**——大纲 §2.3 的"防护目标 / 不防护 / 关键约束"三栏，加上 §3 边界账里的"剩下"。形状不许改。
-
-### 2.1 QZSFS（存）
-
-| 栏 | 内容 |
-|---|---|
-| **防** | 镜像被拷走、被网盘同步、笔记本丢失、磁盘被离线读取 |
-| **不防** | ① 已解锁挂载状态下的运行时攻击（内存抓取、键盘记录、恶意进程）；② 管理员 / root；③ 侧信道（功耗、缓存计时）；④ 镜像整体回滚（仅本机 best-effort，换机或删本机记录即失效）；⑤ 流量分析级的大小 / 访问模式推断 |
-| **剩下** | 标称容量、实际物理占用、格式版本、已用密钥槽数与各槽 KDF 参数、已用空间比例、已用 inode 数、目录数量与近似条目数、文件名长度与同目录同名关系（§3） |
-| **关键约束** | 密钥只在解锁后存在于内存，`zeroize` + 禁止 core dump；页面文件泄漏列入风险表（Windows 可选 `SeLockMemoryPrivilege`，Linux 用 `mlock`）；不自己实现任何密码原语 |
-
-### 2.2 QZSBOX（传）
-
-| 栏 | 内容 |
-|---|---|
-| **防** | ① 胶囊在 IM / 邮件 / 网盘 / U 盘 / 他人电脑上被读取 → 拿不到任何明文；② 拿不到原始文件名、目录结构、创建时间、原始大小（近似）；③ 被翻转任意一个比特 → 开箱失败并报"认证失败"，**绝不输出半截或垃圾数据**；④ 被截断、拼接、换头、跨胶囊挪用 → 失败；⑤ 发送方无需长期密钥，也不需要与你建立共享秘密 |
-| **不防** | ① 接收方私钥被盗 / 被胁迫 / 被抄走 → 一切归零；② 接收方机器已被控；③ **谁发的、是不是最新版本**——v1 完全不管；④ 元数据：胶囊大小、块数、宿主 mtime、投递时间、通道留痕、明文收件人指纹；⑤ 流量分析与侧信道、实现层漏洞；⑥ 回滚 / 替换（攻击者可用你的公钥重封）；⑦ 时间维度的一切（何时签发、泄漏后能否追溯撤回） |
-| **剩下** | 8 B 收件人指纹、近似大小与块数 |
-| **关键约束** | 私钥解密后只在内存存在到开箱结束，`zeroize`；禁止 core dump；不改动原文件；输出走临时文件 + 原子改名，失败即删 |
-
-### 2.3 向量与自检（证）
-
-| 栏 | 内容 |
-|---|---|
-| **防** | 实现漂移、依赖被投毒、实现与规范不一致 |
-| **不防** | **规范本身写错**——向量只能证明实现符合规范，不能证明规范正确 |
-| **剩下** | 无 |
-| **关键约束** | 向量全部进 CI，且必须由两端各自生成后比对；golden 记录输入参数，不允许只有一堆字节（`qzsfs-format/tests/data/*.hex` 是第一条落地） |
-
-### 2.4 GUI 与控制面（边界外的客户端）
-
-UI 不属于安全边界——安全边界是 `qzsfs-core` + `qzsfs mount` 进程，UI 只是边界外的客户端（UI §1.1）。因此这一栏记的不是"GUI 有多安全"，而是"GUI 不允许扩大边界"。
-
-| 栏 | 内容 |
-|---|---|
-| **防** | I1 GUI 全程不持有 DEK / KEK、不接触口令字节；I2 口令不落磁盘、不进 argv/env、不上 socket、不进剪贴板；I3 密钥材料不进入"你调度不到的进程"（WebView 渲染进程、IME、崩溃上报器）；I4 UI 不参与任何安全判定；I5 破坏性动作不能单次点击完成；I6 交付物不含自动更新与网络栈 |
-| **不防** | 系统级 dump 无法完全禁止（H3 只做 `PR_SET_DUMPABLE=0` / 关闭 WER 与 LocalDumps）；Windows 已用 `WDA_EXCLUDEFROMCAPTURE` 把口令窗口排除出截图/录屏（H2，2026-12-07）；Linux 无等价能力，截图 / 录屏不防；GUI 依赖树本身（GPU 驱动、字体栈） |
-| **剩下** | 无（"GUI 进程 dump 中口令命中数为 0"是 UI §8 的验收项，不是这里的承诺） |
-| **关键约束** | 口令只经过短命 `qzsfs-unlock` 与 mount 两个进程（H4）；口令框绕开 IME、只收 ASCII 可见字符、缓冲在 drop 时 `zeroize`（H1）；GUI 可被 `--features gui` 编译掉 |
+**How to read this**: the table decides "whether something may be written as a guarantee". Anything on a ❌ row must never appear with the words "safe" or "protected" in user-facing text (ERRORS §4).
 
 ---
 
-## 3. "剩下什么"总表（泄露面）
+## 2. Three ledgers
 
-这一栏是**对外可说的话**：除了下列各项，镜像与胶囊不泄露别的。合并自大纲 §2.2 与 QZSFS §5.3。
+The template has four fixed columns: **protects against / does not protect against / what remains / key constraints** — the three columns "protection goals / non-protection / key constraints" from Outline §2.3, plus "what remains" from the boundary ledger in §3. The shape must not change.
 
-| 对象 | 泄露 | 可接受的理由 |
+### 2.1 QZSFS (storage)
+
+| Column | Content |
+|---|---|
+| **Protects** | Image copied away, synced to cloud storage, laptop lost, disk read offline |
+| **Does not protect** | ① Runtime attacks while unlocked and mounted (memory scraping, keylogging, malicious processes); ② administrators / root; ③ side channels (power, cache timing); ④ whole-image rollback (best-effort locally only; changing machines or deleting the local record defeats it); ⑤ size / access-pattern inference at traffic-analysis level |
+| **Remains** | Nominal capacity, actual physical footprint, format version, number of used key slots and each slot's KDF parameters, used-space ratio, used inode count, directory count and approximate entry counts, file-name lengths and same-name relations within a directory (§3) |
+| **Key constraints** | Keys exist in memory only after unlock, with `zeroize` and core dumps disabled; page-file leakage is on the risk list (Windows optionally `SeLockMemoryPrivilege`, Linux `mlock`); no cryptographic primitive implemented in-house |
+
+### 2.2 QZSBOX (transfer)
+
+| Column | Content |
+|---|---|
+| **Protects** | ① A capsule read on IM / email / cloud storage / a USB stick / someone else's computer yields no plaintext; ② no original file name, directory structure, creation time, or exact size; ③ a single flipped bit → open fails with "authentication failed", **never emitting half or garbage data**; ④ truncation, splicing, header swap, cross-capsule reuse → failure; ⑤ the sender needs no long-term key and no shared secret with you |
+| **Does not protect** | ① The recipient's private key stolen / coerced / copied → everything is lost; ② the recipient's machine already compromised; ③ **who sent it, and whether it is the latest version** — v1 ignores both; ④ metadata: capsule size, block count, host mtime, delivery time, channel traces, plaintext recipient fingerprint; ⑤ traffic analysis and side channels, implementation flaws; ⑥ rollback / replacement (an attacker can re-seal with your public key); ⑦ anything temporal (when it was issued, whether it can be traced and revoked after a leak) |
+| **Remains** | 8 B recipient fingerprint, approximate size and block count |
+| **Key constraints** | The private key exists in memory only until opening finishes, with `zeroize`; core dumps disabled; the source file is never modified; output goes through a temporary file plus atomic rename, deleted on failure |
+
+### 2.3 Vectors and self-checks (proof)
+
+| Column | Content |
+|---|---|
+| **Protects** | Implementation drift, poisoned dependencies, implementation/specification mismatch |
+| **Does not protect** | **A wrong specification** — vectors prove the implementation matches the spec, not that the spec is correct |
+| **Remains** | Nothing |
+| **Key constraints** | All vectors in CI, and each side must generate and compare its own; goldens record their input parameters and must never be just a pile of bytes (`qzsfs-format/tests/data/*.hex` is the first landing) |
+
+### 2.4 GUI and control surface (a client outside the boundary)
+
+The UI is not part of the security boundary — the boundary is `qzsfs-core` plus the `qzsfs mount` process, and the UI is merely a client outside it (UI §1.1). So this column records not "how secure the GUI is" but "the GUI must not widen the boundary".
+
+| Column | Content |
+|---|---|
+| **Protects** | I1 the GUI never holds the DEK / KEK and never touches passphrase bytes; I2 the passphrase never touches disk, argv/env, sockets, or the clipboard; I3 key material never enters "a process you cannot schedule" (a WebView renderer, the IME, a crash reporter); I4 the UI takes part in no security decision; I5 destructive actions cannot be completed in a single click; I6 deliverables contain no auto-updater and no network stack |
+| **Does not protect** | System-level dumps cannot be fully prevented (H3 only sets `PR_SET_DUMPABLE=0` / disables WER and LocalDumps); Windows uses `WDA_EXCLUDEFROMCAPTURE` to exclude the passphrase window from screenshots/screen recording (H2, 2026-12-07); Linux has no equivalent, so screenshots/recording are not protected; the GUI dependency tree itself (GPU drivers, font stack) |
+| **Remains** | Nothing ("zero passphrase hits in a GUI process dump" is a UI §8 acceptance item, not a promise here) |
+| **Key constraints** | The passphrase passes only through the two short-lived processes `qzsfs-unlock` and mount (H4); the passphrase field bypasses the IME, accepts only visible ASCII, and zeroizes its buffer on drop (H1); the GUI can be compiled out with `--features gui` |
+
+---
+
+## 3. "What remains" master table (leak surface)
+
+This column is **what may be said publicly**: apart from the items below, neither the image nor the capsule leaks anything else. Merged from Outline §2.2 and QZSFS §5.3.
+
+| Object | Leaks | Why acceptable |
 |---|---|---|
-| 镜像文件本身 | 标称容量、实际物理占用（稀疏） | 宿主分配粒度决定的，任何镜像格式都藏不住 |
-| 超级块明文头 | 格式版本、已用密钥槽数、各槽 KDF 参数 | 便于识别与 `info` 不带口令也能报容量（D3） |
-| 块位图 | 已用空间比例 | 不可避免 |
-| inode 表 | 已用 inode 数量 | 与"已用空间比例"同级 |
-| 目录块 | 目录数量、近似条目数 | 按块泄露，不到条目级 |
-| 文件名 | 长度（填充到 16 B 倍数）、同目录是否同名 | SIV 保长度，不保"看不出两条一样" |
-| Journal | 无 | 记录即密文块 |
-| Lease 块 | 无（位置固定） | 不额外泄露主机信息 |
-| 胶囊 | 8 B 收件人指纹、近似大小与块数 | 指纹是 v1 唯一可带外核对的东西 |
-| 平台差异：截屏保护 | Windows 只挡口令小窗（`WDA_EXCLUDEFROMCAPTURE`），其它窗口照常截；Linux 一律不挡（H2 只在 Windows 成立） | 用户态拿不到系统级防截屏；Windows 的遮挡是"顺手"，不是承诺 |
-| 平台差异：进程内存 dump | Linux 恒 `PR_SET_DUMPABLE=0`（`deny_dump()` 报 `Applied`）；Windows 只能收紧进程对象 DACL（报 `Mitigated`），同用户的管理员 / `SeDebugPrivilege` 仍可 dump | 两个平台各报各的状态，不拿 Windows 的 `Mitigated` 冒充 `Applied`（F2/F5） |
-| 平台差异：文件名 | 只收 UTF-8：Linux 侧非 UTF-8 名字在 FUSE 适配层直接 `EINVAL`，Windows 侧 UTF-16 转过来源头就是合法 Unicode | 名字域两端一致，代价是 Linux 上比 ext4 窄；这是有意的，不扩宽 |
+| The image file itself | Nominal capacity, actual physical footprint (sparse) | Determined by host allocation granularity; no image format can hide it |
+| Superblock plaintext header | Format version, number of used key slots, each slot's KDF parameters | Aids identification and lets `info` report capacity without a passphrase (D3) |
+| Block bitmap | Used-space ratio | Unavoidable |
+| Inode table | Number of used inodes | Same order as "used-space ratio" |
+| Directory blocks | Directory count, approximate entry counts | Leaks per block, not per entry |
+| File names | Length (padded to a multiple of 16 B), whether two names in one directory are equal | SIV preserves length, not "indistinguishability of equal names" |
+| Journal | Nothing | Records are ciphertext blocks |
+| Lease block | Nothing (fixed position) | Leaks no extra host information |
+| Capsule | 8 B recipient fingerprint, approximate size and block count | The fingerprint is the only thing v1 can verify out of band |
+| Platform difference: screenshot protection | Windows protects only the passphrase window (`WDA_EXCLUDEFROMCAPTURE`); other windows are captured normally; Linux protects nothing (H2 holds on Windows only) | User space cannot obtain system-level capture protection; the Windows covering is a convenience, not a promise |
+| Platform difference: process memory dump | Linux always `PR_SET_DUMPABLE=0` (`deny_dump()` reports `Applied`); Windows can only tighten the process object DACL (reports `Mitigated`), and a same-user administrator / `SeDebugPrivilege` can still dump | Each platform reports its own state; Windows' `Mitigated` is never passed off as `Applied` (F2/F5) |
+| Platform difference: file names | UTF-8 only: on Linux non-UTF-8 names get `EINVAL` at the FUSE adapter, while on Windows names come from UTF-16 and are legal Unicode by construction | The name domain is identical on both ends at the cost of being narrower than ext4 on Linux; deliberate, never widened |
 
 ---
 
-## 4. 威胁 → 对策 → 落点 → 验收
+## 4. Threat → countermeasure → landing point → acceptance
 
-"落点"写由哪一层保证，"状态"写现在到哪一步——**设计已定不等于代码已写**。状态列 2026-12-08 按代码与测试复核过一遍（此前多行停留在"阶段 3/4"的旧口径）。
+"Landing point" says which layer guarantees it; "status" says how far things have come — **a settled design is not written code**. The status column was rechecked against code and tests on 2026-12-08 (several rows had been stuck on the old "phase 3/4" wording).
 
-| # | 威胁 | 对策 | 落点 | 状态 |
+| # | Threat | Countermeasure | Landing point | Status |
 |---|---|---|---|---|
-| T1 | 单块篡改 | AEAD tag；AAD 绑 `block_id ‖ class`（**`epoch` 已移出 AAD**，理由见 `crates/qzsfs-crypto/src/block.rs:13`） | `qzsfs-crypto` / SPEC §5 | ✅ 已实现；`qzsfs-core/tests/tamper.rs::tamper_matrix` 覆盖数据/元数据/目录/inode/超级块/journal |
-| T2 | 整目录 / 整块替换 | 块 AAD 绑 `block_id ‖ class`；目录项 AAD 绑 `parent_inode ‖ dir_generation`（`dir.rs::dir_aad`） | SPEC §5 / §7 | ✅ 已实现 + `tamper_matrix` 目录块用例 |
-| T3 | 容量被悄悄改小 | `total_blocks` 进明文头；`validate()` 先挡格式层，AAD 再挡密码学层 | `qzsfs-format` + SPEC §3 | ✅ 头层与 AAD 侧均已完成；`tamper_matrix` 有超块 `total_blocks` 用例 |
-| T4 | 未知版本 / 未定义 feature / 非 0 保留位 | 一律拒绝，不猜测、不宽容读 | `qzsfs-format::validate` | ✅ 已实现 + 单测 |
-| T5 | 文件名与目录结构泄露 | AES-256-SIV + 目录块整体 AEAD | SPEC §7 | ✅ 已实现；`qzsfs-core/tests/no_plaintext.rs` 扫全镜像（文件名/内容/卷标一处不出现） |
-| T6 | 双超级块同页被一次掉电同时毁掉 | D1 选 b：A/B 各占块 0 / 块 1，不同页 | SPEC §3 | ✅ 格式已定；`tamper.rs::single_superblock_tamper_falls_back` 验 A 坏走 B |
-| T7 | 整镜像回滚到旧版本 | 宿主记录文件 + `last_mounted_at` / `mount_count` 单调性（`epoch` 不入 AAD） | SPEC §10（D7） | ⬜ 格式字段已定；`mount_count` / `last_mounted_at` 目前只写 0、没有比对逻辑，宿主记录文件未实现 |
-| T8 | 胶囊翻转 / 截断 / 拼接 / 换头 | XChaCha20-Poly1305；头部与末块 `final` 位进 AAD；长度在对密码学之前先拒 | QZSBOX SPEC | ✅ 已实现；`qzsbox-core/src/capsule.rs::body_bit_flip_fails_auth` + `tests/fuzz_smoke.rs` |
-| T9 | 伪造"带签名"的胶囊 | `capsule_type=2` 硬拒绝（退出码 6），**不得解密后忽略** | ERRORS §1 | ✅ 已实现；`qzsbox-cli/tests/cli.rs::inspect_rejects_signed_capsule_type`（退出码 6） |
-| T10 | 跨机双写导致结构损坏 | 单写者独占 + 5 s 心跳 lease | SPEC §10 / QZSFS §7.4.5 | ⬜ 布局里预留了租约块（`BlockClass::Lease`），holder / 心跳 / 接管未实现；`qzsfs lease` 明确报"未实现"并拒绝 |
-| T11 | 口令残留在磁盘 / 交换 / dump | `zeroize`、禁 core dump、`mlock` / `SeLockMemoryPrivilege` | 各持钥进程 | ◑ `zeroize` 与禁 dump 已落地（`qzsfs-device::deny_dump`，Linux `Applied` / Windows `Mitigated`）；`mlock` / `SeLockMemoryPrivilege` 内存页锁定未实现 |
-| T12 | 口令进入 GUI / IME / WebView | H4 独立 `qzsfs-unlock` + H1 直通输入 + I3 依赖树审查 | UI §3.4 / §6.1 | ✅ `qzsfs-unlock` 独立进程持有口令，GUI 只经管道收结论（`qzsfs-gui/src/handshake.rs`、`state.rs:89`） |
-| T13 | 冒名投递、替换、重放、公钥被换 | **无技术对策**；只能带外核对指纹 / 哈希（人能做的只有这一件事） | QZSBOX §7（见本文 §7） | 设计与文案已落地（阶段 3 完成）；v1 仍不签名，能力边界不变 |
-| T14 | 私钥被盗 | **不防**。没有第二条路 | — | 文档明示即可 |
-| T15 | 不守规矩的并发写在两端行为不同 | 不写适配代码；`info` 与文档标注唯一非等价点 | QZSFS §7.4.4 | 待 M5 实测是否有开关 |
+| T1 | Single-block tampering | AEAD tag; AAD binds `block_id ‖ class` (**`epoch` removed from AAD**, rationale in `crates/qzsfs-crypto/src/block.rs:13`) | `qzsfs-crypto` / SPEC §5 | ✅ Implemented; `qzsfs-core/tests/tamper.rs::tamper_matrix` covers data/metadata/directory/inode/superblock/journal |
+| T2 | Whole-directory / whole-block replacement | Block AAD binds `block_id ‖ class`; directory entries bind `parent_inode ‖ dir_generation` (`dir.rs::dir_aad`) | SPEC §5 / §7 | ✅ Implemented, plus the directory-block case in `tamper_matrix` |
+| T3 | Capacity quietly shrunk | `total_blocks` in the plaintext header; `validate()` blocks at the format layer, AAD at the cryptographic layer | `qzsfs-format` + SPEC §3 | ✅ Both the header and AAD sides done; `tamper_matrix` has a superblock `total_blocks` case |
+| T4 | Unknown version / undefined feature / non-zero reserved bits | Always rejected — no guessing, no lenient reading | `qzsfs-format::validate` | ✅ Implemented + unit tests |
+| T5 | File-name and directory-structure leakage | AES-256-SIV + whole-directory-block AEAD | SPEC §7 | ✅ Implemented; `qzsfs-core/tests/no_plaintext.rs` scans the whole image (no occurrence of names/content/label) |
+| T6 | Both superblocks on one page destroyed by one power loss | D1 option b: A/B occupy blocks 0 / 1, different pages | SPEC §3 | ✅ Format settled; `tamper.rs::single_superblock_tamper_falls_back` verifies A broken → B |
+| T7 | Whole-image rollback to an old version | Host record file + `last_mounted_at` / `mount_count` monotonicity (`epoch` not in AAD) | SPEC §10 (D7) | ⬜ Format fields settled; `mount_count` / `last_mounted_at` are only written as 0 with no comparison logic, and the host record file is unimplemented |
+| T8 | Capsule flip / truncation / splicing / header swap | XChaCha20-Poly1305; header and last-chunk `final` bit in AAD; length rejected before cryptography | QZSBOX SPEC | ✅ Implemented; `qzsbox-core/src/capsule.rs::body_bit_flip_fails_auth` + `tests/fuzz_smoke.rs` |
+| T9 | Forged "signed" capsule | `capsule_type=2` hard rejection (exit code 6), **never decrypt-and-ignore** | ERRORS §1 | ✅ Implemented; `qzsbox-cli/tests/cli.rs::inspect_rejects_signed_capsule_type` (exit code 6) |
+| T10 | Cross-machine double write corrupting structures | Single-writer exclusivity + 5 s heartbeat lease | SPEC §10 / QZSFS §7.4.5 | ⬜ The layout reserves a lease block (`BlockClass::Lease`); holder / heartbeat / takeover unimplemented; `qzsfs lease` explicitly reports "not implemented" and refuses |
+| T11 | Passphrase residue on disk / swap / dump | `zeroize`, core dumps disabled, `mlock` / `SeLockMemoryPrivilege` | Every key-holding process | ◑ `zeroize` and dump suppression landed (`qzsfs-device::deny_dump`, Linux `Applied` / Windows `Mitigated`); `mlock` / `SeLockMemoryPrivilege` page locking unimplemented |
+| T12 | Passphrase entering GUI / IME / WebView | H4 separate `qzsfs-unlock` + H1 direct input + I3 dependency-tree review | UI §3.4 / §6.1 | ✅ `qzsfs-unlock` holds the passphrase in its own process; the GUI only receives the verdict over a pipe (`qzsfs-gui/src/handshake.rs`, `state.rs:89`) |
+| T13 | Impersonation, replacement, replay, public key swapped | **No technical countermeasure**; only out-of-band fingerprint / hash checks (the only thing a human can do) | QZSBOX §7 (see §7 here) | Design and wording landed (phase 3 done); v1 still does not sign, and the capability boundary is unchanged |
+| T14 | Private key theft | **Not protected.** There is no second path | — | Stating it in the documents suffices |
+| T15 | Unruly concurrent writes behaving differently on the two ends | No adapter code written; `info` and documents mark the single non-equivalence | QZSFS §7.4.4 | Pending M5 measurement of whether a switch exists |
 
-T13 / T14 这两行的价值在于：**它们是"不做什么"的证明**。任何一天有人提出"加个签名吧""加个白名单吧"，先回来读这两行。
-
----
-
-## 5. 关键约束（能一票否决的五条）
-
-1. **不自己实现任何密码原语**，常量时间比较走 `subtle`（大纲 纪律 1、QZSFS §5.5）。
-2. **未知即拒绝**：版本、feature 位、保留位、`capsule_type=2`，一律拒绝，没有"宽容读"分支。
-3. **文案不许松口**：`open` 成功只说"内容完整、未被篡改"，不说"来自某人"；能打开 ≠ 来源可信（ERRORS §4）。
-4. **密钥不进不可控进程**：GUI、IME、WebView 渲染进程、崩溃上报器，一个都不行（UI I1–I3）。
-5. **破坏性动作不给单次点击路径**：`destroy`、`lease break` 必须打印证据 + 键入确认串。
+The value of the T13 / T14 rows: **they are proof of what we do not do**. Any day someone proposes "let's add a signature" or "let's add an allowlist", they should come back and read these two rows.
 
 ---
 
-## 6. v1 的已知缺口（写在这里，不进附录）
+## 5. Key constraints (five that can veto anything)
 
-1. **QZSBOX 无签名**：冒名投递、通道替换、旧文件重放、公钥被换、事后否认，五个场景全部不防（§7）。
-2. **QZSFS 抗回滚只在本机**：删掉 `%LOCALAPPDATA%\qzsfs\<uuid>.json` 或换台机器就绕过，不提供跨机 / 硬件级保证。
-3. **无侧信道防护**：功耗、缓存计时、访问模式一律不防。
-4. **截图与 dump 的保护在两端不对等**：Windows 上的截图保护只覆盖口令小窗（`WDA_EXCLUDEFROMCAPTURE`）；Linux 完全无截图保护。进程 dump 上，Linux 是硬关（`PR_SET_DUMPABLE=0`，`qzsfs-device` 报 `Applied`），Windows 只是收紧进程对象 DACL（报 `Mitigated`，同用户管理员仍可 dump）。**两份状态分开报，不许合并成"已加固"**（UI H2 / H3，`qzsfs doctor` 的 `[加固]` 段）。
-5. **字节锁是唯一非等价点**：Windows 内核拒绝违规并发写，Linux 放行（QZSFS §7.4.4）。
-6. **实现远落后于设计**：§4 的 15 条里只有 T3 / T4 有代码；其余全是"格式已定、代码未写"。当前最大的真实风险不是设计缺口，是**进度**。
+1. **No cryptographic primitive implemented in-house**; constant-time comparison through `subtle` (Outline discipline 1, QZSFS §5.5).
+2. **Unknown means rejected**: version, feature bits, reserved bits, `capsule_type=2` — all rejected, with no "lenient read" branch.
+3. **Wording must never loosen**: a successful `open` says only "content intact, untampered", never "from someone"; being openable ≠ a trustworthy origin (ERRORS §4).
+4. **Keys never enter an uncontrollable process**: GUI, IME, WebView renderer, crash reporter — none of them (UI I1–I3).
+5. **Destructive actions get no single-click path**: `destroy` and `lease break` must print evidence and require typing a confirmation string.
 
 ---
 
-> 以下 §7 是 `QZSBOX-方案设计.md` §7 的全文搬入——QZSBOX §11 的 M0 要求是"威胁模型含第 7 节全文"。两份必须逐字一致；不一致即文档缺陷，就地修，不许各说一套。
+## 6. Known gaps in v1 (written here, not in an appendix)
 
-## 7. 来源认证：v1 不做签名，以及这意味着什么
+1. **QZSBOX has no signatures**: impersonation, channel replacement, replay of old files, swapped public keys, and later repudiation — all five scenarios are unprotected (§7).
+2. **QZSFS rollback resistance is local only**: deleting `%LOCALAPPDATA%\qzsfs\<uuid>.json` or changing machines bypasses it; no cross-machine or hardware-level guarantee is offered.
+3. **No side-channel protection**: power, cache timing, and access patterns are all unprotected.
+4. **Screenshot and dump protection is not equivalent across the two ends**: on Windows screenshot protection covers only the passphrase window (`WDA_EXCLUDEFROMCAPTURE`); Linux has none at all. For process dumps, Linux is hard-off (`PR_SET_DUMPABLE=0`, `qzsfs-device` reports `Applied`) while Windows only tightens the process object DACL (reports `Mitigated`; a same-user administrator can still dump). **The two states are reported separately and must never be merged into "hardened"** (UI H2 / H3, the `[hardening]` section of `qzsfs doctor`).
+5. **The byte lock is the only non-equivalence**: the Windows kernel rejects unruly concurrent writes while Linux allows them (QZSFS §7.4.4).
+6. **Implementation lags far behind design**: of the 15 items in §4 only T3 / T4 have code; the rest are "format settled, code not written". The biggest real risk today is not a design gap but **progress**.
 
-> 这一节是本版最重要的一节。第 0 节和威胁模型里说"v1 不保证是谁发的"，这里把它拆成具体场景、具体后果、具体对策和具体红线。**建议在第一次使用前通读。**
+---
+
+> The following §7 is the full text of `QZSBOX-DESIGN.md` §7 — QZSBOX §11's M0 requirement is "the threat model contains all of section 7". The two must be word-for-word identical; any divergence is a document defect, fixed in place, never two competing stories.
+
+## 7. Origin authentication: v1 does not sign, and what that means
+
+> This is the most important section of this version. Section 0 and the threat model say "v1 does not guarantee who sent it"; here it is broken down into concrete scenarios, concrete consequences, concrete countermeasures, and concrete red lines. **Reading it end to end before first use is recommended.**
 >
-> 一句话：**v1 保的是"别人看不见"，不是"他在说话"。**
+> One sentence: **v1 protects "others cannot see it", not "he really said it".**
 
-### 7.1 v1 的真实安全边界
+### 7.1 The real security boundary of v1
 
-| v1 能保证 | v1 完全不能保证 |
+| What v1 guarantees | What v1 absolutely cannot guarantee |
 |---|---|
-| 传输/存储途中的旁观者、网盘、U 盘、被偷的笔记本拿不到明文 | 这份文件是谁发的 |
-| 内容被改一个 bit、被截断、被拼接，打开就失败 | 你收到的和对方发出的，是不是同一个文件 |
-| 原始文件名、路径、精确时间、内容不外泄 | 这是不是最新版本 |
-| 发送方不需要任何密钥、账号、安装（除工具本身） | 事后能不能举证"他确实发过" |
-| 公钥本身公开不构成风险 | 你手上的公钥有没有被中间人换过（除非核过指纹） |
+| Observers on the channel, cloud storage, USB sticks, stolen laptops get no plaintext | Who sent this file |
+| One bit changed, truncation, splicing → open fails | That what you received is the same file the other side sent |
+| Original file name, path, exact time, and content do not leak | That this is the latest version |
+| The sender needs no key, account, or install (beyond the tool itself) | That it can later be proven "he really sent it" |
+| The public key being public is not itself a risk | That the public key in your hands was not swapped by a man in the middle (unless you verified the fingerprint) |
 
-熟悉 QZSFS 的读者会注意到：这跟"给一个压缩包加密码"的能力边界几乎一样，唯一多出来的是**不需要把密码传过去**——而这正是本项目的全部价值，也正好是它的全部局限：**省掉的"传密码"这一环，换来的是"没有共同秘密可对齐"。**
+Readers familiar with QZSFS will notice: this is almost exactly the capability boundary of "password-protecting a zip", except for one addition — **no need to transmit the password** — and that is the project's entire value and exactly its entire limitation: **what is saved (transmitting a password) is bought at the price of "no shared secret to align on".**
 
-### 7.2 六个具体攻击场景
+### 7.2 Six concrete attack scenarios
 
-| # | 攻击 | 怎么发生 | 后果 | v1 能检出吗 | v1 的缓解手段 |
+| # | Attack | How it happens | Consequence | Detectable by v1? | v1 mitigation |
 |---|---|---|---|---|---|
-| 1 | **冒名投递** | 你的公钥是公开的。攻击者用它封一份"合同.pdf"发给你（走微信、邮件、群里都行） | 你打开的是攻击者的内容，且你以为是他发的；若内容是 .exe 或带宏文档，直接中招 | **否** | 只从核实过的渠道收；收到后带外问一句"你发了啥、多大" |
-| 2 | **通道中间人替换** | 拦截原胶囊，换成用**你的**公钥封的另一份（他不需要能解密，只需要能加密） | 内容和文件名都被换，你完全看不出来 | **否** | 带外核对 `.bin` 的大小或 SHA-256（**这一步不需要签名就能做**） |
-| 3 | **旧文件重放** | 把三个月前的胶囊当新版重发（他有副本） | 用过期数据做决策：旧合同、旧报价、旧配置 | **否** | 文件名/内容自带版本号与日期；带外确认 |
-| 4 | **公钥被换（分发环节）** | 你把公钥发给对方时被中间人换成他自己的 | **"只有我能开"直接失效**——对方用他的公钥加密，他也能读 | **否** | **必须带外核对 16 位指纹**。这是唯一解，v1 也不例外 |
-| 5 | **收件人关联** | 明文 `recipient_tag` 暴露"这份是发给谁的" | 社交关系图泄露：谁在给谁传东西 | **否（设计取舍）** | 高敏感场景另起一个身份；不要长期用同一 tag 收敏感件 |
-| 6 | **事后否认** | 对方说"我没发过这份" | 无法举证 | **否** | 无解。只能靠流程留痕（邮件正文、聊天记录、带外确认） |
+| 1 | **Impersonated delivery** | Your public key is public. An attacker seals a "contract.pdf" with it and sends it to you (WeChat, email, a group chat — anywhere) | You open the attacker's content believing it came from him; if it is an .exe or a macro document, you are compromised immediately | **No** | Only accept from verified channels; after receiving, ask out of band "what did you send, how big" |
+| 2 | **Man-in-the-middle replacement on the channel** | Intercept the original capsule and replace it with another sealed under **your** public key (he needs no ability to decrypt, only to encrypt) | Both content and file name are swapped and you cannot tell | **No** | Verify the `.bin` size or SHA-256 out of band (**this needs no signature at all**) |
+| 3 | **Old file replayed** | Resend a capsule from three months ago as if new (he has a copy) | Decisions made on stale data: old contracts, old quotes, old configurations | **No** | Put version numbers and dates in the name/content; confirm out of band |
+| 4 | **Public key swapped (distribution)** | While you send your public key, a man in the middle swaps in his own | **"Only I can open it" collapses** — the other side encrypts to his key and he can read it too | **No** | **Verifying the 16-digit fingerprint out of band is mandatory.** The only solution, v1 included |
+| 5 | **Recipient correlation** | The plaintext `recipient_tag` exposes "this is for whom" | The social graph leaks: who sends what to whom | **No (design trade-off)** | Use a separate identity for highly sensitive contexts; do not receive sensitive material under one tag long-term |
+| 6 | **Later repudiation** | The other side says "I never sent this" | Nothing can be proven | **No** | Unsolvable. Only process traces help (email bodies, chat logs, out-of-band confirmation) |
 
-场景 1 和 2 的区别值得记住：**1 是"谁都能冒充他给你发"，2 是"你确实收到了他的东西，但被人换掉了"。** 前者靠"渠道 + 带外问一句"降低，后者靠"带外核对哈希"降低。两者都不需要签名，但都需要你**多动一次手**——v1 的安全成本全部压在这"一次"上。
+The difference between scenarios 1 and 2 is worth remembering: **1 is "anyone can impersonate him and send to you"; 2 is "you did receive his material, but it was swapped".** The former is mitigated by "channel + one out-of-band question", the latter by "out-of-band hash verification". Neither needs a signature, but both require **one extra manual step** — v1's entire security cost is concentrated in that one step.
 
-### 7.3 三条不能踩的线
+### 7.3 Three lines never to cross
 
-1. **绝不"忽略签名照常解密"。** v1 读到 `capsule_type=2` 必须硬拒绝（码 6）。一旦实现成"签名不重要，跳过它解密"，那么 v2 上线之前的所有伪造都能无声通过——比根本不支持签名危险得多。
-2. **绝不把 `open` 成功说成"来源可信"。** CLI 只输出"认证通过：内容完整未篡改"。文案一旦松口，用户就会把"能打开"当成"是本人发的"。
-3. **绝不因为"是熟人"就省掉指纹核对。** 微信好友不是熟人，账号可被盗、手机可丢。**熟人 = 指纹核对过 + 通道可控 + 可重传**，三条缺一条就不叫熟人。
+1. **Never "ignore the signature and decrypt anyway".** On reading `capsule_type=2`, v1 must hard-reject (code 6). Implement it as "signatures do not matter, skip and decrypt" and every forgery before v2 ships passes silently — far more dangerous than not supporting signatures at all.
+2. **Never describe a successful `open` as "trustworthy origin".** The CLI outputs only "Authentication passed: content intact, untampered". Once the wording loosens, users will treat "it opens" as "he sent it".
+3. **Never skip fingerprint verification because "he is an acquaintance".** A WeChat friend is not an acquaintance; accounts get stolen and phones get lost. **Acquaintance = fingerprint verified + channel controlled + can resend**; missing any one disqualifies.
 
-### 7.4 指纹核对（v1 唯一的安全动作）
+### 7.4 Fingerprint verification (v1's only security action)
 
-- **签名管"发的方向"**（这份是不是他签的）；**指纹管"收的方向"**（这串公钥到底是不是他的）。v1 只有后者。
-- 公钥若在分发环节被换掉（场景 4），对方会用攻击者的公钥加密，攻击者也能读——"只有我能开"从一开始就不成立。因此 `pub inspect` + 电话念 16 位指纹这个动作**必须做**，它是 v1 里唯一能实质提升安全性的操作。
+- **Signatures govern the sending direction** (did he sign this); **fingerprints govern the receiving direction** (is this string of public key really his). v1 has only the latter.
+- If the public key is swapped during distribution (scenario 4), the other side will encrypt to the attacker's key and the attacker can read it too — "only I can open it" was never true. So `pub inspect` plus reading the 16-digit fingerprint over the phone **must be done**; it is the only operation in v1 that materially improves security.
 
-核对的具体做法（30 秒）：
+The concrete verification (30 seconds):
 
 ```
-发送方：qzsbox export-pub alice > alice.pub
-        qzsbox pub inspect alice.pub        # 打印 19A4 32B0 40EB 3324
-接收方：(电话) 你念一遍指纹 → 对比，逐位一致才用这个 .pub
+sender:   qzsbox export-pub alice > alice.pub
+          qzsbox pub inspect alice.pub        # prints 19A4 32B0 40EB 3324
+receiver: (by phone) read the fingerprint aloud → compare; use the .pub only if every digit matches
 ```
 
-### 7.5 红线：出现任一条，停用 v1，等签名（或改用人工交付）
+### 7.5 Red lines: if any applies, stop using v1 and wait for signatures (or deliver by hand)
 
-| 红线 | 为什么 |
+| Red line | Why |
 |---|---|
-| 涉及金额、合同、报价、法律效力 | 场景 1/2/3 的后果不可承受，无法举证 |
-| 对方身份没当面或电话核实过（含"微信上聊了很久的朋友"） | 账号可被盗；身份未经核实，"熟人"二字不成立 |
-| 通道不完全可控（公共群、邮件转发链、第三方网盘分享链接、代收转发） | 场景 2 概率显著上升 |
-| 需要事后举证"这份是谁什么时候给的" | v1 零举证能力 |
-| 接收后会执行的文件（.exe/.msi/.bat）或带宏文档 | 场景 1 的载荷，打开即中招 |
-| 一次性、没有第二次机会的交付（投标、公证、密钥移交） | 出错无法回滚 |
+| Money, contracts, quotes, legal effect | The consequences of scenarios 1/2/3 are unbearable and unprovable |
+| The other side's identity was never verified in person or by phone (including "a friend I've chatted with on WeChat for ages") | Accounts get stolen; without identity verification, "acquaintance" does not hold |
+| The channel is not fully controlled (public groups, email forwarding chains, third-party share links, relayed delivery) | Scenario 2 becomes significantly more likely |
+| You need to prove later "who gave me this and when" | v1 has zero evidential capability |
+| Files that will be executed after receipt (.exe/.msi/.bat) or macro documents | The payload of scenario 1; opening is compromise |
+| One-shot deliveries with no second chance (bids, notarization, key handover) | Errors cannot be rolled back |
 
-反过来，**v1 适合**：自己两台机器之间传文件；已核过指纹的熟人之间的非敏感资料（照片、素材、草稿、日志）；内容丢了重传一次即可的场景；或者——把 QZSFS 镜像封好了发给对方（镜像自己还有一层口令，双层保险）。
+Conversely, **v1 is suitable for**: transferring files between your own two machines; non-sensitive material between acquaintances whose fingerprints are verified (photos, assets, drafts, logs); cases where losing the content just means resending; or — sealing a QZSFS image and sending it over (the image has its own passphrase layer, giving two layers of protection).
 
-### 7.6 v2 签名系统（设计已冻结，v1 不实现）
+### 7.6 The v2 signature system (design frozen, not implemented in v1)
 
-放这里是为了让"格式现在就留对"，以及让评审能判断 v1 的缺口将来能不能补上。
+It is here so that "the format reserves the right bits now" and so reviewers can judge whether v1's gaps can be closed later.
 
-**结论摘要**：一个身份两把密钥；签在密文外层，只放 8 B `signer_tag`；纯 Ed25519 签 BLAKE3 摘要；n 个签名全部有效才算有效。
+**Summary**: one identity, two keys; signing sits outside the ciphertext and carries only an 8 B `signer_tag`; pure Ed25519 over a BLAKE3 digest; all n signatures must be valid for the capsule to be valid.
 
-| 项 | 决定 | 理由 |
+| Item | Decision | Rationale |
 |---|---|---|
-| 密钥分开 | `enc`(X25519) + `sign`(Ed25519) 两把独立 | Montgomery 与 Edwards 虽同构可转，但转换偏差会让"签名侧的瑕疵污染解密侧"，测试里极难发现 |
-| 签名位置 | **encrypt-then-sign**，签在密文外层 | 先签后加密会让接收方"解密完才知道来源不可信"，浪费且无法做白名单前置判断 |
-| trailer 内容 | 只放 `signer_tag`(8 B)，**不放 `signer_pub`** | 放公钥等于向任何人宣布"张三发给李四"，泄露社交关系图；公钥只从 keyring 取 |
-| 签名算法 | 纯 Ed25519 签 32 B BLAKE3 摘要，**不用 Ed25519ph** | ph 的 `dom2`/context 各库处理不一，JS 复刻会卡；签摘要则任何语言的 Ed25519 + BLAKE3 都能验 |
-| 覆盖范围 | `BLAKE3("qzsbox-sig-v1" ‖ header ‖ slots ‖ meta_ct ‖ body ‖ sig_set)` | 头部字段全在内，"改 type=1 跳过验签"被物理堵死 |
-| `sig_set` 进 digest | `sig_set = count ‖ sort(signer_tag…)` | 删一个签名者或塞一个假的，会让全体签名同时失效；少了这条，多签等于"删掉最严的那个" |
-| 多签语义 | n 个全部有效才算有效，**不做 M-of-N** | 阈值签名有"部分签名能否公开""聚合顺序""名额未齐算不算完整"三类陷阱，出错代价是"以为 2 人签了其实 1 人" |
-| 信任锚 | `pub/`（登记）与 `trusted/`（已核对）两区 | `pub verify` 要求手敲 16 位指纹，程序不替人判断 |
-| 吊销 | 本地 `pub revoke`，仅"以后拒收" | 无可信时间源 ⇒ 无法表达"某时刻前仍有效"；已收到的无法追溯 |
+| Separate keys | `enc` (X25519) + `sign` (Ed25519), two independent keys | Montgomery and Edwards are isomorphic and convertible, but conversion bias lets "flaws on the signing side contaminate the decryption side", which is extremely hard to catch in tests |
+| Signature position | **encrypt-then-sign**, signing the outer ciphertext | Sign-then-encrypt makes the recipient learn "the origin is untrustworthy" only after decrypting: wasteful and impossible for allowlist pre-checks |
+| Trailer content | Only `signer_tag` (8 B), **never `signer_pub`** | Putting the public key in announces "Zhang sent this to Li" to anyone, leaking the social graph; keys come only from the keyring |
+| Signature algorithm | Pure Ed25519 over a 32 B BLAKE3 digest, **not Ed25519ph** | `dom2`/context handling for ph differs between libraries and blocks JS reimplementations; digest signing is verifiable by Ed25519 + BLAKE3 in any language |
+| Coverage | `BLAKE3("qzsbox-sig-v1" ‖ header ‖ slots ‖ meta_ct ‖ body ‖ sig_set)` | All header fields are inside, so "change type=1 to skip verification" is physically blocked |
+| `sig_set` in the digest | `sig_set = count ‖ sort(signer_tag…)` | Deleting a signer or inserting a fake invalidates all signatures at once; without it, multi-signature equals "delete the strictest one" |
+| Multi-signature semantics | All n must be valid; **no M-of-N** | Threshold signatures carry three traps — whether partial signatures may be published, aggregation order, whether incomplete quorums count — and the cost of error is "believing 2 people signed when 1 did" |
+| Trust anchors | Two areas: `pub/` (registered) and `trusted/` (verified) | `pub verify` requires typing the 16-digit fingerprint; the program never judges for the human |
+| Revocation | Local `pub revoke`, "refuse from now on" only | With no trusted time source, "valid until some moment" cannot be expressed; already-received items cannot be retroactively handled |
 
-`identity_tag = BLAKE3("qzsbox-id-v1" ‖ enc_pub ‖ sign_pub)[0..8]`，槽的 `recipient_tag` 与 trailer 的 `signer_tag` 都是它（一个身份一个指纹）。
+`identity_tag = BLAKE3("qzsbox-id-v1" ‖ enc_pub ‖ sign_pub)[0..8]`, and both the slot's `recipient_tag` and the trailer's `signer_tag` are this value (one identity, one fingerprint).
 
-**v1 读到 type=2 一律拒绝**（7.3 第 1 条）。
+**v1 rejects anything of type=2** (7.3 item 1).
 
-### 7.7 v1 一并生成两把密钥
+### 7.7 v1 generates both keys
 
-`identity_tag` 的定义绑了 `enc_pub` **和** `sign_pub` 两把。若 v1 只生成 `enc`，v2 加签名时 tag 定义就要改——已核对过的指纹全部作废，每个熟人都得重新核一遍，而指纹核对恰恰最依赖"人与人之间那一次沟通"。
+The definition of `identity_tag` binds **both** `enc_pub` and `sign_pub`. If v1 generated only `enc`, adding signatures in v2 would change the tag definition — every verified fingerprint would be void and every acquaintance would have to re-verify, while fingerprint verification depends precisely on "that one human-to-human conversation".
 
-- 代价：多一行 69 字符的文本、私钥文件多 64 字节。
-- 第二行在 v1 是"已生成、未启用"，`key list` 如实标注 `sign: unused (v1)`。
+- Cost: one extra 69-character line of text, 64 extra bytes in the private key file.
+- In v1 the second line is "generated, not enabled", and `key list` honestly reports `sign: unused (v1)`.
 
-### 7.8 给熟人的一段话（可直接复制粘贴）
+### 7.8 A paragraph for acquaintances (ready to copy and paste)
 
-> 这个 `.bin` 我用自己的私钥对应的公钥加过密，路上和网盘里别人打不开，只有我能解。
-> 但它**只能证明内容没被改坏，不能证明是我发的**——任何人拿到我的公钥都能给你发一个看起来一样的东西。
-> 所以：涉及钱、合同、要执行的程序，别只看文件，先给我打个电话，对一下文件大小或 SHA-256。
-> 如果你要给我发东西，用我给你的 `alice.pub`（两行都要），并且在电话里跟我核一下指纹 `19A4 32B0 40EB 3324`。
+> This `.bin` was encrypted with the public key matching my private key; nobody on the way or on cloud storage can open it, only I can.
+> But it **only proves the content was not damaged, not that I sent it** — anyone with my public key can send you something that looks the same.
+> So for money, contracts, or programs you will run: don't trust the file alone; call me and check the file size or SHA-256.
+> If you want to send me something, use the `alice.pub` I gave you (both lines), and verify the fingerprint `19A4 32B0 40EB 3324` with me by phone.
 
 ---
 
-## 8. 与既有文档的关系
+## 8. Relationship to existing documents
 
-| 本文 | 来自 | 关系 |
+| This document | Comes from | Relationship |
 |---|---|---|
-| §0 / §1 | 大纲 §2.1–§2.2、§3；QZSFS §2.3；QZSBOX §2.3 | 把三处"防谁"合并成一张攻击者表，不改判 |
-| §2.1 | QZSFS §2.3、§5.5；大纲 §3 | 原文照搬四栏，补 `epoch` 与本机记录的边界 |
-| §2.2 | QZSBOX §2.3、§7.1 | 原文照搬四栏 |
-| §2.3 | 大纲 §3（向量与自检）、§2.2 第三行 | 第一次成账：向量能证"实现符合规范"，证不了"规范正确" |
-| §2.4 | UI §1.1（I1–I6）、§6.1（H1–H4） | GUI 第一次进威胁模型：只记"不许扩大边界" |
-| §3 | 大纲 §2.2；QZSFS §5.3 | 两处泄露面合并；QZSFS §5.3 是唯一权威 |
-| §4 | QZSFS §5.4、§7.4.4、§7.4.5；QZSBOX §12；SPEC §3 / §5 / §10；ERRORS §1 | 新增的只有"落点 + 状态"两列，威胁本身没有新增 |
-| §7 | QZSBOX §7 全文 | 搬入以满足 QZSBOX §11 的 M0 要求；两份必须逐字一致 |
-| §5 / §6 | 大纲 纪律 1–6；QZSFS §2.3 / §7.4.4；UI §6.1 | 约束汇总；缺口是"已知的不知道" |
+| §0 / §1 | Outline §2.1–§2.2, §3; QZSFS §2.3; QZSBOX §2.3 | The three "protects against" lists merged into one attacker table, no judgment changed |
+| §2.1 | QZSFS §2.3, §5.5; Outline §3 | Four columns copied verbatim; adds the `epoch` and local-record boundary |
+| §2.2 | QZSBOX §2.3, §7.1 | Four columns copied verbatim |
+| §2.3 | Outline §3 (vectors and self-checks), §2.2 row 3 | First time as a ledger: vectors can prove "the implementation matches the spec", not "the spec is right" |
+| §2.4 | UI §1.1 (I1–I6), §6.1 (H1–H4) | The GUI enters the threat model for the first time: records only "must not widen the boundary" |
+| §3 | Outline §2.2; QZSFS §5.3 | Two leak surfaces merged; QZSFS §5.3 is the sole authority |
+| §4 | QZSFS §5.4, §7.4.4, §7.4.5; QZSBOX §12; SPEC §3 / §5 / §10; ERRORS §1 | Only the "landing point + status" columns are new; no threat is added |
+| §7 | QZSBOX §7, full text | Included to satisfy QZSBOX §11's M0 requirement; the two must be word-for-word identical |
+| §5 / §6 | Outline disciplines 1–6; QZSFS §2.3 / §7.4.4; UI §6.1 | Constraint summary; gaps are "known unknowns" |
 
-**本文不覆盖**：具体算法与参数（SPEC §1–§8）、错误码与文案（ERRORS）、性能代价（QZSFS §8.3）、平台差异清单（QZSFS §7）。威胁模型只回答"防不防"，不回答"怎么防得漂亮"。
+**Not covered**: concrete algorithms and parameters (SPEC §1–§8), error codes and messages (ERRORS), performance costs (QZSFS §8.3), the platform-difference list (QZSFS §7). A threat model answers "whether", not "how elegantly".
 
-**维护规则**：本文与来源冲突时，以来源为准并在此记一条；新增威胁必须先落来源文档的相应小节，再回填到 §4——不允许只在本文里"顺便提一句"。
+**Maintenance rule**: where this document conflicts with a source, the source wins and a note is recorded here; a new threat must first land in the corresponding section of the source document and then be backfilled into §4 — never "mentioned in passing" only here.

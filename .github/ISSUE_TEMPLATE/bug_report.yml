@@ -1,0 +1,85 @@
+name: Bug report
+description: Something behaves differently from the documentation
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: the README lists features that are **intentionally not implemented** (`rekey`, `lease break`,
+        `fsck -y`, rollback detection, cross-host leases, memory locking). Those are not bugs.
+
+        If this looks like a security problem, stop — see [SECURITY.md](../blob/main/SECURITY.md) and report it privately.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The actual behaviour, with the exact command and output. Paste text, not screenshots of text.
+      placeholder: |
+        $ qzsfs put vault.bin big.bin /big.bin
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If a document says otherwise, name the file and section (e.g. `docs/SPEC.md` §7.3).
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `qzsfs version` (or the commit hash / tag you built from).
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux (FUSE3)
+        - Windows (WinFsp)
+        - Other / build issue only
+    validations:
+      required: true
+
+  - type: input
+    id: volume
+    attributes:
+      label: Volume size and history
+      description: Size passed to `create`, and whether the volume was created by this version or an older one.
+      placeholder: 8 GiB, created with 0.1.0
+    validations:
+      required: false
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Numbered steps from an empty directory. If it needs a specific volume, say which commands produce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / fsck output
+      description: |
+        `qzsfs fsck <volume>` and `qzsfs doctor` output if the volume is involved. Strip passphrases and real file names.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I removed passphrases, keys, and private data from everything pasted above.
+          required: true
+        - label: This is not a security issue (those go through the private channel in SECURITY.md).
+          required: true

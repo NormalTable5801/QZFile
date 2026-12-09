@@ -30,6 +30,15 @@ for ($i = 1; $i -le $Iters; $i++) {
     Remove-Item $img, $out -ErrorAction SilentlyContinue
     & $mkfs --size 64MiB --out $img | Out-Null
 
+    # 事务粒度按卷的 journal 容量算（core::write::txn_blocks）：frames - 16，夹在 1..=384。
+    # 64 MiB 卷 256 帧 → 240 块；不能再把 128 块那个上限常量当粒度。
+    $info = & $cli info --porcelain $img 2>$null
+    $framesLine = $info | Where-Object { $_ -like "journal_frames=*" } | Select-Object -First 1
+    if (-not $framesLine) { throw "读不到 journal_frames（qzsfs info --porcelain）" }
+    $frames = [uint64]($framesLine -replace "^journal_frames=", "")
+    $txb = [uint64][Math]::Max(1, [Math]::Min(384, [int64]$frames - 16))
+    $txbBytes = $txb * 4096
+
     $p = Start-Process -FilePath $cli -ArgumentList @("put", $img, "/big.bin", $src) -PassThru -WindowStyle Hidden
     Start-Sleep -Milliseconds (Get-Random -Minimum 20 -Maximum 300)
     if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
@@ -49,8 +58,11 @@ for ($i = 1; $i -le $Iters; $i++) {
     $cat = Start-Process -FilePath $cli -ArgumentList @("cat", $img, "/big.bin") -PassThru -NoNewWindow -Wait -RedirectStandardOutput $out
     if ($cat.ExitCode -ne 0) { Write-Host "第 $i 次：cat 失败"; $fail++; break }
     $n = (Get-Item $out).Length
-    if ($n -gt $bytes.Length -or ($n % 524288) -ne 0) {
-        Write-Host "第 $i 次：读回 $n 字节，长度不合法"
+    # 合法边界两类：整事务（$txb 块）；或 put 的 4 MiB 调用末尾的余数（4 MiB 切不整时）。
+    $step = 4194304
+    $aligned = (($n % $txbBytes) -eq 0) -or ((($n % $step) % $txbBytes) -eq 0) -or ($n -eq $bytes.Length)
+    if ($n -gt $bytes.Length -or ($n % 4096) -ne 0 -or -not $aligned) {
+        Write-Host "第 $i 次：读回 $n 字节，落在整事务（$txb 块 = $txbBytes 字节）边界之外"
         $fail++; break
     }
     $content = [IO.File]::ReadAllBytes($out)

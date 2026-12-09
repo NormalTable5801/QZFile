@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs`：`create` 只写空卷；`info` 不带口令也能跑；`ls` / `cat` / `stat` /
 //! `fsck` / `put` 要解锁。
 //!
@@ -10,7 +13,7 @@
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 use std::fs::File;
 use std::io::Write;
@@ -998,6 +1001,10 @@ fn info(image: &Path, pass: Option<&[u8]>, porcelain: bool) -> Result<(), u8> {
             },
         ));
         kv.push(("write_ops", vol.body.write_ops.to_string()));
+        // 事务粒度由 journal 容量决定（`txn_blocks()`），脚本要按它判"已提交部分"的边界，
+        // 不能再把 128 块那个上限常量当粒度硬编码。
+        kv.push(("journal_frames", vol.body.journal_frames.to_string()));
+        kv.push(("journal_blocks", vol.body.journal_blocks.to_string()));
 
         if porcelain {
             for (k, v) in &kv {

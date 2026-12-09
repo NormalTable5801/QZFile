@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `fsck -n`：只读一致性扫描。不改一个字节，只判定"这卷能不能信"。
 //!
 //! 判据（任何一条成立即记一项问题）：

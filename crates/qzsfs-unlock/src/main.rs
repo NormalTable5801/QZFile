@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `qzsfs-unlock`：**只做一件事**——把用户敲的口令写进继承来的管道，然后退出。
 //!
-//! 为什么它必须是一个独立的最小二进制（docs/UI-技术选型评估.md §3.4）：
+//! 为什么它必须是一个独立的最小二进制（docs/UI-ASSESSMENT.md §3.4）：
 //! 长驻 GUI 有 200+ 依赖、GPU 驱动、文件对话框，任何一块都可能把口令留在内存里。
 //! 让口令只经过这个进程，就把"口令是否残留在 GUI 里"从概率问题变成结构问题：
 //! GUI 只持有 fd 编号，从头到尾没向管道写过一次字节。
@@ -16,7 +19,7 @@
 
 // 平台范围：Windows / Linux。第三种目标在这里红，而不是走 Windows 分支的语义。
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/双系统开发.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 use std::io::{Read, Write};
 

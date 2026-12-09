@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! XChaCha20-Poly1305：包文件密钥、正文分块、元数据三处的加解密。
 //!
 //! nonce 与 AAD 的构造方式全部来自 docs/QZSBOX-SPEC.md §8：

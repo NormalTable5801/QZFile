@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! `mini-mkfs` 命令行：`mini-mkfs --size 8GiB --out /path/img [--seed hex] [--label 文本]`。
 //!
 //! 只打印摘要与整镜像 BLAKE3，不提供任何"改卷"动作——它是生成器，不是工具。

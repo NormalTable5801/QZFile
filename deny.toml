@@ -16,12 +16,13 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.9
-# workspace 内的 crate 全部 publish = false（Cargo.toml），不对外分发，
-# 因此不参与许可白名单校验——对外发布的是格式 SPEC 与测试向量，不是 crate。
+# workspace 内的 crate 全部 publish = false（Cargo.toml）：它们不单独发布到 crates.io，
+# 与仓库同许可（GPL-3.0-or-later），因此不参与逐 crate 的许可白名单校验。
+# 第三方依赖仍全部受白名单约束；跨许可的组合关系见 THIRD-PARTY-NOTICES.md。
 private = { ignore = true }
 # 白名单只增不改：新增一条许可必须走一次 review。
 # 注意 WinFsp 本身是 GPLv3 + FLOSS 例外（动态链接、随包分发），
-# 它不是 crate 依赖，因此不出现在这里，见 docs/依赖与环境清单.md §4。
+# 它不是 crate 依赖，因此不出现在这里，见 docs/DEPENDENCIES.md §4。
 allow = [
   "MIT",
   "Apache-2.0",
@@ -56,11 +57,11 @@ wildcards = "deny"
 #   - 调用链是"core → winfsp crate（GPL-3.0，静态链入）→ 运行时 delay-load
 #     WinFsp DLL"，与 WinFsp 本体是间接、动态的关系（本体 GPLv3 + FLOSS 例外），
 #     但间接调用不改变这个 crate 的传染性；
-#   - **已定（2026-12-06）：本项目仅个人学习与自用，不对外分发、不公开、不发布
-#     任何二进制**，所以这条例外长期接受，不需要换 crate、不需要自写 FFI；
-#     不存在"闭源分发"路径，也就没有触发传染的场景；
-#     将来若开源，GPL-3.0 本就兼容（补 LICENSE 与第三方声明即可）。
-#     在此之前唯一要守的是：不发二进制、不上架、不随包分发。
+#   - **已定（2026-12-09，开源）：本项目整体以 GPL-3.0-or-later 发布**，因此这条
+#     例外长期成立：仓库源码是 or-later，而分发出去的 Windows 二进制作为一个组合
+#     作品落在 GPL-3.0（v3，因为这两个 crate 是 v3-only），分发时按 §6 提供对应
+#     源码即可；不需要换 crate，也不需要自写 FFI；
+#   - Linux/Arch 产物不链接这两个 crate，不受影响。
 [[licenses.exceptions]]
 name = "winfsp"
 allow = ["GPL-3.0"]

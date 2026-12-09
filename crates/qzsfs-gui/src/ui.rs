@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! egui 外壳：只画状态、只发意图（UI §3.3）。
 //!
 //! 这一层刻意很薄：所有规则在 `state` / `qzsfs-core`，这里只做三件事——

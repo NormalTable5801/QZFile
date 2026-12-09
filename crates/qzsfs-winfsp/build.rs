@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 fn main() {
     // WinFsp 只支持 delayload：链接期不要求 DLL 在场，运行时才解析。
     #[cfg(windows)]

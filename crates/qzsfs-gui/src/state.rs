@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! GUI 的状态机：卷列表、建卷表单、解锁、体检。
 //!
 //! 这一层**不依赖 egui**，所以能在没有显示器的机器上跑测试。UI 只做三件事：

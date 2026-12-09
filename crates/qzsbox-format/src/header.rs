@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! Header（64 B）与 Slot（112 B）的明文部分（QZSBOX-SPEC §3 / §4）
 //!
 //! 只处理"解任何东西之前"必须读到的 176 B 前缀：校验格式、暴露字段。

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 QZFile contributors
+
 //! 挂载会话的控制面（G0 + G2b）：把"这个后端在干什么"变成一条本机连接。
 //!
 //! 这个模块只做三件事：**建会话文件、接客户端、按协议回答**。
