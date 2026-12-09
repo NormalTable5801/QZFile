@@ -7,6 +7,8 @@
 //! 送过去、怎么读回来，以及一行 64 KiB 的上限。载体差异（Unix socket / 命名管道）
 //! 全部落在本模块内部，上层拿到的只有 [`Conn`] 与 [`Listener`]。
 
+#[cfg(unix)]
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read as _, Write};
 use std::path::{Path, PathBuf};
 

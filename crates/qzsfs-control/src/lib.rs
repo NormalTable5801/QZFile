@@ -237,7 +237,7 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("第二个 bind 不该成功"),
         };
-        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
 
         // 后端：一直服务到有人发 Unmount。注意 bind 时那次"探活连接"也会进 backlog，
         // 它会以 EOF 收场，不能因此就把监听器关掉。
