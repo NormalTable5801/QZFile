@@ -19,8 +19,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="QZSFS 单文件加密卷 + QZSBOX 公钥信封（含 egui 管理台）"
 arch=('x86_64' 'aarch64')
-# TODO(开源): 换成真实仓库地址（与 Cargo.toml 的 repository 一致）
-url="https://github.com/OWNER/qzfile"
+url="https://github.com/NormalTable5801/QZFile"
 license=('GPL-3.0-or-later')
 depends=('glibc' 'fuse3')
 makedepends=('cargo' 'rust')

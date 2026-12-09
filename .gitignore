@@ -25,3 +25,6 @@ qzsfs-state/
 .idea/
 .vscode/
 *.log
+
+# agent 工作目录：给 agent 读的指令、上下文与草稿，不属于项目内容。
+/agent_read/

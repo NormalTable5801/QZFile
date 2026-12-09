@@ -61,7 +61,7 @@ A PR is expected to pass `gate` on at least the platform it touches. Say in the 
 
 ## Tests
 
-`cargo test --workspace` is the baseline: 227 tests, 4 ignored. The ignored ones need a real mount (FUSE3 or WinFsp) and
+`cargo test --workspace` is the baseline. The tests marked `#[ignore]` need a real mount (FUSE3 or WinFsp) and
 are run by hand:
 
 ```bash
@@ -96,8 +96,9 @@ bug.
   (`docs(winfsp): ...`). `refactor:` is the one for restructuring code without changing behaviour. A few older
   commits carry a `Normal:` prefix by mistake — that is a name, not a type; do not copy it.
 - **DCO**: every commit must be signed off (`git commit -s`), certifying you wrote it or have the right to submit it
-  (https://developercertificate.org). There is no CLA: contributions come in under the project license,
-  GPL-3.0-or-later, outbound.
+  (https://developercertificate.org). Sign with **your own** git identity — never a project-wide placeholder, a borrowed
+  name, or someone else's address, and an agent must never sign on a human's behalf. There is no CLA: contributions come
+  in under the project license, GPL-3.0-or-later, outbound.
 - Reference the issue in the body (`Refs #12`) when there is one.
 
 ## Documentation
