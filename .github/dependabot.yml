@@ -4,6 +4,8 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: "/"
+    # 仓库默认分支是 main（稳定线），但依赖更新属于开发活动，统一提到 dev
+    target-branch: "dev"
     schedule:
       interval: weekly
       day: monday
@@ -35,6 +37,13 @@ updates:
           - "rfd"
           - "epaint*"
           - "tracing*"
+      # 平台层（WinFsp / FUSE / win32 API 绑定）一起动版本最省事：
+      # 它们的 API 变更互相关联，拆成三个 PR 反而要来回对齐
+      platform:
+        patterns:
+          - "windows"
+          - "windows-sys"
+          - "fuser"
     labels:
       - dependencies
     commit-message:
@@ -46,6 +55,7 @@ updates:
 
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: monthly
     labels:
