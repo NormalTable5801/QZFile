@@ -17,7 +17,7 @@
 
 use std::io::{Read, Write};
 
-use qzsbox_crypto::{
+use crate::crypto::{
     CryptoRngCore, Key, chunk_aad, chunk_nonce, derive_chunk_key, derive_meta_key, derive_wrap_key,
     x25519_shared,
 };
@@ -111,7 +111,7 @@ impl SealSecrets {
 
 /// `inspect` 能看到的东西。
 ///
-/// 全部来自明文头与槽，不含任何文件名、时间、发送者——这是结构保证，不是文案克制。
+/// 全部来自明文头与槽，不含任何文件名、时间、发送者。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapsuleInfo {
     /// 原始字节数。
@@ -249,7 +249,7 @@ pub fn seal_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
     wrap_aad[..HEADER_LEN].copy_from_slice(&header);
     wrap_aad[HEADER_LEN..HEADER_LEN + 8].copy_from_slice(&recipient.tag);
     wrap_aad[HEADER_LEN + 8..].copy_from_slice(&ephemeral_pub);
-    let wrapped = qzsbox_crypto::seal(
+    let wrapped = crate::crypto::seal(
         &k_wrap,
         &secrets.wrap_nonce,
         &wrap_aad,
@@ -263,7 +263,7 @@ pub fn seal_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
     // ── 4. meta 段：AAD = header ‖ slot（176 B），nonce = 0^24
     if let Some(bytes) = meta_bytes {
         let k_meta = derive_meta_key(&secrets.file_key);
-        let sealed = qzsbox_crypto::seal(&k_meta, &[0u8; 24], &prefix, &bytes)?;
+        let sealed = crate::crypto::seal(&k_meta, &[0u8; 24], &prefix, &bytes)?;
         sink.write_all(&sealed)?;
     }
 
@@ -279,7 +279,7 @@ pub fn seal_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
         written += len as u64;
 
         let aad = chunk_aad(&prefix, index, index + 1 == n_chunks);
-        let sealed = qzsbox_crypto::seal(&k_chunk, &chunk_nonce(index), &aad, &buf[..len])?;
+        let sealed = crate::crypto::seal(&k_chunk, &chunk_nonce(index), &aad, &buf[..len])?;
         sink.write_all(&sealed)?;
         progress(written, plaintext_len);
     }
@@ -325,7 +325,7 @@ pub fn inspect(prefix: &[u8], actual_len: u64) -> Result<CapsuleInfo, BoxError> 
 /// 解开一个胶囊，明文写进 `sink`。
 ///
 /// 认证失败一律 [`BoxError::Auth`]（码 3），不区分"密钥不对"与"密文坏了"。
-/// 调用方应当写临时文件，成功后再原子改名——本函数**不**负责落盘策略。
+/// 调用方应当写临时文件，成功后再原子改名。本函数**不**负责落盘策略。
 pub fn open<R: Read, W: Write>(
     source: &mut R,
     sealed_len: u64,
@@ -374,7 +374,7 @@ pub fn open_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
     wrap_aad[HEADER_LEN..HEADER_LEN + 8].copy_from_slice(&header.recipient_tag());
     wrap_aad[HEADER_LEN + 8..].copy_from_slice(&ephemeral_pub);
 
-    let file_key_bytes = qzsbox_crypto::open(
+    let file_key_bytes = crate::crypto::open(
         &k_wrap,
         &header.wrap_nonce(),
         &wrap_aad,
@@ -393,7 +393,7 @@ pub fn open_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
         let mut sealed = vec![0u8; meta_len];
         source.read_exact(&mut sealed)?;
         let k_meta = derive_meta_key(&file_key);
-        let plain = qzsbox_crypto::open(&k_meta, &[0u8; 24], &prefix, &sealed)?;
+        let plain = crate::crypto::open(&k_meta, &[0u8; 24], &prefix, &sealed)?;
         let text = String::from_utf8(plain).map_err(|_| BoxError::BadMeta)?;
         Some(Meta::parse(&text)?)
     } else {
@@ -413,7 +413,7 @@ pub fn open_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
         source.read_exact(&mut record)?;
 
         let aad = chunk_aad(&prefix, index, index + 1 == n_chunks);
-        let plain = qzsbox_crypto::open(&k_chunk, &chunk_nonce(index), &aad, &record)?;
+        let plain = crate::crypto::open(&k_chunk, &chunk_nonce(index), &aad, &record)?;
         if plain.len() != len {
             return Err(BoxError::Auth);
         }

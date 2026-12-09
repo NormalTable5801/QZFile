@@ -220,7 +220,7 @@ impl<'a> Header<'a> {
         n
     }
 
-    /// `wrapped_file_key` 的 48 B（32 密文 + 16 tag），解释权在 `qzsbox-crypto`。
+    /// `wrapped_file_key` 的 48 B（32 密文 + 16 tag），解释权在 `qzsbox-core::crypto`。
     pub fn wrapped_file_key(&self) -> &'a [u8] {
         let s = self.slot();
         &s[slot_off::WRAPPED_FILE_KEY..slot_off::WRAPPED_FILE_KEY + 48]
@@ -272,7 +272,7 @@ impl<'a> Header<'a> {
 /// 建胶囊时的明文头草稿（确定性写入）。
 ///
 /// 只写 0..64；Slot 与正文由 `SlotDraft` / crypto 负责。
-/// 同样的输入必须产出逐字节相同的 64 B——这是 golden 与跨平台比对的前提。
+/// 同样的输入必须产出逐字节相同的 64 B（golden 与跨平台比对的前提）。
 #[derive(Debug, Clone, Copy)]
 pub struct HeaderDraft {
     /// 原始字节数。
@@ -303,7 +303,7 @@ impl HeaderDraft {
 
 /// 建胶囊时的 Slot 明文草稿：指纹、ephemeral 公钥、nonce 都是公开值。
 ///
-/// `wrapped_file_key` 留 0，由 `qzsbox-crypto` 在算完 `k_wrap` 后就位。
+/// `wrapped_file_key` 留 0，由 `qzsbox-core::crypto` 在算完 `k_wrap` 后就位。
 #[derive(Debug, Clone, Copy)]
 pub struct SlotDraft {
     /// 收件人的 `identity_tag`。
@@ -405,7 +405,7 @@ mod tests {
         let mut p = prefix();
         p[off::CAPSULE_TYPE] = CAPSULE_TYPE_SIGNED;
         let h = Header::parse(&p).unwrap();
-        // 类型字节本身认得出来——拒绝发生在 validate，不是"看不懂这个字节"
+        // 类型字节本身认得出来：拒绝发生在 validate，不是"看不懂这个字节"
         assert_eq!(h.capsule_type().unwrap(), CapsuleType::Signed);
         assert_eq!(h.validate().unwrap_err(), QbError::UnsupportedCapsuleType);
         assert_eq!(QbError::UnsupportedCapsuleType.exit_code(), 6);
@@ -452,7 +452,7 @@ mod tests {
         assert!(s[slot_off::WRAPPED_FILE_KEY..].iter().all(|&b| b == 0));
     }
 
-    /// 长度不符归码 3（数据不对），格式不符归码 6（版本不支持）——两者用户处置不同。
+    /// 长度不符归码 3（数据不对），格式不符归码 6（版本不支持）：两者用户处置不同。
     #[test]
     fn exit_codes_follow_errors_table() {
         assert_eq!(QbError::LengthMismatch.exit_code(), 3);

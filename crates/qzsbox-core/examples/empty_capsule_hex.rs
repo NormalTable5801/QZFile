@@ -16,8 +16,8 @@
 
 use std::io::Cursor;
 
+use qzsbox_core::crypto::Key;
 use qzsbox_core::{Identity, SealSecrets, seal};
-use qzsbox_crypto::Key;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 const RECIPIENT_SECRET: [u8; 32] = [0x22; 32];

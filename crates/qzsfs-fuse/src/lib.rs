@@ -134,7 +134,7 @@ impl Tree {
         let ino = Self::qz_ino(fuse_ino)?;
         let node = self.vol.read_inode(ino)?;
         let mut attr = to_attr(Self::fuse_ino(ino), &node);
-        // 脏数据还在内存里，`stat` 也得看到它——否则内核按旧 size 截断读。
+        // 脏数据还在内存里，`stat` 也得看到它。否则内核按旧 size 截断读。
         if let Some(end) = self.cache.dirty_end(ino)
             && end > attr.size
         {

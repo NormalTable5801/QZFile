@@ -211,7 +211,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 - `qzsbox-cli` gained **`qzsfs-format`** (a workspace-internal crate, `publish = false`) and **`zeroize`** (`Apache-2.0 OR MIT`, already in the dependency set).
   - Why `qzsfs-format`: the passphrase frame `[u32 LE len][bytes]` must share **one implementation** with the `qzsfs` side — copying it into QZSBOX would plant a "format drift between the two" landmine.
   - Why `zeroize`: the read frame is wrapped in `Zeroizing`, consistent with the `qzsfs` side; no new license category.
-- `qzsfs-unlock` still has only `eframe` + `qzsfs-format` + `zeroize`, and **does not link** `qzsbox-core` / `qzsbox-crypto` — the passphrase window neither needs nor should understand any cryptography.
+- `qzsfs-unlock` still has only `eframe` + `qzsfs-format` + `zeroize`, and **does not link** `qzsbox-core` — the passphrase window neither needs nor should understand any cryptography.
 - The GUI side added no external dependency: `handshake::run_box()` reuses the existing `Command` + `UnixStream::pair()` path.
 
 ---

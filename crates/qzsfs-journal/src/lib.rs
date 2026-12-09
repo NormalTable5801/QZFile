@@ -155,7 +155,7 @@ impl Frame {
         out
     }
 
-    /// 从 4224 B 解出。HMAC 先验，再谈结构——顺序不能反。
+    /// 从 4224 B 解出。HMAC 先验，再谈结构：顺序不能反。
     pub fn decode(buf: &[u8; FRAME_LEN], k_mac: &Key) -> Result<Self, JournalError> {
         let want = frame_mac(k_mac, &buf[..OFF_HMAC]);
         if !qzsfs_crypto::ct_eq(&want, &buf[OFF_HMAC..OFF_HMAC + 16]) {
@@ -260,7 +260,7 @@ pub fn frame_offset(journal_start: u64, frames: u64, seq: u64) -> u64 {
 
 /// 只挑"有 commit 且 `seq` 连续"的事务，按顺序摊平成块写。
 ///
-/// 尾部残缺（没有 commit）一律丢弃——这是崩溃时最常见的样子：
+/// 尾部残缺（没有 commit）一律丢弃。这是崩溃时最常见的样子：
 /// 数据帧写了一半、commit 还没落盘，重放不能把它当成已提交。
 #[must_use]
 pub fn committed_writes(frames: &[Frame]) -> Vec<Write> {

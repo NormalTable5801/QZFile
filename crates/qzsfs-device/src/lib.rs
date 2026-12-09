@@ -5,11 +5,11 @@
 //!
 //! 这里现在只放 H3：**不让别人把我们的内存 dump 走**。口令窗口、挂载后端都调用它。
 //!
-//! - Linux：`prctl(PR_SET_DUMPABLE, 0)`——之后 `/proc/<pid>/mem`、`gcore`、
+//! - Linux：`prctl(PR_SET_DUMPABLE, 0)`：之后 `/proc/<pid>/mem`、`gcore`、
 //!   `ptrace` 都被内核挡掉，core dump 也不再落盘。
 //! - Windows：没有 `PR_SET_DUMPABLE` 的等价物。这里用**进程对象 DACL** 做缓解：
 //!   把访问权收成"当前用户 / SYSTEM / Administrators"，其他主体连
-//!   `PROCESS_VM_READ` 都拿不到。**它不是等价物**——管理员与 `SeDebugPrivilege`
+//!   `PROCESS_VM_READ` 都拿不到。**它不是等价物**：管理员与 `SeDebugPrivilege`
 //!   仍然能 dump，威胁模型里按"缓解"记，不按"已堵"记。
 //! - 第三种平台：`compile_error!`（整改计划 F1）。
 //!
@@ -25,7 +25,7 @@ compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1�
 
 /// H3 的实际结果。`Unsupported` 不是失败：那个平台确实没有等价能力。
 ///
-/// `Mitigated` 单列出来，是因为 Windows 那一档**不是等价物**——把"提高门槛"
+/// `Mitigated` 单列出来，是因为 Windows 那一档**不是等价物**：把"提高门槛"
 /// 报成 `Applied` 就是给自己记假账（整改计划 F5）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Harden {
@@ -91,7 +91,7 @@ pub mod harden {
     /// 当前是否还允许 dump。
     ///
     /// - Linux：`Some(true/false)`，读的是内核标志；
-    /// - Windows：`None`——进程 DACL 没有"可读回"的布尔量，
+    /// - Windows：`None`。进程 DACL 没有"可读回"的布尔量，
     ///   用 `Some(true)` 假装"还允许"就是 F2 要消除的那种混淆。
     #[must_use]
     pub fn dumpable() -> Option<bool> {
@@ -166,7 +166,7 @@ pub mod harden {
         // 在 `SetSecurityInfo` 返回前 `sd` 不会被释放。
         //
         // `PROTECTED_DACL_SECURITY_INFORMATION` 不能省：只传 `DACL_SECURITY_INFORMATION`
-        // 时 SDDL 里的 `P`（protected）被丢掉——`SetSecurityInfo` 只接管 ACL 本体，
+        // 时 SDDL 里的 `P`（protected）被丢掉：`SetSecurityInfo` 只接管 ACL 本体，
         // 保护位得单独要求。少了它，回读出来的 SDDL 是 `D:(A;;…)`，我们等于
         // "按自己写的 DACL 设了，但允许以后被继承覆盖"。
         #[allow(unsafe_code)]
@@ -236,7 +236,7 @@ mod tests {
     }
 
     /// F5 的验收：`procdump` 是外部工具、要另开权限跑，CI 里不装。
-    /// 这里改断**加固之后的实际 DACL**——比"函数返回 Mitigated"强一档，
+    /// 这里改断**加固之后的实际 DACL**：比"函数返回 Mitigated"强一档，
     /// 因为它证明 SDDL 真的落到进程对象上了，而不是只做了一次字符串解析。
     ///
     /// 管理员仍能 dump 是**预期行为**，不在这里断言（也没法在同一进程内证）。

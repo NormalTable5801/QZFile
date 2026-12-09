@@ -38,7 +38,7 @@
 | Interop | No interop with age/GPG, but **public SPEC + test vectors** | The value of self-built is control, reuse, and teaching; if it does not interop, it must be locked down tight, proven internally consistent by vectors |
 | Relation to QZSFS | A separate crate sharing `qzsfs-crypto`'s dependencies and rules; usable later as a transport wrapper for QZSFS images | Sending an image to one person = QZSFS already encrypted + an outer layer open only to him |
 
-**Architecture**: `qzsbox-core` turns "read a file, write a capsule" into a one-way streaming state machine that knows only `Read/Write` and `Rng`; `qzsbox-crypto` is a thin wrapper over X25519/HKDF/AEAD/Argon2/Ed25519; `qzsbox-cli` only parses arguments. No backend, no mounting, no resident process — that is why it can run within a day.
+**Architecture**: `qzsbox-core` turns "read a file, write a capsule" into a one-way streaming state machine that knows only `Read/Write` and `Rng`; `qzsbox-core::crypto` is a thin wrapper over X25519/HKDF/AEAD/Argon2/Ed25519; `qzsbox-cli` only parses arguments. No backend, no mounting, no resident process — that is why it can run within a day.
 
 ---
 
@@ -435,7 +435,7 @@ qzsbox/
 ├─ Cargo.toml
 ├─ crates/
 │  ├─ qzsbox-format/    # byte layout, bounds-checked accessors, offset self-checks, golden vectors
-│  ├─ qzsbox-crypto/    # X25519 / HKDF / XChaCha20-Poly1305 / Argon2id / zeroize (v1)
+│  │   └─ crypto/       # X25519 / HKDF / XChaCha20-Poly1305 / Argon2id / zeroize (v1)
 │  │                    #   Ed25519 is left to v2, but dependency versions are locked into Cargo.lock now
 │  ├─ qzsbox-core/      # seal / open / inspect streaming state machine, keyring, bech32
 │  ├─ qzsbox-cli/       # the qzsbox executable (no network, no background, single file)
@@ -468,7 +468,7 @@ Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkd
 | Phase | Scope | Deliverable | Acceptance | Duration |
 |---|---|---|---|---|
 | **M0 spec freeze** | §4/§5 expanded into SPEC, threat model (including all of §7), vector definitions, error code table | `docs/SPEC.md` | Struct size/offset self-checks pass; every format rule has a test; no "unknown means lenient" branch; the type=2 rejection path has a dedicated case | 1 day |
-| **M1 crypto layer** | X25519, HKDF, XChaCha20, Argon2id, zeroize | `qzsbox-crypto` | RFC 7748 / 8439 / 9106 vectors all pass | 2 days |
+| **M1 crypto layer** | X25519, HKDF, XChaCha20, Argon2id, zeroize | `qzsbox-core::crypto` | RFC 7748 / 8439 / 9106 vectors all pass | 2 days |
 | **M2 seal and open** | Format read/write, streaming state machine, CLI `seal/open/inspect` | A runnable CLI | 1 GiB round trip hash-identical; 1000 tampering sites 100% detected; empty and 1-byte files work | 3 days |
 | **M3 identity and keys** | `keygen` (both keys), `export-pub`, `pub inspect`, `export-key`, multi-key slot selection | Complete CLI | 5 keys locally, the right one picked automatically; fingerprints identical on both ends; type=2 always code 6 | 2 days |
 | **M4 robustness** | fuzz, truncation/append/header swap/cross-capsule splicing/Ctrl-C/ENOSPC/read-only source | Negative test set | No half-product left on any path; stable error codes; resumable after a crash | 2 days |

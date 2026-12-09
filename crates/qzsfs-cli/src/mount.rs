@@ -5,9 +5,9 @@
 //!
 //! 这一层只做三件活：**找兄弟二进制、转发参数、汇总内核说法**。
 //! 真正的挂载语义全在 `qzsfs-fuse`（Linux）与 `qzsfs-winfsp`（Windows）里，
-//! CLI 不重复实现——重复实现等于两份挂载行为，Strict Profile 立刻失效。
+//! CLI 不重复实现：两份挂载行为会让 Strict Profile 立刻失效。
 //!
-//! 边界要说清：`status` 只报**两边真实存在的东西**——控制会话（后端自己说的）
+//! 边界要说清：`status` 只报**两边真实存在的东西**，即控制会话（后端自己说的）
 //! 和内核/系统那半边（Linux 的 `/proc/self/mountinfo`；Windows 没有挂载表，
 //! 盘符是否还在由会话的 `mounted` 表达）。队列深度、缓存命中这类一概不编。
 //!
@@ -57,7 +57,7 @@ fn sibling(name: &str) -> PathBuf {
 
 /// 卷的 6 位指纹：`blake3(卷绝对路径)` 前 6 个十六进制字符。
 ///
-/// **只哈希卷**。时间、时区、地点、桌面环境都不进来——见文件头那段理由。
+/// **只哈希卷**。时间、时区、地点、桌面环境都不进来，理由见文件头。
 #[cfg(unix)]
 fn volume_fingerprint(volume: &Path) -> String {
     let abs = canonical(volume);
@@ -161,7 +161,7 @@ fn ensure_dir(dir: &Path) -> Result<bool, DirError> {
 /// 显式挂载点建不出来时说什么：**是什么 → 为什么 → 怎么办**。
 ///
 /// `(os error 2)` 只在不认识这个错误码时才出现。`/proc` 上 `mkdir` 回的正是
-/// `ENOENT`，原样抛给用户只会让人去查 `/dev/fuse`——F14 的真实教训。
+/// `ENOENT`；原样抛给用户只会让人去查 `/dev/fuse`，这是 F14 的教训。
 #[cfg(unix)]
 fn report_dir_problem(path: &Path, err: &DirError) {
     eprintln!("挂载点不能用：{}", path.display());
@@ -210,7 +210,7 @@ fn uid_string() -> String {
     uid.to_string()
 }
 
-/// 目录可写吗？`access(2)` 而不是"试着建个文件"——后者会在用户的目录里留垃圾。
+/// 目录可写吗？问 `access(2)`：试着建文件会在用户的目录里留垃圾。
 #[cfg(unix)]
 fn writable(dir: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -342,7 +342,7 @@ fn free_drive() -> String {
     "Q:".to_string()
 }
 
-/// 决定挂到哪儿，并把它准备好。重复挂载的检查放在最前面——建目录之前就该拒绝。
+/// 决定挂到哪儿，并把它准备好。重复挂载的检查放在最前面：建目录之前就该拒绝。
 fn prepare_mountpoint(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, u8> {
     reject_duplicate(image)?;
     #[cfg(unix)]
@@ -405,7 +405,7 @@ fn ignore_interrupts() {
 /// `qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件 | --passphrase-fd N]`
 ///
 /// 阻塞式：和 `sshfs` / `mount` 一样，前台进程就是挂载会话本身。
-/// 口令透传两条路都支持——环境变量由子进程继承，文件路径原样转发；
+/// 口令透传两条路都支持：环境变量由子进程继承，文件路径原样转发；
 /// **CLI 不把口令本身塞进 argv**（会进 `ps` 与 shell 历史）。
 pub(crate) fn mount(
     image: &Path,
@@ -445,7 +445,7 @@ pub(crate) fn mount(
         }
     }
     if let Some(n) = pass_fd {
-        // H4：只转发编号，不读内容——读了后端就没得读了。
+        // H4：只转发编号，不读内容（读了后端就没得读）。
         // fd 是本进程从 GUI 继承来的，后端再继承一层；CLOEXEC 由 GUI 那侧负责清。
         cmd.arg(format!("--passphrase-fd={n}"));
     }
@@ -485,7 +485,7 @@ pub(crate) fn mount(
             // 进程被系统直接带走，一个字都留不下。这里替他点一句，省得对着 2 发呆。
             #[cfg(windows)]
             eprintln!(
-                "（Windows：若后端是 winfsp 的，多半是找不到 winfsp-x64.dll——\
+                "（Windows：若后端是 winfsp 的，多半是找不到 winfsp-x64.dll：\
                  装 WinFsp 2.x，或把它的 bin 加进 PATH）"
             );
             Err(2)
@@ -739,7 +739,7 @@ mod tests {
         assert!(tail.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
     }
 
-    /// 不同卷必须不同名——"不用想名字也不冲突"全靠这一条。
+    /// 不同卷必须不同名；"不用想名字也不冲突"全靠这一条。
     #[test]
     fn different_volumes_get_different_names() {
         let a = default_mount_name(Path::new("/tmp/a.qzs"));

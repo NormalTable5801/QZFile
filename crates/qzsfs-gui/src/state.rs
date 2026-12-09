@@ -90,7 +90,7 @@ impl VolumeView {
     /// 吃下 `qzsfs info --porcelain` 的 `key=value`，填体摘要。
     ///
     /// H4 之后这个函数是**唯一**填 `unlocked` 的入口：GUI 自己不派生密钥，
-    /// 也就没有"顺手校验一下"的能力——对不对由 CLI 说了算。
+    /// 也就没有"顺手校验一下"的能力：对不对由 CLI 说了算。
     pub fn apply_info(&mut self, porcelain: &str) -> Result<(), String> {
         let m = parse_kv(porcelain)?;
         self.unlocked = Some(BodySummary {
@@ -125,7 +125,7 @@ impl VolumeView {
 ///
 /// 界面上的卷路径是用户输入的原文（可能是相对路径、可能是 `D:/x`），会话文件里记的
 /// 却是后端拿到的那一份。两边直接比字符串会让"明明挂着"的卷显示"未解锁"，所以先原样
-/// 比一次，再各自规范化一次；规范化失败（文件已不在）就当不是同一个——宁可这样，也
+/// 比一次，再各自规范化一次；规范化失败（文件已不在）就当不是同一个：宁可这样，也
 /// 不要把两个不同的卷认成一个。
 #[must_use]
 pub fn same_path(a: &Path, b: &Path) -> bool {
@@ -173,7 +173,7 @@ pub fn parse_fsck(porcelain: &str) -> Result<FsckView, String> {
     })
 }
 
-/// 读明文头 + 槽表。A 坏就退到 B——和 `Volume::open` 的顺序一致。
+/// 读明文头 + 槽表。A 坏就退到 B：和 `Volume::open` 的顺序一致。
 fn read_header(path: &Path) -> Result<(HeaderSummary, Vec<SlotRow>), String> {
     use std::io::{Read, Seek, SeekFrom};
 
@@ -309,7 +309,7 @@ impl CreateForm {
             return Err(format!("卷标 {} B，超过 64 B", label.len()));
         }
         // 目标已存在就**别弹口令窗**：GUI 没有"覆盖"这个动作（CLI 的 `--force`）。
-        // 不拦的话，用户会先把口令敲完，再看到"目标已存在"——白输一次。
+        // 不拦的话，用户会先把口令敲完，再看到"目标已存在"。白输一次。
         if Path::new(path_text).exists() {
             return Err(format!("{path_text} 已存在；换个名字，或先手动删掉"));
         }
@@ -476,7 +476,7 @@ impl JobProgress {
 /// H4 之后这里等的不再是本地 KDF，而是**两个子进程**（`qzsfs` + `qzsfs-unlock`）：
 /// 干活的那个阻塞在读口令帧上，输口令的那个可能要等用户半分钟，所以照样不能占 UI 线程。
 ///
-/// 取消的语义是**放弃等待**：GUI 不再关心结果，但两个子进程还在——helper 窗口会留在
+/// 取消的语义是**放弃等待**：GUI 不再关心结果，但两个子进程还在：helper 窗口会留在
 /// 屏幕上，用户关掉它，CLI 读帧拿到 EOF 后自己退出。日志里会把这话说明白。
 pub struct Job {
     pub what: String,
@@ -802,7 +802,7 @@ impl MountJob {
         {
             self.exit = Some(status.code().unwrap_or(-1));
         }
-        // 4) helper 无辜躺在那儿（用户没关窗就解锁完了？）——收掉它，别留僵尸
+        // 4) helper 无辜躺在那儿（用户没关窗就解锁完了？）：收掉它，别留僵尸
         if let Some(h) = self.helper.as_mut()
             && matches!(h.try_wait(), Ok(Some(_)))
         {

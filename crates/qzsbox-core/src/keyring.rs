@@ -23,7 +23,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use qzsbox_crypto::{
+use crate::crypto::{
     CryptoRngCore, argon2id_key, ed25519_public_from_seed, x25519_public_from_secret,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -180,7 +180,7 @@ impl KeyFile {
             params.t_cost,
             params.p_cost,
         )?;
-        let sealed = qzsbox_crypto::seal(&k_file, &nonce, &header, &blob)?;
+        let sealed = crate::crypto::seal(&k_file, &nonce, &header, &blob)?;
 
         let mut out = Vec::with_capacity(KEY_HEADER_LEN + sealed.len());
         out.extend_from_slice(&header);
@@ -237,7 +237,7 @@ impl KeyFile {
             params.p_cost,
         )
         .map_err(|_| BoxError::BadPassphrase)?;
-        let blob = qzsbox_crypto::open(&k_file, &nonce, header, &bytes[KEY_HEADER_LEN..])
+        let blob = crate::crypto::open(&k_file, &nonce, header, &bytes[KEY_HEADER_LEN..])
             .map_err(|_| BoxError::BadPassphrase)?;
 
         Self::parse_blob(&blob)

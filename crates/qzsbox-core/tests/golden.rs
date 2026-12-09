@@ -4,7 +4,7 @@
 //! 192 B 空胶囊的整段 golden（QZSBOX-SPEC §12）。
 //!
 //! 与前三条 golden 不同，这一条跨进了密码学：末 16 B 是 XChaCha20-Poly1305 的 tag，
-//! 因此它同时钉住了三件事——布局、`k_wrap` 的派生（salt 绑两端公钥）、以及空文件的
+//! 因此它同时钉住了三件事：布局、`k_wrap` 的派生（salt 绑两端公钥）、以及空文件的
 //! "一条 0 长度记录"写法。任何一个环节改动，192 B 都会变。
 //!
 //! 判据：**同样的输入，任何平台都必须产出逐字节相同的 192 B**。
@@ -20,8 +20,8 @@
 
 use std::io::Cursor;
 
+use qzsbox_core::crypto::Key;
 use qzsbox_core::{Identity, Meta, SealSecrets, inspect, open, seal};
-use qzsbox_crypto::Key;
 use qzsbox_format::PREFIX_LEN;
 use x25519_dalek::{PublicKey, StaticSecret};
 

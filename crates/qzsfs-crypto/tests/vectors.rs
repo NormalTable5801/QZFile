@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! 标准向量 + 往返 + 负向。向量出处写在每个用例的注释里——**不允许自证**。
+//! 标准向量 + 往返 + 负向。向量出处写在每个用例的注释里：**不允许自证**。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -53,7 +53,7 @@ fn gcm_256_one_block() {
 ///
 /// 为什么不钉 A.1：那份向量的明文是 14 B，而 S2V 要求至少 16 B（RFC 5297 §2.4），
 /// 本项目对短名的契约是"补 0 到 16 B 再 SIV"（见 `name.rs`），两者算出来的不是
-/// 同一个函数——把 A.1 的字节硬塞进来只能证明"我们没按契约办事"。所以短名另有用例。
+/// 同一个函数：把 A.1 的字节硬塞进来只能证明"我们没按契约办事"。所以短名另有用例。
 #[test]
 fn siv_rfc5297_a2() {
     use aes_siv::KeyInit;

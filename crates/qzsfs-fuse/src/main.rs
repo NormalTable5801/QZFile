@@ -109,7 +109,7 @@ fn find_in_path(prog: &str) -> Option<PathBuf> {
 /// 挂载前三项检查：挂载点、`/dev/fuse`、`fusermount3`。
 ///
 /// 顺序有意义：先看挂载点（最常见、最容易修），再看 `/dev/fuse`（容器里没有），
-/// 最后看 fusermount3（没装 fuse3）。**三项全过才起控制会话**——原来的顺序是
+/// 最后看 fusermount3（没装 fuse3）。**三项全过才起控制会话**：原来的顺序是
 /// 先打"控制通道：…（会话 …）"再挂载，挂载一失败，那句日志看起来就像"已经成功了"。
 ///
 /// 返回"这个挂载点目录是不是本次建的"。
@@ -154,7 +154,7 @@ fn preflight(mountpoint: &Path) -> Result<bool, String> {
 }
 
 /// 挂载失败时说人话。原来那句"需要 /dev/fuse 与 fusermount3"是写死的，
-/// 和真实原因无关——`/mnt/d` 那次就是被它指错了方向（F14 第 1、2 条）。
+/// 和真实原因无关。`/mnt/d` 那次就是被它指错了方向（F14 第 1、2 条）。
 #[cfg(unix)]
 fn mount_error_hint(e: &std::io::Error, mountpoint: &Path) -> String {
     if !mountpoint.is_dir() {
@@ -228,227 +228,235 @@ fn main() -> ExitCode {
 }
 
 #[cfg(unix)]
-fn run() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut image: Option<PathBuf> = None;
-    let mut mountpoint: Option<PathBuf> = None;
-    let mut rw = false;
-    let mut control = false;
-    let mut control_dir: Option<PathBuf> = None;
-    let mut session_id: Option<String> = None;
-    let mut control_only = false;
-    let mut events_stdout = false;
-    // 三种来源（环境变量 / 文件 / H4 的 fd 帧）都收进 Zeroizing：
-    // 用完即擦，不依赖"编译器应该会覆盖"。
-    let mut pass: Option<zeroize::Zeroizing<Vec<u8>>> = std::env::var_os("QZSFS_PASSPHRASE")
-        .map(|v| zeroize::Zeroizing::new(v.to_string_lossy().into_owned().into_bytes()));
+/// 解析出来的开关、位置参数与口令。
+#[cfg(unix)]
+struct Opts {
+    image: Option<PathBuf>,
+    mountpoint: Option<PathBuf>,
+    rw: bool,
+    control: bool,
+    control_dir: Option<PathBuf>,
+    session_id: Option<String>,
+    control_only: bool,
+    events_stdout: bool,
+    pass: Option<zeroize::Zeroizing<Vec<u8>>>,
+}
+
+#[cfg(unix)]
+impl Opts {
+    fn new() -> Self {
+        // 三种来源（环境变量 / 文件 / H4 的 fd 帧）都收进 Zeroizing：
+        // 用完即擦，不依赖"编译器应该会覆盖"。
+        Self {
+            image: None,
+            mountpoint: None,
+            rw: false,
+            control: false,
+            control_dir: None,
+            session_id: None,
+            control_only: false,
+            events_stdout: false,
+            pass: std::env::var_os("QZSFS_PASSPHRASE")
+                .map(|v| zeroize::Zeroizing::new(v.to_string_lossy().into_owned().into_bytes())),
+        }
+    }
+
+    /// 位置参数：第一个是镜像，第二个是挂载点，多余的丢掉。
+    fn push_positional(&mut self, value: &str) {
+        if self.image.is_none() {
+            self.image = Some(PathBuf::from(value));
+        } else if self.mountpoint.is_none() {
+            self.mountpoint = Some(PathBuf::from(value));
+        }
+    }
+
+    /// `--passphrase-fd=N`：GUI 只传句柄编号，字节从继承来的管道读一帧。
+    fn take_pass_fd(&mut self, flag: &str) -> Result<(), ExitCode> {
+        let raw = &flag["--passphrase-fd=".len()..];
+        let Ok(n) = raw.parse::<i32>() else {
+            eprintln!("--passphrase-fd 要一个整数，而不是 {raw:?}");
+            return Err(ExitCode::from(1));
+        };
+        // fd 0/1/2 直接走标准流：调用方塞的可能是 socketpair，
+        // `/proc/self/fd` 对 socket 打不开。
+        let frame = if n == 0 {
+            qzsfs_format::pass_frame::read_frame(&mut std::io::stdin().lock())
+        } else {
+            let path = format!("/proc/self/fd/{n}");
+            match std::fs::File::open(&path) {
+                Ok(mut f) => qzsfs_format::pass_frame::read_frame(&mut f),
+                Err(e) => {
+                    eprintln!("--passphrase-fd={n} 打不开（{path}）：{e}");
+                    return Err(ExitCode::from(1));
+                }
+            }
+        };
+        match frame {
+            Ok(buf) => {
+                self.pass = Some(zeroize::Zeroizing::new(buf));
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("读口令失败：{e}");
+                Err(ExitCode::from(5))
+            }
+        }
+    }
+
+    /// `--passphrase-file 文件`：顺带吃掉后面那个值，返回下一次的下标。
+    fn take_pass_file(&mut self, args: &[String], i: usize) -> Result<usize, ExitCode> {
+        let Some(f) = args.get(i + 1) else {
+            eprintln!("--passphrase-file 缺值");
+            return Err(ExitCode::from(1));
+        };
+        match std::fs::read(f) {
+            Ok(mut raw) => {
+                while raw.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                    raw.pop();
+                }
+                self.pass = Some(zeroize::Zeroizing::new(raw));
+                Ok(i + 2)
+            }
+            Err(e) => {
+                eprintln!("读口令文件失败：{e}");
+                Err(ExitCode::from(2))
+            }
+        }
+    }
+}
+
+/// 解析命令行。`Err` 里带的是已打好原因的退出码，调用方直接返回。
+#[cfg(unix)]
+fn parse_args(args: &[String]) -> Result<Opts, ExitCode> {
+    let mut o = Opts::new();
     let mut i = 0;
     while i < args.len() {
-        match args[i].as_str() {
+        let a = args[i].as_str();
+        i = match a {
             "--rw" | "--read-write" => {
-                rw = true;
-                i += 1;
+                o.rw = true;
+                i + 1
             }
             "--control" => {
-                control = true;
-                i += 1;
+                o.control = true;
+                i + 1
             }
             "--control-only" => {
-                control = true;
-                control_only = true;
-                i += 1;
+                o.control = true;
+                o.control_only = true;
+                i + 1
             }
             "--events=jsonl" => {
-                events_stdout = true;
-                i += 1;
+                o.events_stdout = true;
+                i + 1
             }
+            "--passphrase-file" => o.take_pass_file(args, i)?,
             other if other.starts_with("--control=") => {
-                control = true;
-                control_dir = Some(PathBuf::from(&other["--control=".len()..]));
-                i += 1;
+                o.control = true;
+                o.control_dir = Some(PathBuf::from(&other["--control=".len()..]));
+                i + 1
             }
             other if other.starts_with("--session-id=") => {
-                session_id = Some(other["--session-id=".len()..].to_string());
-                i += 1;
+                o.session_id = Some(other["--session-id=".len()..].to_string());
+                i + 1
             }
             other if other.starts_with("--passphrase-fd=") => {
-                // H4：GUI 只传句柄编号，字节从继承来的管道读一帧。
-                let raw = &other["--passphrase-fd=".len()..];
-                let Ok(n) = raw.parse::<i32>() else {
-                    eprintln!("--passphrase-fd 要一个整数，而不是 {raw:?}");
-                    return ExitCode::from(1);
-                };
-                // fd 0/1/2 直接走标准流：调用方塞的可能是 socketpair，
-                // `/proc/self/fd` 对 socket 打不开。
-                let frame = if n == 0 {
-                    qzsfs_format::pass_frame::read_frame(&mut std::io::stdin().lock())
-                } else {
-                    let path = format!("/proc/self/fd/{n}");
-                    match std::fs::File::open(&path) {
-                        Ok(mut f) => qzsfs_format::pass_frame::read_frame(&mut f),
-                        Err(e) => {
-                            eprintln!("--passphrase-fd={n} 打不开（{path}）：{e}");
-                            return ExitCode::from(1);
-                        }
-                    }
-                };
-                match frame {
-                    Ok(buf) => pass = Some(zeroize::Zeroizing::new(buf)),
-                    Err(e) => {
-                        eprintln!("读口令失败：{e}");
-                        return ExitCode::from(5);
-                    }
-                }
-                i += 1;
-            }
-            "--passphrase-file" => {
-                let Some(f) = args.get(i + 1) else {
-                    eprintln!("--passphrase-file 缺值");
-                    return ExitCode::from(1);
-                };
-                match std::fs::read(f) {
-                    Ok(mut raw) => {
-                        while raw.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
-                            raw.pop();
-                        }
-                        pass = Some(zeroize::Zeroizing::new(raw));
-                    }
-                    Err(e) => {
-                        eprintln!("读口令文件失败：{e}");
-                        return ExitCode::from(2);
-                    }
-                }
-                i += 2;
+                o.take_pass_fd(other)?;
+                i + 1
             }
             other if other.starts_with("--") => {
                 eprintln!("未知参数 {other}");
-                return ExitCode::from(1);
+                return Err(ExitCode::from(1));
             }
             other => {
-                if image.is_none() {
-                    image = Some(PathBuf::from(other));
-                } else if mountpoint.is_none() {
-                    mountpoint = Some(PathBuf::from(other));
-                }
-                i += 1;
+                o.push_positional(other);
+                i + 1
             }
-        }
+        };
     }
-    let (Some(image), Some(mountpoint)) = (image, mountpoint) else {
-        eprintln!(
-            "用法：qzsfs-fuse <镜像> <挂载点> [--rw] [--passphrase-file 文件 | --passphrase-fd N]\n\
-             \x20     [--control[=目录]] [--session-id=ID] [--events=jsonl] [--control-only]"
-        );
-        return ExitCode::from(1);
-    };
-    let Some(pass) = pass else {
-        eprintln!("要解锁：给 --passphrase-file / --passphrase-fd=N，或设 QZSFS_PASSPHRASE");
-        return ExitCode::from(1);
-    };
+    Ok(o)
+}
 
-    // ── 挂载前检查（F14）：三项全过才往下走 ──
-    //
-    // 放在开卷之前、`Session::start` 之前。理由有两个：环境不对时不该先向用户
-    // 要口令；而"会话先起、挂载后失败"正是把协作者带偏的那条日志。
-    // `--control-only` 不挂内核，不该被这三项卡住。
-    let mut created_mountpoint = false;
-    if !control_only {
-        match preflight(&mountpoint) {
-            Ok(created) => created_mountpoint = created,
-            Err(msg) => {
-                eprintln!("挂载前检查没通过：{msg}");
-                return ExitCode::from(2);
-            }
-        }
-    }
-
-    // H3（Linux 这一半）：关掉 dumpable。先于开卷——口令还在手里的时候就该关。
-    // 结果照实回报：`Applied` 之外的任何状态都不许静默吞掉（F2）。
-    let h3 = qzsfs_device::harden::deny_dump();
-    match h3 {
+/// H3（Linux 这一半）：关掉 dumpable。先于开卷：口令还在手里的时候就该关。
+/// 结果照实回报：`Applied` 之外的任何状态都不许静默吞掉（F2）。
+#[cfg(unix)]
+fn report_dump_hardening() {
+    match qzsfs_device::harden::deny_dump() {
         qzsfs_device::Harden::Applied | qzsfs_device::Harden::Mitigated => {}
         other => eprintln!("H3：{}（{}）", other.code(), other.describe()),
     }
+}
 
-    let tree = match if rw {
-        Tree::open_rw(&image, &pass)
-    } else {
-        Tree::open(&image, &pass)
-    } {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("开卷失败：{e}");
-            // 挂载点是这次建的、又没挂上：别把自己的垃圾留给用户。
-            cleanup_mountpoint(&mountpoint, created_mountpoint);
-            return ExitCode::from(e.exit_code());
-        }
-    };
-
-    // 控制通道在"内核挂上"之前就位：GUI 先看清会话，再等 mounted 翻转。
-    let session = if control {
-        let mut opts = StartOptions::new(&image, &mountpoint, rw);
-        if let Some(dir) = control_dir {
-            opts.dir = dir;
-        }
-        if let Some(id) = session_id {
-            opts.session = id;
-        }
-        opts.events_stdout = events_stdout;
-        match Session::start(opts) {
-            Ok(s) => {
-                if events_stdout {
-                    println!(
-                        "{}",
-                        serde_json::json!({"ev":"session","session":s.shared.info.session,
-                            "socket":s.shared.info.socket,"pid":s.shared.info.pid})
-                    );
-                } else {
-                    eprintln!(
-                        "控制通道：{}（会话 {}）",
-                        s.shared.info.socket, s.shared.info.session
-                    );
-                }
-                Some(s)
-            }
-            Err(e) => {
-                eprintln!("控制通道起不来：{e}");
-                cleanup_mountpoint(&mountpoint, created_mountpoint);
-                return ExitCode::from(2);
-            }
-        }
-    } else {
-        None
-    };
-
-    if control_only {
-        // 不挂内核：只把会话挂在那儿等人问话，适合沙箱 / CI 联调。
-        println!(
-            "control-only：{} 未挂载，会话 {}",
-            mountpoint.display(),
-            session
-                .as_ref()
-                .map_or_else(|| "-".to_string(), |s| s.shared.info.session.clone())
-        );
-        // Ctrl-C 在这里就是"退出"：control-only 不挂内核，没什么要收尾的。
-        // 信号钩子刻意装在它之后——提前装会把"信号先到、挂载后到"变成竞态。
-        let code = match session.as_ref() {
-            Some(s) => loop {
-                if s.shared.unmount_requested() {
-                    break 0i32;
-                }
-                if s.shared.cancelled() {
-                    break 7i32;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            },
-            None => 0,
-        };
-        return ExitCode::from(u8::try_from(code).unwrap_or(2));
+/// 控制通道在"内核挂上"之前就位：GUI 先看清会话，再等 mounted 翻转。
+#[cfg(unix)]
+fn start_session(
+    opts: &Opts,
+    image: &Path,
+    mountpoint: &Path,
+    created_mountpoint: bool,
+) -> Result<Option<Session>, ExitCode> {
+    if !opts.control {
+        return Ok(None);
     }
+    let mut start = StartOptions::new(image, mountpoint, opts.rw);
+    if let Some(dir) = &opts.control_dir {
+        start.dir = dir.clone();
+    }
+    if let Some(id) = &opts.session_id {
+        start.session = id.clone();
+    }
+    start.events_stdout = opts.events_stdout;
+    match Session::start(start) {
+        Ok(s) => {
+            if opts.events_stdout {
+                println!(
+                    "{}",
+                    serde_json::json!({"ev":"session","session":s.shared.info.session,
+                        "socket":s.shared.info.socket,"pid":s.shared.info.pid})
+                );
+            } else {
+                eprintln!(
+                    "控制通道：{}（会话 {}）",
+                    s.shared.info.socket, s.shared.info.session
+                );
+            }
+            Ok(Some(s))
+        }
+        Err(e) => {
+            eprintln!("控制通道起不来：{e}");
+            cleanup_mountpoint(mountpoint, created_mountpoint);
+            Err(ExitCode::from(2))
+        }
+    }
+}
 
-    // 信号收尾：Ctrl-C 走与 `qzsfs unmount` 完全相同的路径。
-    install_shutdown_hook();
+/// 不挂内核：只把会话挂在那儿等人问话，适合沙箱 / CI 联调。
+#[cfg(unix)]
+fn run_control_only(session: Option<&Session>, mountpoint: &Path) -> ExitCode {
+    println!(
+        "control-only：{} 未挂载，会话 {}",
+        mountpoint.display(),
+        session.map_or_else(|| "-".to_string(), |s| s.shared.info.session.clone())
+    );
+    // Ctrl-C 在这里就是"退出"：control-only 不挂内核，没什么要收尾的。
+    // 信号钩子刻意装在它之后：提前装会把"信号先到、挂载后到"变成竞态。
+    let code = match session {
+        Some(s) => loop {
+            if s.shared.unmount_requested() {
+                break 0i32;
+            }
+            if s.shared.cancelled() {
+                break 7i32;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        },
+        None => 0,
+    };
+    ExitCode::from(u8::try_from(code).unwrap_or(2))
+}
 
+#[cfg(unix)]
+fn mount_options(rw: bool) -> Vec<MountOption> {
     let mut options = vec![
         MountOption::FSName("qzsfs".to_string()),
         MountOption::Subtype("qzsfs".to_string()),
@@ -456,47 +464,48 @@ fn run() -> ExitCode {
         MountOption::NoSuid,
         MountOption::NoExec,
     ];
-    if rw {
-        options.push(MountOption::RW);
-    } else {
-        options.push(MountOption::RO);
-    }
+    options.push(if rw { MountOption::RW } else { MountOption::RO });
+    options
+}
 
-    // 卸载/取消/信号 → 让内核先断，mount2 自然返回。
-    //
-    // 之前只有"控制通道说卸载"这一条路，于是 Ctrl-C（默认动作 = 杀进程）就成了
-    // 一条静默的数据损坏路径：`Drop` 不跑、`umount2` 不调，内核挂载点留在
-    // `Transport endpoint is not connected` 状态。现在四条路汇到同一个函数：
-    // 控制通道的 unmount / cancel、SIGINT/SIGTERM/SIGHUP、第二次 Ctrl-C（直接 MNT_DETACH）。
-    //
-    // 兜底不能只有 `fusermount3`：initramfs / 容器 / CI 里往往一个 fusermount 都没有，
-    // QEMU 客户机实测就是这种情况，所以 `umount2(MNT_DETACH)` 这一档必须在。
-    {
-        let shared = session.as_ref().map(|s| std::sync::Arc::clone(&s.shared));
-        let mnt = mountpoint.to_string_lossy().into_owned();
-        std::thread::spawn(move || {
-            // `seen_mounted` 防一个真实竞态：信号可能比 `mount2` 更早到。
-            // 那时去摘挂载什么也做不了，只能等它挂上再摘——否则会留下一个
-            // "谁也没卸"的挂载点，而进程还活着。
-            let mut seen_mounted = false;
-            loop {
-                seen_mounted |= qzsfs_control::is_mounted(&mnt);
-                let asked = shared
-                    .as_ref()
-                    .is_some_and(|s| s.unmount_requested() || s.cancelled());
-                let signalled =
-                    shutdown_requested() && (seen_mounted || FORCE_SHUTDOWN.load(Ordering::SeqCst));
-                if asked || signalled {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
+/// 卸载/取消/信号 → 让内核先断，mount2 自然返回。
+///
+/// 之前只有"控制通道说卸载"这一条路，于是 Ctrl-C（默认动作 = 杀进程）就成了
+/// 一条静默的数据损坏路径：`Drop` 不跑、`umount2` 不调，内核挂载点留在
+/// `Transport endpoint is not connected` 状态。现在四条路汇到同一个函数：
+/// 控制通道的 unmount / cancel、SIGINT/SIGTERM/SIGHUP、第二次 Ctrl-C（直接 MNT_DETACH）。
+///
+/// 兜底不能只有 `fusermount3`：initramfs / 容器 / CI 里往往一个 fusermount 都没有，
+/// QEMU 客户机实测就是这种情况，所以 `umount2(MNT_DETACH)` 这一档必须在。
+#[cfg(unix)]
+fn install_teardown_watcher(session: Option<&Session>, mountpoint: &Path) {
+    let shared = session.map(|s| std::sync::Arc::clone(&s.shared));
+    let mnt = mountpoint.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        // `seen_mounted` 防一个真实竞态：信号可能比 `mount2` 更早到。
+        // 那时去摘挂载什么也做不了，只能等它挂上再摘。否则会留下一个
+        // "谁也没卸"的挂载点，而进程还活着。
+        let mut seen_mounted = false;
+        loop {
+            seen_mounted |= qzsfs_control::is_mounted(&mnt);
+            let asked = shared
+                .as_ref()
+                .is_some_and(|s| s.unmount_requested() || s.cancelled());
+            let signalled =
+                shutdown_requested() && (seen_mounted || FORCE_SHUTDOWN.load(Ordering::SeqCst));
+            if asked || signalled {
+                break;
             }
-            teardown_mount(&mnt);
-        });
-    }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        teardown_mount(&mnt);
+    });
+}
 
-    // `mounted` 由内核的 mountinfo 说了算：mount2 要等到卸载才返回，不能拿它当"挂上了"。
-    if let Some(s) = session.as_ref() {
+/// `mounted` 由内核的 mountinfo 说了算：mount2 要等到卸载才返回，不能拿它当"挂上了"。
+#[cfg(unix)]
+fn install_mounted_reporter(session: Option<&Session>, mountpoint: &Path) {
+    if let Some(s) = session {
         let shared = std::sync::Arc::clone(&s.shared);
         let mnt = mountpoint.to_string_lossy().into_owned();
         std::thread::spawn(move || {
@@ -506,23 +515,97 @@ fn run() -> ExitCode {
             }
         });
     }
+}
 
-    match fuser::mount2(tree, &mountpoint, &options) {
+#[cfg(unix)]
+fn run() -> ExitCode {
+    let args: Vec<String> = qz_cli_support::args();
+    let opts = match parse_args(&args) {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    let (Some(image), Some(mountpoint)) = (opts.image.as_deref(), opts.mountpoint.as_deref())
+    else {
+        eprintln!(
+            "用法：qzsfs-fuse <镜像> <挂载点> [--rw] [--passphrase-file 文件 | --passphrase-fd N]\n\
+             \x20     [--control[=目录]] [--session-id=ID] [--events=jsonl] [--control-only]"
+        );
+        return ExitCode::from(1);
+    };
+    let Some(pass) = opts.pass.as_ref() else {
+        eprintln!("要解锁：给 --passphrase-file / --passphrase-fd=N，或设 QZSFS_PASSPHRASE");
+        return ExitCode::from(1);
+    };
+
+    // ── 挂载前检查（F14） ──
+    let created_mountpoint = match preflight_or_exit(&opts, mountpoint) {
+        Ok(created) => created,
+        Err(code) => return code,
+    };
+    report_dump_hardening();
+
+    let tree = match if opts.rw {
+        Tree::open_rw(image, pass)
+    } else {
+        Tree::open(image, pass)
+    } {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("开卷失败：{e}");
+            // 挂载点是这次建的、又没挂上：别把自己的垃圾留给用户。
+            cleanup_mountpoint(mountpoint, created_mountpoint);
+            return ExitCode::from(e.exit_code());
+        }
+    };
+
+    let session = match start_session(&opts, image, mountpoint, created_mountpoint) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    if opts.control_only {
+        return run_control_only(session.as_ref(), mountpoint);
+    }
+
+    // 信号收尾：Ctrl-C 走与 `qzsfs unmount` 完全相同的路径。
+    install_shutdown_hook();
+    install_teardown_watcher(session.as_ref(), mountpoint);
+    install_mounted_reporter(session.as_ref(), mountpoint);
+
+    match fuser::mount2(tree, mountpoint, &mount_options(opts.rw)) {
         Ok(()) => {
             if let Some(s) = session.as_ref() {
                 s.shared.set_mounted(false);
                 s.emit(&qzsfs_control::Event::Bye { code: 0 });
             }
-            cleanup_mountpoint(&mountpoint, created_mountpoint);
+            cleanup_mountpoint(mountpoint, created_mountpoint);
             ExitCode::SUCCESS
         }
         Err(e) => {
             // 不再写"（需要 /dev/fuse 与 fusermount3）"那种固定文案：
             // 真实原因可能是挂载点不存在、目录已被占用、权限不足，四类的处置完全不同。
             eprintln!("挂载失败：{e}");
-            eprintln!("  {}", mount_error_hint(&e, &mountpoint));
-            cleanup_mountpoint(&mountpoint, created_mountpoint);
+            eprintln!("  {}", mount_error_hint(&e, mountpoint));
+            cleanup_mountpoint(mountpoint, created_mountpoint);
             ExitCode::from(2)
+        }
+    }
+}
+
+/// 挂载前检查（F14）：三项全过才往下走。返回"挂载点是不是这次新建的"。
+///
+/// 放在开卷之前、`Session::start` 之前。两个理由：环境不对时不该先向用户要口令；
+/// 而"会话先起、挂载后失败"正是把协作者带偏的那条日志。
+/// `--control-only` 不挂内核，不该被这三项卡住。
+#[cfg(unix)]
+fn preflight_or_exit(opts: &Opts, mountpoint: &Path) -> Result<bool, ExitCode> {
+    if opts.control_only {
+        return Ok(false);
+    }
+    match preflight(mountpoint) {
+        Ok(created) => Ok(created),
+        Err(msg) => {
+            eprintln!("挂载前检查没通过：{msg}");
+            Err(ExitCode::from(2))
         }
     }
 }

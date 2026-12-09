@@ -43,7 +43,7 @@
 | AES-256-SIV | RFC 5297 Appendix A | dual SIV for file names |
 | BLAKE3 | official test vectors | digest, AAD prefix |
 
-**Rule**: vectors are exercised through each crate's own `tests/` (`qzsbox-crypto/tests/vectors.rs`, `qzsfs-crypto/tests/vectors.rs`); **constants are never copied into the implementation**; any vector change must answer "which version of the specification it came from".
+**Rule**: vectors are exercised through each crate's own `tests/` (`qzsbox-core/tests/vectors.rs`, `qzsfs-crypto/tests/vectors.rs`); **constants are never copied into the implementation**; any vector change must answer "which version of the specification it came from".
 
 ---
 

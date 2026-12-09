@@ -351,7 +351,7 @@ fn run_bin(args: &[&str]) -> (i32, Vec<u8>, String) {
     )
 }
 
-/// `create` 写出来的卷必须当场能过 `fsck`——这条才证明建卷真的自洽，
+/// `create` 写出来的卷必须当场能过 `fsck`。这条才证明建卷真的自洽，
 /// 而不只是"文件长度对了"。
 #[test]
 fn create_builds_a_volume_that_fsck_accepts() {
@@ -398,7 +398,7 @@ fn create_builds_a_volume_that_fsck_accepts() {
     ]);
     assert_eq!(code, 0, "{err}");
 
-    // 参数校验：不对齐 / 太小 / 没口令 —— 一律 1，且不落盘
+    // 参数校验：不对齐 / 太小 / 没口令，一律 1，且不落盘
     let x1 = dir.join("x1.qzs");
     let x2 = dir.join("x2.qzs");
     let x3 = dir.join("x3.qzs");

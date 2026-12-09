@@ -5,7 +5,7 @@
 //!
 //! 只处理 0..1096 这段明文：magic、版本、容量、uuid、seq、nonce、密钥槽。
 //! 加密体（1112..4096）与 tag（1096..1112）属于 `qzsfs-crypto`，
-//! 因为解它需要 DEK——而 DEK 来自密钥槽，所以顺序永远是：
+//! 因为解它需要 DEK，而 DEK 来自密钥槽，所以顺序永远是：
 //! 读明文头 → 解锁 → 取 DEK → 试解 A/B → 选 `sb_seq` 较大者。
 //!
 //! D3 的结论在这里：`total_blocks` 放明文头，`qzsfs info` 不带口令也能报容量。
@@ -171,7 +171,7 @@ impl<'a> PlainHeader<'a> {
     /// 加密体 AAD：明文头整段 0..1096。
     ///
     /// 把 total_blocks、uuid、seq、nonce 全部绑进认证，改任何一个字节都会
-    /// 让加密体解不开——这是"容量不可被悄悄改小"的唯一保证。
+    /// 让加密体解不开：这是"容量不可被悄悄改小"的唯一保证。
     pub fn aad(&self) -> &'a [u8] {
         &self.buf[..SB_HEADER_LEN]
     }
@@ -205,7 +205,7 @@ impl<'a> PlainHeader<'a> {
 /// 明文头的确定性写入端（SPEC §3）。
 ///
 /// 只写 `0..1096` 这段 AAD；`sb_tag`（1096..1112）与加密体（1112..4096）保持全 0，
-/// 由 `qzsfs-crypto` 在拿到 DEK 后就位——所以这个函数**不需要任何密码学**，
+/// 由 `qzsfs-crypto` 在拿到 DEK 后就位，所以这个函数**不需要任何密码学**，
 /// 也不产生随机数：同样的输入必须在任何平台上产出逐字节相同的块。
 ///
 /// 它存在的唯一理由：让"空卷明文头"成为可比对的 golden。整卷 golden 要等
@@ -386,7 +386,7 @@ mod tests {
         assert!(block[SB_HEADER_LEN..].iter().all(|&b| b == 0));
     }
 
-    /// 同样输入必须逐字节相同——这是跨平台比对的前提，不是可选优化。
+    /// 同样输入必须逐字节相同（跨平台比对的前提，不是可选优化）。
     #[test]
     fn encode_is_deterministic() {
         assert_eq!(draft().encode(), draft().encode());

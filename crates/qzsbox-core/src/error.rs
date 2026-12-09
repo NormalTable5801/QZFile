@@ -8,7 +8,7 @@
 //! 由 CLI 统一取 `exit_code()`。
 //!
 //! 注意 **3 / 4 / 5 必须分开**：3 是"数据坏了或密钥错"，4 是"这封不是给我的"，
-//! 5 是"口令错"。但 3 内部不再细分——密钥错与密文坏对外是同一句话。
+//! 5 是"口令错"。但 3 内部不再细分：密钥错与密文坏对外是同一句话。
 
 use std::fmt;
 use std::io;
@@ -110,18 +110,5 @@ impl From<QbError> for BoxError {
 impl From<io::Error> for BoxError {
     fn from(e: io::Error) -> Self {
         Self::Io(e)
-    }
-}
-
-impl From<qzsbox_crypto::CryptoError> for BoxError {
-    fn from(e: qzsbox_crypto::CryptoError) -> Self {
-        match e {
-            // 低阶点、tag 不对、密钥不对：出口都是 3，不区分
-            qzsbox_crypto::CryptoError::WeakPublicKey | qzsbox_crypto::CryptoError::AuthFailed => {
-                Self::Auth
-            }
-            qzsbox_crypto::CryptoError::LengthOverflow => Self::Auth,
-            qzsbox_crypto::CryptoError::Params => Self::BadPassphrase,
-        }
     }
 }

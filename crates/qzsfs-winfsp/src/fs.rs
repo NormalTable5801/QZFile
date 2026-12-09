@@ -196,7 +196,7 @@ fn split_path(path: &str) -> Option<(String, String)> {
 // 时间不换算：core 的 inode 里 `atime/mtime/ctime/crtime` 本来就是
 // **100 ns since 1601**（与 Windows `FILETIME` 同一把尺），直接搬进 `FileInfo`
 // 就是对的。这里曾经按"Unix 秒"再换算一次，结果是秒数被当成 FILETIME 再乘 1e7，
-// 饱和成 u64::MAX——`Test-Path`、资源管理器、VS Code 都会报
+// 饱和成 u64::MAX：`Test-Path`、资源管理器、VS Code 都会报
 // "Not a valid Win32 FileTime"。FUSE 侧的 `filetime()` 走的是反方向，没这个问题。
 
 fn attributes(node: &Inode) -> u32 {

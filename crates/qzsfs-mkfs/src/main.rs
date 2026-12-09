@@ -3,7 +3,7 @@
 
 //! `mini-mkfs` 命令行：`mini-mkfs --size 8GiB --out /path/img [--seed hex] [--label 文本]`。
 //!
-//! 只打印摘要与整镜像 BLAKE3，不提供任何"改卷"动作——它是生成器，不是工具。
+//! 只打印摘要与整镜像 BLAKE3，不提供任何"改卷"动作：它是生成器，不是工具。
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,7 +26,7 @@ fn run() -> Result<(), String> {
     let mut seed_hex: Option<String> = None;
     let mut label = "qzsfs-test".to_string();
 
-    let mut args = std::env::args().skip(1);
+    let mut args = qz_cli_support::args().into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--size" => size = args.next().ok_or("--size 缺值")?,

@@ -4,7 +4,7 @@
 //! Windows WinFsp 后端，只做协议翻译，不做语义修正。
 //!
 //! 语义全部落在 `qzsfs-core`：这里是 WinFsp 的 `FileSystemContext` 适配层。
-//! 与 `qzsfs-fuse` 的分工一样——路径拆分、错误码映射、目录项打包，
+//! 与 `qzsfs-fuse` 的分工一样：路径拆分、错误码映射、目录项打包，
 //! 不碰块、不碰 journal。
 //!
 //! 已知简化（和 fuse 后端一致，文档里登记过）：

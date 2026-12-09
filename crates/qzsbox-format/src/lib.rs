@@ -6,7 +6,7 @@
 //! 见 docs/QZSBOX-SPEC.md（字节级）与 docs/QZSBOX-DESIGN.md §4–§6。
 //!
 //! 本 crate 是胶囊格式的唯一事实来源：常量、偏移、长度算术、明文前缀校验
-//! 都在这里；`qzsbox-core` / `qzsbox-crypto` 只引用它，不自己复制数字。
+//! 都在这里；`qzsbox-core` 只引用它，不自己复制数字。
 //!
 //! 不做的事：不持有密钥、不做 AEAD、不读磁盘。
 //!

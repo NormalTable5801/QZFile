@@ -255,7 +255,7 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
         "--porcelain".to_string(),
     ];
 
-    // 口令走文件塞给 helper 的 stdin，helper 再写成帧——GUI 这段代码一个字节都没写。
+    // 口令走文件塞给 helper 的 stdin，helper 再写成帧：GUI 这段代码一个字节都没写。
     let pass_file = scratch("handshake").join("pass.txt");
     std::fs::write(&pass_file, format!("{PASS}\n")).unwrap();
     let stdin = Stdio::from(std::fs::File::open(&pass_file).unwrap());

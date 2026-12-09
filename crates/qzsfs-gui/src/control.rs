@@ -14,7 +14,7 @@
 //! 为什么要拆两根：Unix 上可以用 `SO_RCVTIMEO` 让 `recv` 每 200 ms 返回一次，
 //! 一套循环"先发后读"就够了；**Windows 的命名管道没有读超时**（
 //! `Conn::set_read_timeout` 在那边是空操作），单循环就会卡死在 `recv`，
-//! 连上之后再也发不出 `Unmount`——实测症状就是"挂载成功，卸载按钮点了没反应"。
+//! 连上之后再也发不出 `Unmount`：实测症状就是"挂载成功，卸载按钮点了没反应"。
 //! 拆开之后两个平台同一条路径。
 //!
 //! 线程退出条件：收到 `Bye`、对端关连接、或 UI 丢掉 `Attach`（`cmd_tx` 断）。
@@ -44,7 +44,7 @@ impl std::fmt::Debug for Attach {
 }
 
 impl Attach {
-    /// 连一个会话。连不上就是连不上——不重试、不假装"马上就绪"。
+    /// 连一个会话。连不上就是连不上：不重试、不假装"马上就绪"。
     pub fn connect(info: &SessionInfo) -> io::Result<Self> {
         let conn = connect(info)?;
         conn.set_read_timeout(Some(Duration::from_millis(200)))?;
@@ -94,7 +94,7 @@ impl Attach {
 
 /// 写半边：把 UI 的命令写出去，把读线程收来的事件转给 UI，顺手补 Ping。
 ///
-/// 这个循环**一次都不阻塞在读上**——读全在 [`read_loop`] 里。
+/// 这个循环**一次都不阻塞在读上**：读全在 [`read_loop`] 里。
 fn pump(mut conn: Conn, cmd_rx: Receiver<Command>, ev_tx: Sender<Event>) {
     // 复制一份句柄给读线程：Unix 是 `dup`，Windows 是 `DuplicateHandle`。
     let reader = match conn.try_clone() {
@@ -128,7 +128,7 @@ fn pump(mut conn: Conn, cmd_rx: Receiver<Command>, ev_tx: Sender<Event>) {
                     }
                 }
                 Err(TryRecvError::Empty) => break,
-                // 读线程退了（对端关连接）——这边也没有继续的意义
+                // 读线程退了（对端关连接）。这边也没有继续的意义
                 Err(TryRecvError::Disconnected) => return,
             }
         }

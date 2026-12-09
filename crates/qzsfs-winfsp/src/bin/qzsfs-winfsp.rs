@@ -20,7 +20,7 @@
 //! 之后按回车，或直接结束进程。
 //!
 //! **Ctrl-C 与 Linux 侧同一语义**（`docs/CROSS-PLATFORM-REMEDIATION.md` §2 F14）：控制台事件
-//! 处理器只置位，主循环看到之后 `drop(host)` 摘盘符——和 `qzsfs unmount` 走同一条路。
+//! 处理器只置位，主循环看到之后 `drop(host)` 摘盘符，和 `qzsfs unmount` 走同一条路。
 //! 在此之前 Ctrl-C 是直接终止进程：写回缓存来不及刷、盘符留着、日志一个字都没有。
 
 // 平台范围：Windows / Linux。第三种目标在这里红。
@@ -73,7 +73,7 @@ mod imp {
 
     /// 挂载后把 Ctrl-C 接过来：先收尾，再退出。
     ///
-    /// 在此之前这一端是"直接终止进程"——和 Linux 侧改之前完全一样。
+    /// 在此之前这一端是"直接终止进程"，和 Linux 侧改之前完全一样。
     #[allow(unsafe_code)]
     fn install_shutdown_hook() {
         use windows::Win32::System::Console::{PHANDLER_ROUTINE, SetConsoleCtrlHandler};
@@ -102,7 +102,7 @@ mod imp {
         ExitCode::from(2)
     }
 
-    /// 从继承来的管道读一帧口令。Windows 上只支持 fd 0（stdin）——
+    /// 从继承来的管道读一帧口令。Windows 上只支持 fd 0（stdin）：
     /// GUI（`qzsfs-gui`）与 `qzsfs mount` 递下来的都是 0。
     fn read_pass_fd(fd: i32) -> Result<Vec<u8>, String> {
         if fd != 0 {
@@ -144,7 +144,7 @@ mod imp {
     /// 只解析开关，**未知的 `-` / `--` 一律拒绝**。
     ///
     /// 这条不是洁癖：`--passphrase-file` 曾经没被识别，落进位置参数，
-    /// 后端拿"文件路径"当口令去开卷，报出来是 `STATUS_ACCESS_DENIED`——
+    /// 后端拿"文件路径"当口令去开卷，报出来是 `STATUS_ACCESS_DENIED`：
     /// 看着像权限问题，其实是口令错了。宁可在这里报错，
     /// 也不要把命令行拼错翻译成认证失败。
     fn parse_args(argv: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
@@ -206,13 +206,13 @@ mod imp {
     /// 挂载前先把 WinFsp 的 DLL 加载进来。
     ///
     /// 绑定是 `/DELAYLOAD` 的：找不到时进程会在第一次调用时直接死掉（退出码
-    /// `0xC06D007E`），Rust 侧一个字都印不出来——看着像"挂载后秘制崩溃"，CLI 还会
+    /// `0xC06D007E`），Rust 侧一个字都印不出来，看着像"挂载后秘制崩溃"，CLI 还会
     /// 把它归一成"后端被信号终止"（退出码 2）。
     ///
     /// 光警告不够：GUI 从资源管理器起，进程的 PATH 就是系统 PATH，通常没有
     /// `WinFsp\bin`，用户也没有地方去设。所以照 winfsp 官方 crate 的顺序自己加载：
     /// 先按名字让 Windows 找（exe 同目录 / PATH），再查安装时写进注册表的
-    /// `InstallDir`。后者比猜 `Program Files` 准——这台机器就装在
+    /// `InstallDir`。后者比猜 `Program Files` 准，这台机器就装在
     /// `D:\Program Files (x86)\WinFsp`。
     fn ensure_winfsp_loaded() -> Result<(), String> {
         if try_load(DLL_NAME) {
@@ -280,20 +280,24 @@ mod imp {
 
     #[allow(unreachable_code)]
     pub(crate) fn main() -> ExitCode {
-        let argv: Vec<OsString> = std::env::args_os().skip(1).collect();
+        let argv: Vec<OsString> = qz_cli_support::args_os();
         if argv
             .iter()
             .any(|a| matches!(a.to_string_lossy().as_ref(), "-h" | "--help"))
         {
             return usage();
         }
-        let parsed = match parse_args(argv) {
-            Ok(p) => p,
+        match parse_args(argv) {
+            Ok(parsed) => run(parsed),
             Err(e) => {
                 eprintln!("{e}");
-                return usage();
+                usage()
             }
-        };
+        }
+    }
+
+    /// 参数就绪之后的两条路：只起控制通道，或者真挂载。
+    fn run(parsed: Args) -> ExitCode {
         let Args {
             read_only,
             pass_fd,
@@ -316,11 +320,10 @@ mod imp {
             return ExitCode::from(2);
         }
         let image = PathBuf::from(image);
-        let mount_path = Path::new(mount_point);
 
         // 会话参数：两个分支（真挂载 / --control-only）共用。
-        let mut opts =
-            StartOptions::new(&image, mount_path, !read_only).with_backend("qzsfs-winfsp");
+        let mut opts = StartOptions::new(&image, Path::new(mount_point), !read_only)
+            .with_backend("qzsfs-winfsp");
         if let Some(id) = &session_id {
             opts.session = id.clone();
         }
@@ -329,68 +332,98 @@ mod imp {
         }
         opts.events_stdout = events_stdout;
 
-        // ── 只起控制通道，不挂载（联调协议用） ──
         if control_only {
-            let session = match Session::start(opts) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("控制通道起不来：{e}");
-                    return ExitCode::from(6);
-                }
-            };
-            println!(
-                "控制通道就绪：{}",
-                qzsfs_control::session::describe(&session.shared)
-            );
-            if session.shared.events_stdout {
-                session.emit(&qzsfs_control::Event::Ready {
-                    protocol: qzsfs_control::PROTOCOL,
-                    session: session.shared.info.session.clone(),
-                    image: session.shared.info.image.clone(),
-                    mountpoint: session.shared.info.mountpoint.clone(),
-                    rw: session.shared.info.rw,
-                    pid: session.shared.info.pid,
-                    backend: session.shared.backend.clone(),
-                });
-            }
-            let code = session.wait_for_exit();
-            return ExitCode::from(u8::try_from(code).unwrap_or(7));
+            return run_control_only(opts);
         }
 
-        // ── 真挂载 ──
-        // 优先级：管道（GUI 递的）> 口令文件 > 位置参数 > 环境变量。管道排第一是因为
-        // 它是唯一"口令不进 argv、也不进环境块"的路。
-        let passphrase = if let Some(fd) = pass_fd {
-            match read_pass_fd(fd) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("{e}");
-                    return ExitCode::from(2);
-                }
+        let passphrase = match resolve_passphrase(pass_fd, pass_file.as_deref(), positional.get(2))
+        {
+            Ok(p) => p,
+            Err(code) => return code,
+        };
+        mount_and_wait(
+            opts,
+            &image,
+            mount_point,
+            read_only,
+            pass_fd.is_some(),
+            control.is_some(),
+            &passphrase,
+        )
+    }
+
+    /// 优先级：管道（GUI 递的）> 口令文件 > 位置参数 > 环境变量。管道排第一是因为
+    /// 它是唯一"口令不进 argv、也不进环境块"的路。
+    fn resolve_passphrase(
+        pass_fd: Option<i32>,
+        pass_file: Option<&Path>,
+        third: Option<&OsString>,
+    ) -> Result<Vec<u8>, ExitCode> {
+        if let Some(fd) = pass_fd {
+            return read_pass_fd(fd).map_err(|e| {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            });
+        }
+        if let Some(path) = pass_file {
+            return read_pass_file(path).map_err(|e| {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            });
+        }
+        if let Some(p) = third {
+            return Ok(p.to_string_lossy().into_owned().into_bytes());
+        }
+        match std::env::var("QZSFS_PASSPHRASE") {
+            Ok(p) => Ok(p.into_bytes()),
+            Err(_) => {
+                eprintln!(
+                    "缺口令：给 --passphrase-fd=0、--passphrase-file 文件、\
+                     第三个参数，或设 QZSFS_PASSPHRASE。"
+                );
+                Err(ExitCode::from(2))
             }
-        } else if let Some(path) = &pass_file {
-            match read_pass_file(path) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("{e}");
-                    return ExitCode::from(2);
-                }
-            }
-        } else if let Some(p) = positional.get(2) {
-            p.to_string_lossy().into_owned().into_bytes()
-        } else {
-            match std::env::var("QZSFS_PASSPHRASE") {
-                Ok(p) => p.into_bytes(),
-                Err(_) => {
-                    eprintln!(
-                        "缺口令：给 --passphrase-fd=0、--passphrase-file 文件、\
-                         第三个参数，或设 QZSFS_PASSPHRASE。"
-                    );
-                    return ExitCode::from(2);
-                }
+        }
+    }
+
+    /// ── 只起控制通道，不挂载（联调协议用） ──
+    fn run_control_only(opts: StartOptions) -> ExitCode {
+        let session = match Session::start(opts) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("控制通道起不来：{e}");
+                return ExitCode::from(6);
             }
         };
+        println!(
+            "控制通道就绪：{}",
+            qzsfs_control::session::describe(&session.shared)
+        );
+        if session.shared.events_stdout {
+            session.emit(&qzsfs_control::Event::Ready {
+                protocol: qzsfs_control::PROTOCOL,
+                session: session.shared.info.session.clone(),
+                image: session.shared.info.image.clone(),
+                mountpoint: session.shared.info.mountpoint.clone(),
+                rw: session.shared.info.rw,
+                pid: session.shared.info.pid,
+                backend: session.shared.backend.clone(),
+            });
+        }
+        let code = session.wait_for_exit();
+        ExitCode::from(u8::try_from(code).unwrap_or(7))
+    }
 
+    /// ── 真挂载 ──
+    fn mount_and_wait(
+        opts: StartOptions,
+        image: &Path,
+        mount_point: &OsString,
+        read_only: bool,
+        pass_from_fd: bool,
+        want_control: bool,
+        passphrase: &[u8],
+    ) -> ExitCode {
         // DLL 必须在第一次 FFI 之前就位；拿不到就别往下走，否则整个进程静默消失。
         if let Err(e) = ensure_winfsp_loaded() {
             eprintln!("{e}");
@@ -398,7 +431,7 @@ mod imp {
         }
 
         // H3：先于开卷收紧本进程的 dump 面。Windows 侧是"收紧进程 DACL"的缓解，
-        // **不是** `PR_SET_DUMPABLE` 的等价物——结果照实打出来，不静默当成功。
+        // **不是** `PR_SET_DUMPABLE` 的等价物，结果照实打出来，不静默当成功。
         let h3 = qzsfs_device::harden::deny_dump();
         match h3 {
             qzsfs_device::Harden::Applied | qzsfs_device::Harden::Mitigated => {}
@@ -412,7 +445,7 @@ mod imp {
             if read_only { "只读" } else { "读写" }
         );
         install_shutdown_hook();
-        let host = match mount(&image, &passphrase, mount_point, read_only) {
+        let host = match mount(image, passphrase, mount_point, read_only) {
             Ok(h) => h,
             Err(e) => {
                 // 光印 Display 只有"挂载失败: NTRESULT"这种没信息量的话，Debug 才带 NTSTATUS。
@@ -422,7 +455,7 @@ mod imp {
         };
 
         // 会话要在挂载成功之后才建：挂不上就不该留下"看起来活着"的会话。
-        let session = if control.is_some() {
+        let session = if want_control {
             match Session::start(opts) {
                 Ok(s) => {
                     s.shared.set_mounted(true);
@@ -439,42 +472,50 @@ mod imp {
             None
         };
 
-        // 主循环：等"有人要求卸载/取消"，或 Ctrl-C。
-        if let Some(session) = session {
-            let code = loop {
-                if session.shared.unmount_requested() || shutdown_requested() {
-                    break 0u8;
-                }
-                if session.shared.cancelled() {
-                    break 7u8;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            };
-            if shutdown_requested() {
-                println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
-            }
-            // 摘盘符：host 一 drop，WinFsp 就把挂载点放掉。
-            session.shared.set_mounted(false);
-            drop(host);
-            session.emit(&Event::Bye {
-                code: i32::from(code),
-            });
-            drop(session);
-            return ExitCode::from(code);
+        match session {
+            Some(session) => wait_with_session(session, host),
+            None if pass_from_fd => wait_for_shutdown(host),
+            None => wait_for_enter(host),
         }
+    }
 
-        if pass_fd.is_some() {
-            // GUI 场景（无控制通道时）：stdin 就是那根口令管道，读帧之后已经 EOF，
-            // 再 `read_line` 会立刻拿到 EOF —— 那会让进程当场退出、挂载一闪而过。
-            println!("已挂载（由 GUI 管理生命周期）。");
-            while !shutdown_requested() {
-                std::thread::sleep(Duration::from_millis(200));
+    /// 主循环：等"有人要求卸载/取消"，或 Ctrl-C。
+    fn wait_with_session<H>(session: Session, host: H) -> ExitCode {
+        let code = loop {
+            if session.shared.unmount_requested() || shutdown_requested() {
+                break 0u8;
             }
-            drop(host);
-            return ExitCode::SUCCESS;
+            if session.shared.cancelled() {
+                break 7u8;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        if shutdown_requested() {
+            println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
         }
+        // 摘盘符：host 一 drop，WinFsp 就把挂载点放掉。
+        session.shared.set_mounted(false);
+        drop(host);
+        session.emit(&Event::Bye {
+            code: i32::from(code),
+        });
+        drop(session);
+        ExitCode::from(code)
+    }
 
-        // 回车退出是给人用的；Ctrl-C 也要能收尾，所以不能阻塞在 `read_line` 上。
+    /// GUI 场景（无控制通道时）：stdin 就是那根口令管道，读帧之后已经 EOF，
+    /// 再 `read_line` 会立刻拿到 EOF，那会让进程当场退出、挂载一闪而过。
+    fn wait_for_shutdown<H>(host: H) -> ExitCode {
+        println!("已挂载（由 GUI 管理生命周期）。");
+        while !shutdown_requested() {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        drop(host);
+        ExitCode::SUCCESS
+    }
+
+    /// 回车退出是给人用的；Ctrl-C 也要能收尾，所以不能阻塞在 `read_line` 上。
+    fn wait_for_enter<H>(host: H) -> ExitCode {
         println!("已挂载，回车退出（Ctrl-C 同样先收尾再退）。");
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {

@@ -4,7 +4,7 @@
 //! 只读路径：用 `mini-mkfs` 建的真镜像当夹具，开卷 → 列目录 → 按名解析 → 读文件。
 //!
 //! 这些用例的价值在"跨 crate"：镜像由另一个 crate 按 SPEC 写成，
-//! 本 crate 只按 SPEC 读——两边独立实现同一份偏移表，读得出来才算对。
+//! 本 crate 只按 SPEC 读：两边独立实现同一份偏移表，读得出来才算对。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -155,7 +155,7 @@ fn header_tamper_fails_over_to_b_then_refuses() {
     build(&path, &spec).unwrap();
 
     // 只改 A 的 total_blocks（偏移 40 在明文头里，属于 AAD）：
-    // A 的 tag 必然对不上，于是 B 顶上——seq 从 1 掉到 0，布局仍是 16384。
+    // A 的 tag 必然对不上，于是 B 顶上：seq 从 1 掉到 0，布局仍是 16384。
     let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     f.seek(SeekFrom::Start(40)).unwrap();
     f.write_all(&1u64.to_le_bytes()).unwrap();

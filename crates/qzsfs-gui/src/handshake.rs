@@ -11,8 +11,7 @@
 //!        └──spawn──> qzsfs-unlock  ┘  写 fd 1 的一帧口令
 //! ```
 //!
-//! 两个子进程拿到的是同一根匿名管道的两端；GUI 在 `spawn` 之后**不再持有任何一端**
-//! ——它手里从头到尾只有一个"已经交出去的句柄"，没有写过一次字节。
+//! 两个子进程拿到的是同一根匿名管道的两端；GUI 在 `spawn` 之后**不再持有任何一端**；它手里从头到尾只有一个"已经交出去的句柄"，没有写过一次字节。
 //! 这就是"口令是否可能残留在 GUI 里"从概率问题变成结构问题的落点。
 //!
 //! 通道本身跨平台同一套语义（G2）：
@@ -49,7 +48,7 @@ impl Tools {
         }
     }
 
-    /// 两个都真的存在吗？不存在就别装——GUI 不该在点击时才炸。
+    /// 两个都真的存在吗？不存在就在启动时报错，GUI 不该在点击时才炸。
     #[must_use]
     pub fn complete(&self) -> bool {
         self.cli.exists() && self.helper.exists()
@@ -108,7 +107,7 @@ impl Handshake {
             (Some(c), Some(4)) => {
                 // 干活的那个进程先退了，管道另一端已经不存在。**必须带上它的原话**：
                 // 只说"写管道失败"等于把真正的失败原因（未知参数 / 目标已存在 / 容量不合法）
-                // 全丢了——用户看到的是一句和操作对不上的话。
+                // 全丢了，用户看到的是一句和操作对不上的话。
                 let detail = self.cli_stderr.trim();
                 if detail.is_empty() {
                     format!("口令没能送出去（退出码 {c}）：对端已经退出")
@@ -139,7 +138,7 @@ pub struct Spawned {
 
 /// 起来一对进程但不等待。挂载用这条：`qzsfs mount` 会一直活着。
 ///
-/// stdout 丢掉（挂载后端只往 stderr 说话），stderr 继承——出错时用户能在
+/// stdout 丢掉（挂载后端只往 stderr 说话），stderr 继承，出错时用户能在
 /// 启动终端的日志里看到原话，而不是"GUI 说它失败了"。
 pub fn spawn(tools: &Tools, cli_args: &[String]) -> io::Result<Spawned> {
     let (cli, helper) = spawn_pair(
@@ -161,7 +160,7 @@ pub fn run(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
 /// 跑一次**带口令的 qzsbox 动作**（keygen / export-pub / open）。
 ///
 /// 与 [`run`] 唯一的区别是"干活的那个进程"换成 `qzsbox`；通道、帧格式、
-/// helper 窗口、丢 `Stdio` 的顺序全部一样——口令照样只从小窗流向 qzsbox。
+/// helper 窗口、丢 `Stdio` 的顺序全部一样，口令照样只从小窗流向 qzsbox。
 pub fn run_box(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     let (cli_child, helper_child) = spawn_pair_for(
         &tools.qzsbox,
@@ -187,7 +186,7 @@ pub fn run_box(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
 /// 跑一次带口令的 qzsbox 动作，**并逐行转交 stderr**（GUI 靠它读进度）。
 ///
 /// stdout 单独一根线程读完再汇合：只读 stderr 不读 stdout，输出稍多就会把
-/// 子进程堵在写管道上——这是"看起来卡住"的经典死锁，别省这根线程。
+/// 子进程堵在写管道上：这是"看起来卡住"的经典死锁，别省这根线程。
 pub fn run_box_lines<F>(
     tools: &Tools,
     cli_args: &[String],
@@ -244,7 +243,7 @@ where
 /// 同上，但能换 helper 的额外参数与它的 stdin。
 ///
 /// 生产路径只走 [`run`]（helper 从窗口吃输入）；测试走这里，让 helper 用
-/// `--from-stdin` 吃一份固定口令——验的是同一条管道、同一帧格式。
+/// `--from-stdin` 吃一份固定口令，验的是同一条管道、同一帧格式。
 pub fn run_with(
     tools: &Tools,
     cli_args: &[String],
@@ -317,7 +316,7 @@ fn spawn_pair(
 }
 
 /// `qzsfs` 侧的动词。窗口标题与提示要说对用户在干什么：
-/// **建卷是"给新卷设一个口令"**，不是"解锁"——写成解锁会让人以为得先有口令才能建。
+/// **建卷是"给新卷设一个口令"**，不是"解锁"；写成解锁会让人以为得先有口令才能建。
 fn qzsfs_action(cli_args: &[String]) -> &'static str {
     match cli_args.first().map(String::as_str) {
         Some("create") => "新建卷",

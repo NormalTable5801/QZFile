@@ -10,7 +10,7 @@
 //! 1. golden：每条命令/事件的 JSON 逐字节等于固件（字段名、顺序、tag 都在里面）；
 //! 2. 半包：一行分两次写，读端仍能拼出一条完整命令；
 //! 3. 粘包：一次写入两行，读端要分两次读出两条；
-//! 4. 坏帧：没换行的尾巴、超过 64 KiB 的行、坏 JSON —— 都是**错误**，不是 panic。
+//! 4. 坏帧：没换行的尾巴、超过 64 KiB 的行、坏 JSON，都是**错误**，不是 panic。
 //!
 //! 整文件只在 Unix 上编译：会话目录与 `Conn` 走 Unix domain socket，
 //! Windows 侧的控制通道（命名管道版）是 G2 之后的活，本版还没有。
@@ -158,7 +158,7 @@ fn truncated_tail_is_an_error() {
     client.write_all(b"{\"cmd\":\"ping\"}").expect("write");
     client.flush().expect("flush");
     // 必须关掉写端：不关就是"对端还在等下一段"，读端有理由继续等。
-    // 关掉之后读到的是一条没有换行的残帧——这才是要判的错。
+    // 关掉之后读到的是一条没有换行的残帧。这才是要判的错。
     drop(client);
     let err = conn.recv_command().expect_err("没有换行就该报错");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);

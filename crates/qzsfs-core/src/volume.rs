@@ -173,39 +173,20 @@ impl Volume {
         writable: bool,
         allow_dirty: bool,
     ) -> Result<Self, MountError> {
-        let mut file = if writable {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)?
-        } else {
-            File::open(path)?
-        };
+        let mut file = open_image_file(path, writable)?;
         let sb_a = read_block_raw(&mut file, 0)?;
         let sb_b = read_block_raw(&mut file, 1)?;
 
-        let ha = PlainHeader::parse(&sb_a)
-            .ok()
-            .filter(|h| h.validate().is_ok());
-        let hb = PlainHeader::parse(&sb_b)
-            .ok()
-            .filter(|h| h.validate().is_ok());
+        let ha = valid_header(&sb_a);
+        let hb = valid_header(&sb_b);
         if ha.is_none() && hb.is_none() {
             return Err(MountError::Format("两块超级块的明文头都不合法"));
         }
 
-        // 解锁：先 A 后 B，8 个槽里第一个解得开的就是它。
-        let mut unlocked: Option<([u8; 16], usize, Key)> = None;
-        for (raw, header) in [(&sb_a, ha.as_ref()), (&sb_b, hb.as_ref())] {
-            let Some(h) = header else { continue };
-            if let Some((slot_index, dek)) = unlock_any(raw, h, passphrase) {
-                unlocked = Some((h.image_uuid(), slot_index, dek));
-                break;
-            }
-        }
-        let (uuid, slot_index, dek) = unlocked.ok_or(MountError::Unlock)?;
+        let (uuid, slot_index, dek) =
+            unlock_superblocks(&sb_a, &sb_b, ha.as_ref(), hb.as_ref(), passphrase)?;
 
-        // 两份头的 uuid 必须一致，否则 B 的体解不开（k_meta 的派生盐不同）——直接拒。
+        // 两份头的 uuid 必须一致，否则 B 的体解不开（k_meta 的派生盐不同），直接拒。
         if let Some(b) = hb.as_ref()
             && b.image_uuid() != uuid
         {
@@ -213,54 +194,16 @@ impl Volume {
         }
 
         let keys = ImageKeys::derive(&dek, &uuid);
-
-        let mut candidates: Vec<(u64, SuperblockBody, u64, u64)> = Vec::new();
-        for (block, header) in [(0u64, ha.as_ref()), (1u64, hb.as_ref())] {
-            let Some(h) = header else { continue };
-            let raw = if block == 0 { &sb_a } else { &sb_b };
-            let Ok((body_plain, seq)) = open_superblock(&keys.k_meta, raw) else {
-                continue;
-            };
-            let body = SuperblockBody::parse(&body_plain).map_err(|e| {
-                MountError::Format(match e {
-                    qzsfs_format::BodyError::NonZeroReserved => "超级块体保留区非 0",
-                    qzsfs_format::BodyError::UndefinedStateBit => "超级块体 state 含未定义位",
-                    qzsfs_format::BodyError::BadLabel => "超级块体卷标不合法",
-                })
-            })?;
-            candidates.push((seq, body, h.total_blocks(), block));
-        }
-        if candidates.is_empty() {
-            return Err(MountError::Auth);
-        }
-        candidates.sort_by_key(|c| c.0);
         let (seq, body, header_total_blocks, sb_block) =
-            candidates.pop().ok_or(MountError::Auth)?;
+            pick_superblock(&sb_a, &sb_b, ha.as_ref(), hb.as_ref(), &keys)?;
 
         // 布局算术比对：体里每个区域都必须等于 §2 的公式算出来的值。
         let layout = Layout::from_total_blocks(header_total_blocks)
             .map_err(|_| MountError::Layout("total_blocks 无法推出布局"))?;
         check_layout(&layout, &body)?;
-
-        // 镜像长度必须够：截断的镜像能读出前两块，但后面每一次读都会撞 EOF，
-        // 那不是"卷坏了某一块"，而是整卷不可用——在开卷处一次拒掉（码 6）。
-        let expected = layout.image_blocks * BLOCK_SIZE;
-        let actual = file.metadata()?.len();
-        if actual < expected {
-            return Err(MountError::Format("镜像长度不足，疑似被截断"));
-        }
-
+        check_image_len(&file, &layout)?;
         if !allow_dirty {
-            if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
-                return Err(MountError::Layout(
-                    "卷标记 needs_recovery，先跑 recover 再挂",
-                ));
-            }
-            if body.journal_head != body.journal_tail {
-                return Err(MountError::Layout(
-                    "journal 未清空（head≠tail），先跑 recover",
-                ));
-            }
+            check_clean(&body)?;
         }
 
         // 记下胜出那一块的原始字节：写回时保留密钥槽与 uuid，只改 seq / nonce / 体。
@@ -671,4 +614,96 @@ fn read_block_raw(file: &mut File, block: u64) -> Result<[u8; BLOCK_SIZE as usiz
     let mut buf = [0u8; BLOCK_SIZE as usize];
     file.read_exact(&mut buf)?;
     Ok(buf)
+}
+
+/// 以只读或读写打开镜像文件。
+fn open_image_file(path: impl AsRef<Path>, writable: bool) -> Result<File, MountError> {
+    if writable {
+        Ok(std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?)
+    } else {
+        Ok(File::open(path)?)
+    }
+}
+
+/// 明文头解析 + 校验，任一失败都视作这一块头不可用。
+fn valid_header(raw: &[u8; BLOCK_SIZE as usize]) -> Option<PlainHeader<'_>> {
+    PlainHeader::parse(raw)
+        .ok()
+        .filter(|h| h.validate().is_ok())
+}
+
+/// 解锁：先 A 后 B，8 个槽里第一个解得开的就是它。
+fn unlock_superblocks(
+    sb_a: &[u8; BLOCK_SIZE as usize],
+    sb_b: &[u8; BLOCK_SIZE as usize],
+    ha: Option<&PlainHeader<'_>>,
+    hb: Option<&PlainHeader<'_>>,
+    passphrase: &[u8],
+) -> Result<([u8; 16], usize, Key), MountError> {
+    for (raw, header) in [(sb_a, ha), (sb_b, hb)] {
+        let Some(h) = header else { continue };
+        if let Some((slot_index, dek)) = unlock_any(raw, h, passphrase) {
+            return Ok((h.image_uuid(), slot_index, dek));
+        }
+    }
+    Err(MountError::Unlock)
+}
+
+/// 两块超级块都试解体，取 seq 最大的那块。都解不开就是认证失败。
+fn pick_superblock(
+    sb_a: &[u8; BLOCK_SIZE as usize],
+    sb_b: &[u8; BLOCK_SIZE as usize],
+    ha: Option<&PlainHeader<'_>>,
+    hb: Option<&PlainHeader<'_>>,
+    keys: &ImageKeys,
+) -> Result<(u64, SuperblockBody, u64, u64), MountError> {
+    let mut candidates: Vec<(u64, SuperblockBody, u64, u64)> = Vec::new();
+    for (block, header) in [(0u64, ha), (1u64, hb)] {
+        let Some(h) = header else { continue };
+        let raw = if block == 0 { sb_a } else { sb_b };
+        let Ok((body_plain, seq)) = open_superblock(&keys.k_meta, raw) else {
+            continue;
+        };
+        let body = SuperblockBody::parse(&body_plain).map_err(|e| {
+            MountError::Format(match e {
+                qzsfs_format::BodyError::NonZeroReserved => "超级块体保留区非 0",
+                qzsfs_format::BodyError::UndefinedStateBit => "超级块体 state 含未定义位",
+                qzsfs_format::BodyError::BadLabel => "超级块体卷标不合法",
+            })
+        })?;
+        candidates.push((seq, body, h.total_blocks(), block));
+    }
+    if candidates.is_empty() {
+        return Err(MountError::Auth);
+    }
+    candidates.sort_by_key(|c| c.0);
+    candidates.pop().ok_or(MountError::Auth)
+}
+
+/// 镜像长度必须够：截断的镜像能读出前两块，但后面每一次读都会撞 EOF，
+/// 那不是"卷坏了某一块"，而是整卷不可用：在开卷处一次拒掉（码 6）。
+fn check_image_len(file: &File, layout: &Layout) -> Result<(), MountError> {
+    let expected = layout.image_blocks * BLOCK_SIZE;
+    if file.metadata()?.len() < expected {
+        return Err(MountError::Format("镜像长度不足，疑似被截断"));
+    }
+    Ok(())
+}
+
+/// 没拿 allow_dirty 时，needs_recovery 或 journal 未清空都拒挂。
+fn check_clean(body: &SuperblockBody) -> Result<(), MountError> {
+    if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
+        return Err(MountError::Layout(
+            "卷标记 needs_recovery，先跑 recover 再挂",
+        ));
+    }
+    if body.journal_head != body.journal_tail {
+        return Err(MountError::Layout(
+            "journal 未清空（head≠tail），先跑 recover",
+        ));
+    }
+    Ok(())
 }

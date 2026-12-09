@@ -64,7 +64,7 @@ fn change_passphrase_switches_slots_and_keeps_data() {
 }
 
 /// 改密之后再写一笔、再开卷：如果 `sb_raw` 没跟着换，写超级块时会把旧槽写回去，
-/// 新口令会在"下一次写"之后悄悄失效——这条用例专门盯它。
+/// 新口令会在"下一次写"之后悄悄失效。这条用例专门盯它。
 #[test]
 fn change_passphrase_survives_later_writes() {
     let path = image("passwd-write");

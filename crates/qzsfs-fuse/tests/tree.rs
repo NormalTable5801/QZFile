@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! 挂载本身要 `/dev/fuse`，沙箱里没有——所以这里测的是挂载点背后的那层翻译：
+//! 挂载本身要 `/dev/fuse`，沙箱里没有，所以这里测的是挂载点背后的那层翻译：
 //! inode 号映射、属性换算、目录列举、按偏移读。逻辑对了，回调只是搬运。
 
 #![cfg(unix)]

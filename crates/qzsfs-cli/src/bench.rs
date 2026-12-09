@@ -5,14 +5,14 @@
 //!
 //! 与 SPEC §10 示例的差别只有一处，写在这里免得日后当成 bug：
 //! SPEC 写的是 `qzsfs bench qzsfs.bin --size 1G`，即在给定镜像上跑。本实现改成
-//! "自己建一个临时卷、跑完删掉"—— 因为在用户的真卷里写 1 GiB 基准数据，
+//! "自己建一个临时卷、跑完删掉"：在用户的真卷里写 1 GiB 基准数据，
 //! 轻则占满容量，重则把 `write_ops` 打掉一半。基准要的是一个可丢弃的靶子，
 //! 不是用户的保险箱。
 //!
 //! 数字只对自己有意义：同一台机器、同一份命令才能对比（PERF.md 的口径）。
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use qzsfs_core::Volume;
 use qzsfs_mkfs::{CreateOptions, create_image};
@@ -38,6 +38,65 @@ impl Default for Plan {
             meta_ops: 200,
         }
     }
+}
+
+/// `qzsfs bench [--size 卷] [--file 数据量] [--ops 次数] [--dir 目录]`
+///
+/// 没有镜像参数：bench 自己建临时卷（理由见模块注释）。
+pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
+    use crate::args::take_value;
+
+    let mut plan = Plan::default();
+    let mut dir = std::env::temp_dir();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--size" => {
+                let v = take_value(args, &mut i, arg)?;
+                plan.volume_bytes = qzsfs_format::parse_size(v).map_err(|e| {
+                    eprintln!("--size 解析不了：{v}（{e}）");
+                    1
+                })?;
+            }
+            "--file" => {
+                let v = take_value(args, &mut i, arg)?;
+                plan.file_bytes = qzsfs_format::parse_size(v).map_err(|e| {
+                    eprintln!("--file 解析不了：{v}（{e}）");
+                    1
+                })?;
+            }
+            "--ops" => {
+                let v = take_value(args, &mut i, arg)?;
+                plan.random_ops = v.parse().map_err(|_| {
+                    eprintln!("--ops 要整数：{v}");
+                    1
+                })?;
+                plan.meta_ops = plan.random_ops;
+            }
+            "--dir" => {
+                dir = std::path::PathBuf::from(take_value(args, &mut i, arg)?);
+            }
+            other => {
+                eprintln!("未知参数 {other}");
+                return Err(1);
+            }
+        }
+    }
+    run(&plan, &dir)
+}
+
+/// 一次基准的计时结果。
+struct Measured {
+    mkfs: Duration,
+    seq_write: Duration,
+    seq_read: Duration,
+    rand_write: Duration,
+    meta: Duration,
+    fsck: Duration,
+    clean: bool,
+    blocks_written: u64,
+    write_ops: u64,
 }
 
 pub(crate) fn run(plan: &Plan, dir: &Path) -> Result<(), u8> {
@@ -80,21 +139,51 @@ pub(crate) fn run(plan: &Plan, dir: &Path) -> Result<(), u8> {
         1
     })?;
 
-    // —— 顺序写：一个文件，走分块事务 ——
-    let payload = vec![0xa5u8; plan.file_bytes as usize];
+    let (ino, seq_write) = write_seq(&mut vol, root, plan.file_bytes)?;
+    let seq_read = read_seq(&mut vol, ino, plan.file_bytes)?;
+    let rand_write = write_random(&mut vol, ino, plan.file_bytes, plan.random_ops)?;
+    let meta = churn_meta(&mut vol, root, plan.meta_ops)?;
+
+    let fsck_t = Instant::now();
+    let clean = vol.fsck().map(|r| r.is_clean()).unwrap_or(false);
+    let fsck = fsck_t.elapsed();
+    drop(vol);
+
+    let _ = std::fs::remove_file(&image);
+
+    let m = Measured {
+        mkfs,
+        seq_write,
+        seq_read,
+        rand_write,
+        meta,
+        fsck,
+        clean,
+        blocks_written: report.blocks_written,
+        write_ops: report.write_ops,
+    };
+    print_report(plan, &m, total.elapsed());
+    Ok(())
+}
+
+/// 顺序写：一个文件，走分块事务。
+fn write_seq(vol: &mut Volume, root: u64, bytes: u64) -> Result<(u64, Duration), u8> {
+    let payload = vec![0xa5u8; bytes as usize];
     let t = Instant::now();
     let ino = vol.put_file(root, "bench.bin", &payload).map_err(|e| {
         eprintln!("顺序写失败：{e}");
         e.exit_code()
     })?;
-    let seq_write = t.elapsed();
+    Ok((ino, t.elapsed()))
+}
 
-    // —— 顺序读：按 128 KiB 分段（和 FUSE 预读窗口同粒度）——
+/// 顺序读：128 KiB 一段，和 FUSE 预读窗口同粒度。
+fn read_seq(vol: &mut Volume, ino: u64, bytes: u64) -> Result<Duration, u8> {
     let t = Instant::now();
     let mut off = 0u64;
     let mut sum = 0u64;
-    while off < plan.file_bytes {
-        let want = (plan.file_bytes - off).min(128 << 10);
+    while off < bytes {
+        let want = (bytes - off).min(128 << 10);
         let chunk = vol.read_file_range(ino, off, want as usize).map_err(|e| {
             eprintln!("顺序读失败：{e}");
             e.exit_code()
@@ -102,14 +191,16 @@ pub(crate) fn run(plan: &Plan, dir: &Path) -> Result<(), u8> {
         sum += chunk.len() as u64;
         off += want;
     }
-    let seq_read = t.elapsed();
-    assert_eq!(sum, plan.file_bytes);
+    assert_eq!(sum, bytes);
+    Ok(t.elapsed())
+}
 
-    // —— 随机 4 KiB 写：LCG 生成偏移，不引入 rand 依赖 ——
+/// 随机 4 KiB 写：LCG 生成偏移，不引入 rand 依赖。
+fn write_random(vol: &mut Volume, ino: u64, bytes: u64, ops: u64) -> Result<Duration, u8> {
     let t = Instant::now();
     let mut seed = 0x5a5a_1234_9e37_79b9u64;
-    let blocks = plan.file_bytes / 4096;
-    for _ in 0..plan.random_ops {
+    let blocks = bytes / 4096;
+    for _ in 0..ops {
         seed = seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
@@ -120,76 +211,71 @@ pub(crate) fn run(plan: &Plan, dir: &Path) -> Result<(), u8> {
                 e.exit_code()
             })?;
     }
-    let rand_write = t.elapsed();
+    Ok(t.elapsed())
+}
 
-    // —— 元数据：建 N 个 4 KiB 文件，再全删 ——
+/// 元数据：建 N 个 4 KiB 文件，再全删。
+fn churn_meta(vol: &mut Volume, root: u64, ops: u64) -> Result<Duration, u8> {
     let t = Instant::now();
-    for i in 0..plan.meta_ops {
+    for i in 0..ops {
         let name = format!("m{i:05}.bin");
         vol.put_file(root, &name, &[0x11u8; 4096]).map_err(|e| {
             eprintln!("元数据建文件失败：{e}");
             e.exit_code()
         })?;
     }
-    for i in 0..plan.meta_ops {
+    for i in 0..ops {
         let name = format!("m{i:05}.bin");
         vol.unlink(root, &name).map_err(|e| {
             eprintln!("元数据删文件失败：{e}");
             e.exit_code()
         })?;
     }
-    let meta = t.elapsed();
+    Ok(t.elapsed())
+}
 
-    let fsck_t = Instant::now();
-    let clean = vol.fsck().map(|r| r.is_clean()).unwrap_or(false);
-    let fsck = fsck_t.elapsed();
-    drop(vol);
-
-    let _ = std::fs::remove_file(&image);
-
+fn print_report(plan: &Plan, m: &Measured, total: Duration) {
     println!();
     println!(
         "  mkfs     {}   {}（落盘 {} 块）",
-        dur(mkfs),
+        dur(m.mkfs),
         human(plan.volume_bytes),
-        report.blocks_written
+        m.blocks_written
     );
     println!(
         "  顺序写   {}   {}/s",
-        dur(seq_write),
-        mib_s(plan.file_bytes, seq_write)
+        dur(m.seq_write),
+        mib_s(plan.file_bytes, m.seq_write)
     );
     println!(
         "  顺序读   {}   {}/s（128 KiB 段）",
-        dur(seq_read),
-        mib_s(plan.file_bytes, seq_read)
+        dur(m.seq_read),
+        mib_s(plan.file_bytes, m.seq_read)
     );
     println!(
         "  随机 4K  {} 次  {}   {} 次/s",
         plan.random_ops,
-        dur(rand_write),
-        per_s(plan.random_ops, rand_write)
+        dur(m.rand_write),
+        per_s(plan.random_ops, m.rand_write)
     );
     println!(
         "  元数据   {} 建 + {} 删  {}   {} 次/s",
         plan.meta_ops,
         plan.meta_ops,
-        dur(meta),
-        per_s(plan.meta_ops * 2, meta)
+        dur(m.meta),
+        per_s(plan.meta_ops * 2, m.meta)
     );
     println!(
         "  fsck     {}  {}",
-        dur(fsck),
-        if clean { "干净" } else { "有问题" }
+        dur(m.fsck),
+        if m.clean { "干净" } else { "有问题" }
     );
-    println!("  总计     {}", dur(total.elapsed()));
+    println!("  总计     {}", dur(total));
 
     // 卷被删掉了；建卷报告只用来说明"预算有没有写满"
-    if report.blocks_written > 0 {
-        println!("  write_ops {}（建卷时）", report.write_ops);
+    if m.blocks_written > 0 {
+        println!("  write_ops {}（建卷时）", m.write_ops);
     }
-
-    Ok(())
 }
 
 fn random_passphrase() -> Vec<u8> {

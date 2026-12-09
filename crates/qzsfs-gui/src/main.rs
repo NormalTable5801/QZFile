@@ -15,7 +15,7 @@ compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1�
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result {
     // 可选参数：启动时就打开一个卷（文件管理器"用 QZSFS 打开"、或调试时少点两下）
-    let initial = std::env::args().nth(1);
+    let initial = qz_cli_support::args().into_iter().next();
     ui::run(initial)
 }
 
@@ -23,7 +23,7 @@ fn main() -> eframe::Result {
 fn main() {
     let msg = "这个二进制没有编译 GUI。\n\n请用下面的命令重编：\n  cargo build --release -p qzsfs-gui --features gui";
     eprintln!("{msg}");
-    // 双击启动时控制台一闪而过，光 `eprintln` 等于没提示——给一个必须点掉的框。
+    // 双击启动时控制台一闪而过，光 `eprintln` 等于没提示：给一个必须点掉的框。
     #[cfg(windows)]
     popup(msg);
     std::process::exit(2);

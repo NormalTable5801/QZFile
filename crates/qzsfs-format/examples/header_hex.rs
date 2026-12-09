@@ -10,7 +10,7 @@
 //! ```
 //! 只打印 `0..1096` 那段 AAD（tag 与加密体本该全 0，不重复打印）。
 //! 文件头部的 `uuid=` / `total_blocks=` / `sb_seq=` / `sb_nonce=` 四行是这一份
-//! golden 的输入，`tests/golden.rs` 按它们重建同一份草稿——输入与字节放在一起，
+//! golden 的输入，`tests/golden.rs` 按它们重建同一份草稿：输入与字节放在一起，
 //! 就不会出现"改了生成器、却不知道文件对应哪组输入"的情况。
 
 // 只给开发者手动运行的生成器：参数错了就应该立刻炸，不需要错误处理路径。
@@ -28,7 +28,10 @@ const NONCE: [u8; 12] = [
 ];
 
 fn main() {
-    let arg = std::env::args().nth(1).unwrap_or_else(|| "8GiB".to_owned());
+    let arg = qz_cli_support::args()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "8GiB".to_owned());
     let size = parse_size(&arg);
     let layout = Layout::from_size_bytes(size).expect("容量不在建卷区间内");
     let draft = HeaderDraft {

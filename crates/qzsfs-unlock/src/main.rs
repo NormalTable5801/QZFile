@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! `qzsfs-unlock`：**只做一件事**——把用户敲的口令写进继承来的管道，然后退出。
+//! `qzsfs-unlock`：**只做一件事**：把用户敲的口令写进继承来的管道，然后退出。
 //!
 //! 为什么它必须是一个独立的最小二进制（docs/UI-ASSESSMENT.md §3.4）：
 //! 长驻 GUI 有 200+ 依赖、GPU 驱动、文件对话框，任何一块都可能把口令留在内存里。
@@ -9,7 +9,7 @@
 //! GUI 只持有 fd 编号，从头到尾没向管道写过一次字节。
 //!
 //! 这个二进制**不链** `qzsfs-core` / `qzsfs-crypto`：它不派生任何密钥，
-//! 连"顺手校验一下口令对不对"的能力都没有——那是 mount 的事。
+//! 连"顺手校验一下口令对不对"的能力都没有，那是 mount 的事。
 //!
 //! 退出码：
 //! - `0` 已写入一帧（`[u32 LE 长度][字节]`）
@@ -76,7 +76,7 @@ impl Drop for Secret {
     }
 }
 
-/// 往继承来的 fd 写一帧。Unix 上 `open("/proc/self/fd/<n>")` 重开同一个管道对象——
+/// 往继承来的 fd 写一帧。Unix 上 `open("/proc/self/fd/<n>")` 重开同一个管道对象：
 /// 不用 `from_raw_fd`（要 unsafe，本仓禁用），所有权也清楚。
 ///
 /// Windows 没有 `/proc/self/fd`（G2）：GUI 递过来的写端就是本进程的 **stdout**，
@@ -104,111 +104,131 @@ fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
     {
         let _ = pass;
         Err(format!(
-            "--fd={fd}：Windows 上只支持 1（stdout）——GUI 递过来的写端就是 stdout"
+            "--fd={fd}：Windows 上只支持 1（stdout）：GUI 递过来的写端就是 stdout"
         ))
     }
 }
 
-fn main() -> ExitCode {
+/// 命令行参数。`fd` 没给就是参数错误，所以在解析阶段就要定下来。
+struct Cli {
+    fd: i32,
+    from_stdin: bool,
+    title: String,
+    prompt: String,
+    action: String,
+    frames: usize,
+}
+
+/// 取 `<flag> <value>` 里的值；缺值报错文案带上 flag 名。
+fn value_of(args: &[String], i: usize, flag: &str) -> Result<String, String> {
+    args.get(i + 1)
+        .cloned()
+        .ok_or_else(|| format!("{flag} 缺值"))
+}
+
+fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut fd: Option<i32> = None;
     let mut from_stdin = false;
     let mut title = "解锁".to_string();
     let mut prompt = "口令（ASCII）".to_string();
     // 按钮与提示里的动词。挂载解锁是"解锁"，QZSBOX 的动作则各不相同
-    // （生成密钥 / 导出公钥 / 开封）——同一个窗口，话要说对。
+    // （生成密钥 / 导出公钥 / 开封）同一个窗口，话要说对。
     let mut action = "解锁".to_string();
     // 1 = 只要一段口令（解锁 / 生成密钥 / 开封）；2 = 要两段（改口令：旧 + 新）。
-    // 两段都写进同一个 fd，按"旧帧、新帧"顺序——CLI 侧就是这么读的。
+    // 两段都写进同一个 fd，按"旧帧、新帧"顺序，CLI 侧就是这么读的。
     let mut frames = 1usize;
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
-        let a = &args[i];
+        let a = args[i].as_str();
         if let Some(rest) = a.strip_prefix("--fd=") {
-            match rest.parse::<i32>() {
-                Ok(n) if n >= 0 => fd = Some(n),
-                _ => {
-                    eprintln!("--fd=<n> 要一个非负整数 fd，而不是 {rest:?}");
-                    return ExitCode::from(1);
-                }
-            }
+            fd = Some(match rest.parse::<i32>() {
+                Ok(n) if n >= 0 => n,
+                _ => return Err(format!("--fd=<n> 要一个非负整数 fd，而不是 {rest:?}")),
+            });
             i += 1;
-        } else if a == "--frames" {
-            match args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
-                Some(n @ (1 | 2)) => frames = n,
-                _ => {
-                    eprintln!("--frames 只接受 1 或 2");
-                    return ExitCode::from(1);
-                }
+            continue;
+        }
+        match a {
+            "--from-stdin" => {
+                from_stdin = true;
+                i += 1;
             }
-            i += 2;
-        } else if a == "--from-stdin" {
-            from_stdin = true;
-            i += 1;
-        } else if a == "--title" {
-            match args.get(i + 1) {
-                Some(t) => title = t.clone(),
-                None => {
-                    eprintln!("--title 缺值");
-                    return ExitCode::from(1);
-                }
+            "--frames" => {
+                frames = match args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
+                    Some(n @ (1 | 2)) => n,
+                    _ => return Err("--frames 只接受 1 或 2".to_string()),
+                };
+                i += 2;
             }
-            i += 2;
-        } else if a == "--action" {
-            match args.get(i + 1) {
-                Some(t) => action = t.clone(),
-                None => {
-                    eprintln!("--action 缺值");
-                    return ExitCode::from(1);
-                }
+            "--title" => {
+                title = value_of(args, i, a)?;
+                i += 2;
             }
-            i += 2;
-        } else if a == "--prompt" {
-            match args.get(i + 1) {
-                Some(t) => prompt = t.clone(),
-                None => {
-                    eprintln!("--prompt 缺值");
-                    return ExitCode::from(1);
-                }
+            "--action" => {
+                action = value_of(args, i, a)?;
+                i += 2;
             }
-            i += 2;
-        } else {
-            eprintln!("未知参数 {a}");
-            eprintln!(
-                "用法：qzsfs-unlock --fd=<n> [--title 标题] [--prompt 提示语] [--action 动词] [--frames 1|2]"
-            );
-            eprintln!("      qzsfs-unlock --fd=<n> --from-stdin    （脚本/CI：口令读 stdin）");
-            return ExitCode::from(1);
+            "--prompt" => {
+                prompt = value_of(args, i, a)?;
+                i += 2;
+            }
+            _ => {
+                return Err(format!(
+                    "未知参数 {a}\n用法：qzsfs-unlock --fd=<n> [--title 标题] [--prompt 提示语] [--action 动词] [--frames 1|2]\n      qzsfs-unlock --fd=<n> --from-stdin    （脚本/CI：口令读 stdin）"
+                ));
+            }
         }
     }
 
     let Some(fd) = fd else {
-        eprintln!("要 --fd=<n>：这个二进制只会把口令写到继承来的管道里，不会打印、不会落盘");
-        return ExitCode::from(1);
+        return Err(
+            "要 --fd=<n>：这个二进制只会把口令写到继承来的管道里，不会打印、不会落盘".to_string(),
+        );
     };
+    Ok(Cli {
+        fd,
+        from_stdin,
+        title,
+        prompt,
+        action,
+        frames,
+    })
+}
 
-    // 脚本 / CI 路径：不建窗口，从 stdin 读一行。GUI 不走这里。
-    if from_stdin {
-        let mut raw = Zeroizing::new(String::new());
-        if let Err(e) = std::io::stdin().read_to_string(&mut raw) {
-            eprintln!("读 stdin 失败：{e}");
-            return ExitCode::from(3);
-        }
-        let pass = Zeroizing::new(only_printable_ascii(raw.trim_end_matches(['\r', '\n'])));
-        if pass.is_empty() {
-            return ExitCode::from(3);
-        }
-        return match write_to_fd(fd, pass.as_bytes()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("写口令管道失败：{e}");
-                ExitCode::from(4)
-            }
-        };
+/// 脚本 / CI 路径：不建窗口，从 stdin 读一行。GUI 不走这里。
+fn run_stdin(fd: i32) -> ExitCode {
+    let mut raw = Zeroizing::new(String::new());
+    if let Err(e) = std::io::stdin().read_to_string(&mut raw) {
+        eprintln!("读 stdin 失败：{e}");
+        return ExitCode::from(3);
     }
+    let pass = Zeroizing::new(only_printable_ascii(raw.trim_end_matches(['\r', '\n'])));
+    if pass.is_empty() {
+        return ExitCode::from(3);
+    }
+    match write_to_fd(fd, pass.as_bytes()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("写口令管道失败：{e}");
+            ExitCode::from(4)
+        }
+    }
+}
 
-    gui(fd, &title, &prompt, &action, frames)
+fn main() -> ExitCode {
+    let args: Vec<String> = qz_cli_support::args();
+    let cli = match parse_args(&args) {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    if cli.from_stdin {
+        return run_stdin(cli.fd);
+    }
+    gui(cli.fd, &cli.title, &cli.prompt, &cli.action, cli.frames)
 }
 
 /// 结果：已写入 / 取消 / 写失败。
@@ -372,7 +392,7 @@ static DENY_CAPTURE: std::sync::Once = std::sync::Once::new();
 /// Linux 没有等价能力（X11 抓屏无法被单个窗口拒绝、Wayland 有 portal 但拦不住
 /// 合成器自己录），所以那条路只靠"口令框不回显、窗口不写日志"，见 docs/THREAT-MODEL.md。
 ///
-/// 失败不致命：加固不是正确性——口令仍然只写给管道，本窗口从头到尾没显示过它。
+/// 失败不致命：加固不是正确性：口令仍然只写给管道，本窗口从头到尾没显示过它。
 #[cfg(windows)]
 fn deny_capture(frame: &eframe::Frame) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -458,7 +478,7 @@ impl eframe::App for UnlockApp {
         }
         // 系统键盘焦点另外抢，而且要抢几帧：首帧窗口可能还没被窗口管理器映射出来，
         // 早发的那次 `Focus` 会被丢掉。抢不到的用户就会把口令打进主窗口的输入框里
-        // （Xvfb 上实测过一次：明文落在"镜像路径"那栏）——H4 要挡的正是这种事。
+        // （Xvfb 上实测过一次：明文落在"镜像路径"那栏）。H4 要挡的正是这种事。
         if self.focus_tries < 20 && !ui.ctx().input(|i| i.focused) {
             self.focus_tries += 1;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -546,7 +566,7 @@ fn gui(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> ExitC
     }
 }
 
-/// 把内层 app 的收尾结果记到共享状态里——`run_native` 返回后只剩它了。
+/// 把内层 app 的收尾结果记到共享状态里；`run_native` 返回后只剩它了。
 struct OutcomeRecorder {
     inner: UnlockApp,
     state: std::sync::Arc<std::sync::Mutex<Outcome>>,

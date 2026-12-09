@@ -228,7 +228,7 @@ fn crash_kill_mid_write_recovers() {
     child.kill().expect("kill");
     let _ = child.wait();
 
-    // 卷必须能重新打开（自动重放）且 fsck 干净——丢数据可以，坏卷不行。
+    // 卷必须能重新打开（自动重放）且 fsck 干净：丢数据可以，坏卷不行。
     let mut vol = Volume::open_rw(&image, &spec.passphrase).expect("重开脏卷");
     let report = vol.fsck().expect("fsck");
     assert!(report.is_clean(), "强杀后 fsck 必须干净: {report:?}");
@@ -276,7 +276,7 @@ fn mount_rw_roundtrip() {
             .any(|e| e.unwrap().file_name() == "b.bin")
     );
 
-    // W6：删掉正在被打开的文件——删除要挂起，老句柄还能读
+    // W6：删掉正在被打开的文件。删除要挂起，老句柄还能读
     {
         use std::io::{Read as _, Seek as _, SeekFrom};
         let path = root.join("held.bin");

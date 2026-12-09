@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! `qzsfs doctor`：只读体检。回答一个问题——**这个卷现在敢不敢用来存东西**。
+//! `qzsfs doctor`：只读体检。回答一个问题：**这个卷现在敢不敢用来存东西**。
 //!
 //! 分两段：不带口令只用明文头（结构层），带口令再往下一层（开卷、journal、fsck）。
 //! 不带口令时**不猜**使用率，直接写"跳过：需要口令"（ERRORS §4.4 的同一条口径）。
@@ -38,12 +38,52 @@ impl Report {
     }
 }
 
+/// `qzsfs doctor <镜像> [--passphrase-file 文件]`
+///
+/// 口令可选：不给就只查明文头那一层（结构），给了再往卷内走。参数解析交给
+/// [`crate::args::parse_common`]，doctor 没有自己的选项。
+pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
+    let a = crate::args::parse_common(args)?;
+    run(&a.image, a.pass)
+}
+
 pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
     println!("qzsfs doctor {}", image.display());
     let mut r = Report::default();
 
-    // —— 第零段：运行时加固（平台能力，不是这个卷的属性）——
-    // 以前这里什么都不说，于是 Windows 上"H3 没做"和"H3 做了"在输出里长得一样。
+    harden(&mut r);
+
+    let (sb_a, sb_b) = match read_superblocks(image) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("读超级块失败：{e}");
+            return Err(2);
+        }
+    };
+    headers(&mut r, &sb_a, &sb_b);
+
+    println!("[卷内]");
+    let Some(pass) = pass else {
+        r.skip("开卷", "需要口令（--passphrase-file 或 QZSFS_PASSPHRASE）");
+        r.skip("journal 状态", "需要口令");
+        r.skip("fsck", "需要口令");
+        r.skip("write_ops", "需要口令");
+        return finish(r);
+    };
+
+    let Some(mut vol) = open_volume(&mut r, image, &pass) else {
+        return finish(r);
+    };
+    journal(&mut r, &vol);
+    capacity(&mut r, &vol);
+    ops_headroom(&mut r, &vol);
+    scan(&mut r, &mut vol);
+
+    finish(r)
+}
+
+/// 第零段：运行时加固（平台能力，不是这个卷的属性）。
+fn harden(r: &mut Report) {
     println!("[加固]");
     let h3 = qzsfs_device::harden::deny_dump();
     match h3 {
@@ -68,19 +108,13 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
             },
         );
     }
+}
 
-    let (sb_a, sb_b) = match read_superblocks(image) {
-        Ok(x) => x,
-        Err(e) => {
-            eprintln!("读超级块失败：{e}");
-            return Err(2);
-        }
-    };
-
-    // —— 第一段：明文头（零密码学）——
+/// 第一段：明文头（零密码学）。两块都读到了才比 uuid，只有一块也继续查槽。
+fn headers(r: &mut Report, sb_a: &[u8; BLOCK_SIZE as usize], sb_b: &[u8; BLOCK_SIZE as usize]) {
     println!("[结构]");
-    let ha = check_header(&mut r, "A", &sb_a);
-    let hb = check_header(&mut r, "B", &sb_b);
+    let ha = check_header(r, "A", sb_a);
+    let hb = check_header(r, "B", sb_b);
     match (ha, hb) {
         (Some(a), Some(b)) => {
             if a.image_uuid() == b.image_uuid() {
@@ -88,43 +122,38 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
             } else {
                 r.bad("A/B uuid 不一致", "两份头各自指向不同的卷");
             }
-            check_slots(&mut r, &sb_a);
+            check_slots(r, sb_a);
         }
         (Some(_a), None) => {
             r.bad("B 不可用", "A 还有效，但双副本冗余已经名存实亡");
-            check_slots(&mut r, &sb_a);
+            check_slots(r, sb_a);
         }
         (None, Some(_b)) => {
             r.bad("A 不可用", "B 还有效，但双副本冗余已经名存实亡");
-            check_slots(&mut r, &sb_b);
+            check_slots(r, sb_b);
         }
         (None, None) => {
             r.bad("A/B 都不可用", "不是 QZSFS 卷，或两块头都被改过");
         }
     }
+}
 
-    // —— 第二段：要口令才看得见的部分 ——
-    println!("[卷内]");
-    let Some(pass) = pass else {
-        r.skip("开卷", "需要口令（--passphrase-file 或 QZSFS_PASSPHRASE）");
-        r.skip("journal 状态", "需要口令");
-        r.skip("fsck", "需要口令");
-        r.skip("write_ops", "需要口令");
-        return finish(r);
-    };
-
-    let mut vol = match Volume::open(image, &pass) {
+/// 开卷失败不返回错误码，记一条 ✗ 交给 [`finish`] 定退出码。
+fn open_volume(r: &mut Report, image: &Path, pass: &[u8]) -> Option<Volume> {
+    match Volume::open(image, pass) {
         Ok(v) => {
             r.ok("开卷", "解锁成功；布局逐字段比对通过；镜像长度满足");
-            v
+            Some(v)
         }
         Err(e) => {
             r.bad("开卷", e.to_string());
-            return finish(r);
+            None
         }
-    };
+    }
+}
 
-    // journal：干净判定与 `Volume::open` 同一口径（这里再报一次，是为了让人看见）
+/// 干净判定与 `Volume::open` 同一口径，这里再报一次是为了让人看见。
+fn journal(r: &mut Report, vol: &Volume) {
     if vol.body.journal_head == vol.body.journal_tail {
         r.ok(
             "journal 干净",
@@ -139,8 +168,10 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
             ),
         );
     }
+}
 
-    // 容量口径（D2）：标称、镜像逻辑长度、实际可用
+/// 容量口径（D2）：标称、镜像逻辑长度、实际可用。
+fn capacity(r: &mut Report, vol: &Volume) {
     let layout = Layout::from_total_blocks(vol.body.total_blocks).ok();
     if let Some(l) = layout {
         let fs = vol.statfs();
@@ -156,8 +187,10 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
     } else {
         r.bad("容量", "total_blocks 推不出布局");
     }
+}
 
-    // write_ops 阈值（SPEC §4.3）：过半告警、到顶拒绝写
+/// write_ops 阈值（SPEC §4.3）：过半告警、到顶拒绝写。
+fn ops_headroom(r: &mut Report, vol: &Volume) {
     let ops = vol.body.write_ops;
     if ops >= 1u64 << 32 {
         r.bad(
@@ -169,8 +202,10 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
     } else {
         r.ok("write_ops", format!("{ops}（上限 2^32）"));
     }
+}
 
-    // fsck：只读扫描，和 `qzsfs fsck` 同一份判据
+/// fsck：只读扫描，和 `qzsfs fsck` 同一份判据。
+fn scan(r: &mut Report, vol: &mut Volume) {
     match vol.fsck() {
         Ok(rep) if rep.is_clean() => r.ok(
             "fsck",
@@ -185,8 +220,6 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
         ),
         Err(e) => r.bad("fsck", e.to_string()),
     }
-
-    finish(r)
 }
 
 fn finish(r: Report) -> Result<(), u8> {

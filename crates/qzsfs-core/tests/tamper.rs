@@ -4,7 +4,7 @@
 //! 篡改矩阵：把镜像里各类块各改一个字节，确认读端**报码而不是 panic**。
 //!
 //! 这不是模糊测试，是一张固定表：每一行对应 SPEC 里一处"认证覆盖到哪里"的承诺。
-//! 期望的判据只有两条——① 错误类别对（`Auth` = 3 / `Format` = 6）；
+//! 期望的判据只有两条：① 错误类别对（`Auth` = 3 / `Format` = 6）；
 //! ② 进程不 panic、不越界、不死循环（用 `unwrap_err` 本身就是判据：
 //! 若实现 panic，测试直接失败）。
 
@@ -159,7 +159,7 @@ fn tamper_matrix() {
     std::fs::remove_dir_all(base.parent().unwrap()).ok();
 }
 
-/// 未篡改的同一份镜像必须**照常**读得出——防止上面八条靠"反正都报错"混过去。
+/// 未篡改的同一份镜像必须**照常**读得出：防止上面八条靠"反正都报错"混过去。
 #[test]
 fn untampered_copy_still_reads() {
     let base = scratch("clean");

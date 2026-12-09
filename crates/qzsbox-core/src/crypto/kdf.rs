@@ -22,7 +22,8 @@ use std::fmt;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::{CryptoError, KEY_LEN};
+use super::KEY_LEN;
+use crate::BoxError;
 
 /// 包文件密钥用的 info（SPEC §8）。
 pub const INFO_WRAP: &[u8] = b"qzsbox:v1:wrap";
@@ -55,7 +56,7 @@ impl Key {
 
     /// 用调用方给的 CSPRNG 抽一个密钥。
     ///
-    /// v1 的 `file_key` 必须**每个胶囊都是新的随机值**——正文 nonce 由块序号派生，
+    /// v1 的 `file_key` 必须**每个胶囊都是新的随机值**。正文 nonce 由块序号派生，
     /// 这条约束是"序号复用 nonce"不成立的前提（SPEC §8 硬约束）。
     pub fn random(rng: &mut impl CryptoRngCore) -> Self {
         let mut bytes = [0u8; KEY_LEN];
@@ -84,11 +85,10 @@ pub fn hkdf_sha256(
     salt: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Vec<u8>, BoxError> {
     let hk = Hkdf::<Sha256>::new(Some(salt), ikm);
     let mut okm = vec![0u8; out_len];
-    hk.expand(info, &mut okm)
-        .map_err(|_| CryptoError::LengthOverflow)?;
+    hk.expand(info, &mut okm).map_err(|_| BoxError::Auth)?;
     Ok(okm)
 }
 
@@ -106,14 +106,15 @@ fn expand_32(ikm: &[u8], salt: &[u8], info: &[u8]) -> Key {
 pub fn x25519_shared(
     ephemeral_secret: &[u8; KEY_LEN],
     recipient_public: &[u8; KEY_LEN],
-) -> Result<Key, CryptoError> {
+) -> Result<Key, BoxError> {
     let secret = StaticSecret::from(*ephemeral_secret);
     let public = PublicKey::from(*recipient_public);
     let shared = secret.diffie_hellman(&public);
 
     // 按字节 OR 起来判断全零：不带提前退出的分支，避免时序侧信道（RFC 7748 §6.1 的建议）
     if shared.as_bytes().iter().fold(0u8, |acc, byte| acc | byte) == 0 {
-        return Err(CryptoError::WeakPublicKey);
+        // 小阶点：出口与认证失败同为 3，不单列一种错误
+        return Err(BoxError::Auth);
     }
     Ok(Key(*shared.as_bytes()))
 }
@@ -156,17 +157,17 @@ pub fn argon2id_key(
     m_cost: u32,
     t_cost: u32,
     p_cost: u32,
-) -> Result<Key, CryptoError> {
+) -> Result<Key, BoxError> {
     use argon2::{Algorithm, Argon2, Params, Version};
 
     let params =
-        Params::new(m_cost, t_cost, p_cost, Some(KEY_LEN)).map_err(|_| CryptoError::Params)?;
+        Params::new(m_cost, t_cost, p_cost, Some(KEY_LEN)).map_err(|_| BoxError::BadPassphrase)?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
 
     let mut out = [0u8; KEY_LEN];
     argon
         .hash_password_into(passphrase, salt, &mut out)
-        .map_err(|_| CryptoError::Params)?;
+        .map_err(|_| BoxError::BadPassphrase)?;
     Ok(Key(out))
 }
 
@@ -219,7 +220,7 @@ mod tests {
     fn small_order_public_key_is_rejected() {
         // 全零点是小阶点，X25519 输出全零
         let err = x25519_shared(&[0x33; KEY_LEN], &[0u8; KEY_LEN]).unwrap_err();
-        assert_eq!(err, CryptoError::WeakPublicKey);
+        assert_eq!(err, BoxError::Auth);
     }
 
     #[test]

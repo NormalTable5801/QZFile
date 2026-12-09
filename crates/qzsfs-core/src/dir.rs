@@ -3,7 +3,7 @@
 
 //! 目录块（SPEC §7.1）：24 B 头 + 条目，条目按 16 B `key` 升序。
 //!
-//! 条目里的 `name_ct` 是 SIV(原名)，`key` 是 `BLAKE3(SIV(fold(name)))`——一个是显示用、
+//! 条目里的 `name_ct` 是 SIV(原名)，`key` 是 `BLAKE3(SIV(fold(name)))`：一个是显示用、
 //! 一个是查找用，两者不能互相替代（折叠后的那次 SIV 绝不入盘）。
 
 use qzsfs_crypto::{Key, open_name};

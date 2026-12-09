@@ -5,12 +5,12 @@
 //!
 //! | 向量 | 来源 | 覆盖对象 |
 //! |---|---|---|
-//! | X25519 | RFC 7748 §6.1 | [`qzsbox_crypto::x25519_shared`] |
-//! | HKDF-SHA256 带盐 | RFC 5869 A.1 | [`qzsbox_crypto::hkdf_sha256`] |
+//! | X25519 | RFC 7748 §6.1 | [`qzsbox_core::crypto::x25519_shared`] |
+//! | HKDF-SHA256 带盐 | RFC 5869 A.1 | [`qzsbox_core::crypto::hkdf_sha256`] |
 //! | HKDF-SHA256 空盐 | RFC 5869 A.3 | `k_chunk` / `k_meta` 的零盐路径 |
 //! | ChaCha20-Poly1305 | RFC 8439 §2.8.2 | AEAD 原语（XChaCha 的下层） |
-//! | XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha-03 A.3.1 | [`qzsbox_crypto::seal`] / [`open`] |
-//! | BLAKE3 空输入 | BLAKE3 官方 test_vectors.json | [`qzsbox_crypto::chunk_aad`] 的摘要 |
+//! | XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha-03 A.3.1 | [`qzsbox_core::crypto::seal`] / [`open`] |
+//! | BLAKE3 空输入 | BLAKE3 官方 test_vectors.json | [`qzsbox_core::crypto::chunk_aad`] 的摘要 |
 //!
 //! 向量文件里出现的每个十六进制串都能在原文中按行找到；改任何一位都会红。
 
@@ -18,7 +18,7 @@
 
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit};
-use qzsbox_crypto::{
+use qzsbox_core::crypto::{
     Key, TAG_LEN, chunk_aad, derive_chunk_key, derive_meta_key, derive_wrap_key, hkdf_sha256, open,
     seal, x25519_shared,
 };
@@ -219,7 +219,7 @@ fn slot_wrap_roundtrip_follows_spec_section_8() {
     let stranger_key = derive_wrap_key(&stranger_ss, &recipient_pk, &ephemeral_pk);
     assert_eq!(
         open(&stranger_key, &wrap_nonce, aad, &wrapped).unwrap_err(),
-        qzsbox_crypto::CryptoError::AuthFailed
+        qzsbox_core::BoxError::Auth
     );
 
     // 同一把 file_key 派生的两个子密钥互不相同（域隔离的端到端确认）

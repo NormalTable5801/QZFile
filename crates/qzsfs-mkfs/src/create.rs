@@ -5,7 +5,7 @@
 //!
 //! 三处差别，别的一概相同（同一份 `Layout`、同一套超级块封法）：
 //!
-//! 1. **种子**来自系统熵源（`getrandom`），不是固定值——DEK、salt、uuid、每个
+//! 1. **种子**来自系统熵源（`getrandom`），不是固定值：DEK、salt、uuid、每个
 //!    nonce 都从它派生，所以两次 `create` 的字节必须不同；
 //! 2. **密钥槽参数**用 [`SlotParams::V1`]（256 MiB / 3 轮 / 4 道），不是测试小参数；
 //! 3. **`created_at`** 写当下，不是 0。
@@ -25,7 +25,7 @@ use crate::{ImageReport, ImageSpec, MkfsError, build};
 pub struct CreateOptions {
     /// 标称容量对应的数据区块数。
     pub total_blocks: u64,
-    /// 口令。空口令由 CLI 拒绝——这里不做兜底，否则"空口令也能建卷"会被静默接受。
+    /// 口令。空口令由 CLI 拒绝：这里不做兜底，否则"空口令也能建卷"会被静默接受。
     pub passphrase: Vec<u8>,
     /// 卷标（UTF-8，≤ 64 B）。
     pub label: String,

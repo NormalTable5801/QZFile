@@ -22,8 +22,9 @@
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
 
-use crate::kdf::Key;
-use crate::{CryptoError, NONCE_LEN, TAG_LEN};
+use super::kdf::Key;
+use super::{NONCE_LEN, TAG_LEN};
+use crate::BoxError;
 
 /// 正文分块 AAD 的长度：BLAKE3 摘要 32 B + 块序号 8 B + 末块标记 1 B。
 pub const AAD_LEN: usize = 32 + 8 + 1;
@@ -38,7 +39,7 @@ pub fn seal(
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8],
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Vec<u8>, BoxError> {
     cipher(key)
         .encrypt(
             nonce.into(),
@@ -47,25 +48,25 @@ pub fn seal(
                 aad,
             },
         )
-        .map_err(|_| CryptoError::LengthOverflow)
+        .map_err(|_| BoxError::Auth)
 }
 
 /// 解密，输入是 `密文 ‖ tag`。
 ///
-/// 认证失败一律返回 [`CryptoError::AuthFailed`]：不区分"密钥不对"和"数据被改"，
-/// 也不区分是哪一块坏的——这三件事对攻击者都是有用的信息（SPEC §10）。
+/// 认证失败一律返回 [`BoxError::Auth`]：不区分"密钥不对"和"数据被改"，
+/// 也不区分是哪一块坏的。这三件事对攻击者都是有用的信息（SPEC §10）。
 pub fn open(
     key: &Key,
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     sealed: &[u8],
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Vec<u8>, BoxError> {
     if sealed.len() < TAG_LEN {
-        return Err(CryptoError::AuthFailed);
+        return Err(BoxError::Auth);
     }
     cipher(key)
         .decrypt(nonce.into(), Payload { msg: sealed, aad })
-        .map_err(|_| CryptoError::AuthFailed)
+        .map_err(|_| BoxError::Auth)
 }
 
 /// 正文第 `index` 块的 nonce：`0^16 ‖ BE64(index)`。
@@ -92,7 +93,7 @@ pub fn chunk_aad(prefix: &[u8], index: u64, is_final: bool) -> [u8; AAD_LEN] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kdf::{derive_chunk_key, derive_meta_key};
+    use crate::crypto::kdf::{derive_chunk_key, derive_meta_key};
 
     fn file_key() -> Key {
         Key::from_bytes([0x5a; 32])
@@ -100,7 +101,7 @@ mod tests {
 
     #[test]
     fn chunk_nonce_layout() {
-        // 第 0 块是 24 个零——这也是"零 nonce 只在第 0 块出现一次"的由来
+        // 第 0 块是 24 个零：这也是"零 nonce 只在第 0 块出现一次"的由来
         assert_eq!(chunk_nonce(0), [0u8; NONCE_LEN]);
 
         let n1 = chunk_nonce(1);
@@ -125,7 +126,7 @@ mod tests {
         assert_eq!(&aad[32..40], &7u64.to_be_bytes());
         assert_eq!(aad[40], 0);
 
-        // 末块标记必须改变 AAD——这是防截断的落点
+        // 末块标记必须改变 AAD：这是防截断的落点
         let last = chunk_aad(prefix, 7, true);
         assert_eq!(last[40], 1);
         assert_ne!(aad, last);
@@ -159,7 +160,7 @@ mod tests {
         sealed[0] ^= 1;
         assert_eq!(
             open(&key, &nonce, &aad, &sealed).unwrap_err(),
-            CryptoError::AuthFailed
+            BoxError::Auth
         );
     }
 
@@ -175,13 +176,13 @@ mod tests {
         bad_tag[last] ^= 0x80;
         assert_eq!(
             open(&key, &nonce, aad, &bad_tag).unwrap_err(),
-            CryptoError::AuthFailed
+            BoxError::Auth
         );
 
         // 截断到不足一个 tag：必须在进 AEAD 之前就被挡掉
         assert_eq!(
             open(&key, &nonce, aad, &sealed[..TAG_LEN - 1]).unwrap_err(),
-            CryptoError::AuthFailed
+            BoxError::Auth
         );
     }
 
@@ -196,20 +197,20 @@ mod tests {
         let moved_flag = chunk_aad(b"prefix", 5, false);
         assert_eq!(
             open(&key, &nonce, &moved_flag, &sealed).unwrap_err(),
-            CryptoError::AuthFailed
+            BoxError::Auth
         );
 
         // 换 nonce → 失败
         assert_eq!(
             open(&key, &chunk_nonce(6), &aad, &sealed).unwrap_err(),
-            CryptoError::AuthFailed
+            BoxError::Auth
         );
 
         // 换密钥（同一个 file_key 的另一个派生）→ 失败
         let wrong_key = derive_meta_key(&file_key());
         assert_eq!(
             open(&wrong_key, &nonce, &aad, &sealed).unwrap_err(),
-            CryptoError::AuthFailed
+            BoxError::Auth
         );
     }
 }

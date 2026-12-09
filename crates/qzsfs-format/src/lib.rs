@@ -103,7 +103,7 @@ impl std::error::Error for SizeError {}
 /// 解析 `8G` / `512M` / `64K` / `1T` / 纯数字（字节）。
 ///
 /// 1024 进制（K/M/G/T），大小写都收；**不做四舍五入，不猜单位**。
-/// 上界与对齐由 [`Layout::from_size_bytes`] 判——这里只管"字符串变数字"，
+/// 上界与对齐由 [`Layout::from_size_bytes`] 判：这里只管"字符串变数字"，
 /// 免得 CLI 与 GUI 各写一份解析器、哪天漂移。
 pub fn parse_size(s: &str) -> Result<u64, SizeError> {
     let t = s.trim();

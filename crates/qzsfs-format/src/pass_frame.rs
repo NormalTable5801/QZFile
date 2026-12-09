@@ -47,7 +47,7 @@ impl fmt::Display for FrameError {
 
 impl std::error::Error for FrameError {}
 
-/// 写一帧。长度用 `u32` 小端——两边都是本机进程，但固定字节序省掉"平台差异"这句话。
+/// 写一帧。长度用 `u32` 小端：两边都是本机进程，但固定字节序省掉"平台差异"这句话。
 pub fn write_frame<W: Write>(w: &mut W, pass: &[u8]) -> Result<(), FrameError> {
     if pass.len() > MAX_PASSPHRASE_LEN {
         return Err(FrameError::TooLong(pass.len() as u32));
