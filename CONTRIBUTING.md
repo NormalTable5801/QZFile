@@ -1,7 +1,8 @@
 # Contributing to QZFile
 
-Thanks for looking. This is a one-person project that has just been opened up, so the process is deliberately small:
-one maintainer, no CLA, no bot bureaucracy — but a few disciplines are non-negotiable because they are the product.
+Thanks for looking. This is a small project that has just been opened up, so the process is deliberately small:
+decisions are made by the maintainers together, there is no CLA and no bot bureaucracy — but a few disciplines are
+non-negotiable because they are the product.
 
 Read this file before opening a PR. If something here blocks a change you want to make, open an issue first; it is
 cheaper than a rejected patch.

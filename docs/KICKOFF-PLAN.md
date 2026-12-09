@@ -31,7 +31,7 @@ environment and skeleton → M0-A shared base → M0-B byte-level SPEC + self-ch
 
 ## 1. Phase table
 
-Durations assume one person, 4–6 hours a day. The "Demoable" column means the smallest state you can show someone outside.
+Durations assume one person at 4–6 hours a day and are **estimates, not commitments**: more hands change when a milestone lands, not what it contains. The "Demoable" column means the smallest state you can show someone outside.
 
 | # | Phase | Scope | Deliverable | Acceptance | Prereq | Duration | Demoable |
 |---|---|---|---|---|---|---|---|

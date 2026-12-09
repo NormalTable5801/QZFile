@@ -42,7 +42,7 @@
 | Constraint | Turned into a decidable condition | Consequence of violation |
 |---|---|---|
 | ① No impact on security | Key material must not enter a process that cannot `zeroize` or ban dumps; the GUI must not enlarge the key-holding process's exploitable surface | Directly conflicts with the 2.3 / 5.1 threat model — **veto level** |
-| ② KDE / Ubuntu / Windows | One codebase, one build; **no distribution version matrix**; DE differences may only land in packaging and integration points | One person cannot maintain a combinatorial explosion |
+| ② KDE / Ubuntu / Windows | One codebase, one build; **no distribution version matrix**; DE differences may only land in packaging and integration points | A small maintainer team cannot maintain a combinatorial explosion |
 | ③ Developer audience | Keyboard first, information density, copyable, echoes equivalent CLI commands, can run headless | Building a "consumer card UI" spends the effort in the wrong place |
 | ④ Looks last | Typography/aesthetics are not scoring items; "looks like a tool" is not a deduction | No extra dependency or second language for aesthetics |
 

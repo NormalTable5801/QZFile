@@ -469,7 +469,7 @@ Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkd
 
 ---
 
-## 11. Milestones (one person, 4–6 hours a day)
+## 11. Milestones (assume one person, 4–6 hours a day — estimates, not commitments)
 
 | Phase | Scope | Deliverable | Acceptance | Duration |
 |---|---|---|---|---|

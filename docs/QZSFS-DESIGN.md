@@ -458,7 +458,7 @@ qzsfs destroy qzsfs.bin         # wipe all key slots (data becomes unrecoverable
 
 ---
 
-## 11. Milestones (one person, 4–6 hours a day)
+## 11. Milestones (assume one person, 4–6 hours a day — estimates, not commitments)
 
 | Phase | Scope | Deliverable | Acceptance | Duration |
 |---|---|---|---|---|

@@ -13,7 +13,7 @@ This document covers only the abstract layer: what the project is, what it belie
 
 ## 0. Positioning
 
-QZFile is a project of a **one-person development group**: the staff is one person, the standards are those of a group.
+QZFile started as a **one-person project held to group-level standards**: at the beginning the staff was one person while the standards were those of a group. Since open-sourcing it is maintained and decided by its maintainers; the standards themselves did not change.
 
 - It serves insiders first, not a market. **Open source since 2026-12-09 under GPL-3.0-or-later**: implementation, both byte-level SPECs, and the test vectors are published together, for audit and interoperability rather than for adoption targets.
 - No pursuit of ecosystem, compatibility, or user numbers.
@@ -127,7 +127,7 @@ One per member, three lines: protects against / does not protect against / what 
 
 | Item | Value |
 |---|---|
-| Project | QZFile (one-person development group) |
+| Project | QZFile (maintainer-run, started as a solo project) |
 | Members | QZSFS = **QZSafeFileSystem** (encrypted volume), QZSBOX (public-key envelope) |
 | Carriers | `.bin`, distinguished by magic: `QZSFSBIN` / `QZSBOX01`; the QZSBOX private key file is `QZSKEY01` |
 | Code prefixes | `qzsfs-*` and `qzsbox-*` (Rust crate names match the CLI names) |

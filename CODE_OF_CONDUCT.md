@@ -20,19 +20,20 @@ Specifically:
 - No politics. This is a storage tool; political argument is off-topic here regardless of direction.
 - Respect privacy: do not paste other people's volumes, keys, logs, or identifying information.
 
-## Maintainer role
+## Maintainer decisions
 
-The maintainer decides what enters the codebase, may close issues that are out of scope, and may decline a contribution
+The maintainers decide what enters the codebase, by consensus, may close issues that are out of scope, and may decline a contribution
 without it being a judgement of the contributor. Decisions are explained with references to the design docs where
 possible, and "the docs say so" is a legitimate reason.
 
-Repeated or serious violations lead to being blocked from the repository. There is no appeal committee; a one-person
-project does not have one, and pretending otherwise would be theatre.
+Repeated or serious violations lead to being blocked from the repository. There is no appeal committee: the
+maintainers' consensus is the final word, and pretending otherwise would be theatre.
 
 ## Reporting
 
-If someone's behaviour here is a problem, contact the maintainer privately (GitHub profile, or the private channel in
-[SECURITY.md](SECURITY.md) if you would rather not use GitHub). Reports are read by the maintainer only.
+If someone's behaviour here is a problem, contact a maintainer privately (any maintainer's GitHub profile, or the
+private channel in [SECURITY.md](SECURITY.md) if you would rather not use GitHub). Reports are read by the maintainers
+only.
 
 ---
 

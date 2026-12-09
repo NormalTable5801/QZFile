@@ -42,8 +42,7 @@ publish = false
 # 而整体落在 GPL-3.0，见 THIRD-PARTY-NOTICES.md §1.1。
 license = "GPL-3.0-or-later"
 authors = ["QZFile contributors"]
-# TODO(开源): 换成真实仓库地址，同时改 packaging/PKGBUILD 的 url
-repository = "https://github.com/OWNER/qzfile"
+repository = "https://github.com/NormalTable5801/QZFile"
 
 # ── crate 依赖白名单 ───────────────────────────────────────────────
 # 目前为空：阶段 2 起按 docs/DEPENDENCIES.md §3 逐条加入，且每条都必须

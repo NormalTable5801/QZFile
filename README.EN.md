@@ -208,7 +208,7 @@ One distinction has to be stated: **a Windows artifact is, as a whole, GPL-3.0 (
 
 ## Contributing
 
-Issues and pull requests are welcome, including ones that only poke holes in the design docs. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
+The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile). Issues and pull requests are welcome, including ones that only poke holes in the design docs. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
 
 - Four disciplines are not negotiable: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
 - `unsafe_code = "deny"` plus clippy's `unwrap_used` / `expect_used` / `panic` are the baseline; anything needing `unsafe` starts as an issue
@@ -218,4 +218,4 @@ Issues and pull requests are welcome, including ones that only poke holes in the
 
 Security is the exception: **do not** open a public issue, use the private channel in [SECURITY.md](SECURITY.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
 
-Design, implementation, and acceptance have so far been one person's work; outside contributions are reviewed by the same gate — neither loosened nor tightened because they come from outside.
+The v0.1.0 design, implementation, and acceptance work was led by the original author; the project is now maintained and decided jointly by its maintainers, and outside contributions go through the same gate — neither loosened nor tightened because they come from outside.

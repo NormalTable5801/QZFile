@@ -3,7 +3,7 @@
 # 只做"往自己机器上装"的那一份：解压即用的目录 + zip。
 # 不内置 WinFsp、不打 MSI（MSI 是后置项）：WinFsp 是**前置依赖**，
 # 且 `winfsp` / `winfsp-sys` 两个 Rust 绑定是 GPL-3.0 静态链进产物——
-# 不发布就不需要处理；一旦要外发，先补 LICENSE 与第三方声明（README §许可）。
+# 仓库已按 GPL-3.0-or-later 发布：带出去的每个包都必须同时附 LICENSE 与 THIRD-PARTY-NOTICES.md（README §许可）。
 #
 # 用法：
 #   pwsh scripts/package-zip.ps1

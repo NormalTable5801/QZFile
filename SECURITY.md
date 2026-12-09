@@ -31,7 +31,7 @@ is worth far more than a full one.
 
 ## What to expect
 
-This is a single-maintainer project with no paid on-call:
+This is a volunteer-maintained project with no paid on-call:
 
 | Stage | Target |
 |---|---|

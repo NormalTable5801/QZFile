@@ -210,7 +210,7 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 ## 参与
 
-欢迎 issue 与 PR，也欢迎只来挑设计文档的错。开工前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：
+仓库在 [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile)。欢迎 issue 与 PR，也欢迎只来挑设计文档的错。开工前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：
 
 - 四条纪律不谈判：单一 profile、语义零降级、未知即拒绝、不自行实现密码原语
 - `unsafe_code = "deny"` 与 clippy 的 `unwrap_used` / `expect_used` / `panic` 是基线，需要 `unsafe` 的改动先开 issue
@@ -220,4 +220,4 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 安全问题是例外：**不要**开公开 issue，按 [SECURITY.md](SECURITY.md) 走私密渠道。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-设计、实现、验收至今由作者一人完成；外部贡献按同一套门禁审核，不因为"是外面来的"放宽，也不因为"是外面来的"收紧。
+v0.1.0 的设计、实现与验收由作者主导完成；此后由维护者共同维护、共同决策，外部贡献按同一套门禁审核，不因为"是外面来的"放宽，也不因为"是外面来的"收紧。

@@ -1,6 +1,6 @@
 # Dual-Platform Development Handbook (v0.1)
 
-> Practical operation for "one person, two systems, one repository". It **does not repeat** the six rules in §4 of the "Dependency and Environment Inventory"; it only adds what that section does not say: how work is split, how code flows, what to run daily, and which conclusions hold only on which system.
+> Practical operation for "two systems, one repository" — the daily loop is the same whether one person or several are working on it. It **does not repeat** the six rules in §4 of the "Dependency and Environment Inventory"; it only adds what that section does not say: how work is split, how code flows, what to run daily, and which conclusions hold only on which system.
 > Factual basis: Windows is the primary development machine (`E:\code\Active\QZFile`), Linux is the reference implementation and comparison machine; both share **one source tree and one `main`**.
 
 ---
