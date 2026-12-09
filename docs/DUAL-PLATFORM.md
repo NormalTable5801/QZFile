@@ -1,7 +1,7 @@
 # Dual-Platform Development Handbook (v0.1)
 
 > Practical operation for "two systems, one repository" — the daily loop is the same whether one person or several are working on it. It **does not repeat** the six rules in §4 of the "Dependency and Environment Inventory"; it only adds what that section does not say: how work is split, how code flows, what to run daily, and which conclusions hold only on which system.
-> Factual basis: Windows is the primary development machine (`E:\code\Active\QZFile`), Linux is the reference implementation and comparison machine; both share **one source tree and one `main`**.
+> Factual basis: Windows is the primary development machine (`C:\src\QZFile`), Linux is the reference implementation and comparison machine; both share **one source tree and one `main`**.
 
 ---
 
@@ -58,7 +58,7 @@ One repository, one `main`, no branching strategy (single developer; branches on
 |---|---|---|---|
 | Mount backend | `qzsfs-winfsp` (WinFsp ≥ 2.x) | `qzsfs-fuse` (FUSE3) | Separate implementations, semantics aligned to Linux |
 | Mount point | `Z:` | `~/mnt/qzsfs` | — |
-| Where images live | **not on E:** (only 23.9 GB left); use `D:\qzsfs\` | ext4 partition, `~/qzsfs-img/` | Each on its native partition |
+| Where images live | keep them off the system drive; e.g. `D:\qzsfs-img\` | ext4 partition, `~/qzsfs-img/` | Each on its native partition |
 | Timestamp precision | 100 ns (FILETIME-compatible) | 100 ns (ext4 supports ns; we take 100 ns) | **we fix 100 ns ourselves**, not the host's |
 | Permission bits | self-implemented, `nosuid,nodev` | same | Identical on both ends |
 | Case sensitivity | self-implemented ASCII folding, no host dependence | same | Never rely on the file system |
@@ -113,7 +113,7 @@ QZ_ROOT=/tmp/qzcheck scripts/gate.sh --with-golden                  # run the sa
 .\scripts\gate.ps1                # fmt + clippy + test + deny
 .\scripts\gate.ps1 -WithGolden    # plus the 8 GiB whole-image golden recheck (needs ≥ 12 GiB free)
 .\scripts\gate.ps1 -WithScale     # plus the 100k-file scale case
-.\scripts\gate.ps1 -Root D:\other\QZFile
+.\scripts\gate.ps1 -Root C:\src\QZFile
 ```
 
 The `cargo deny` step fetches `RustSec/advisory-db` first; offline, `gate.ps1` reruns from the local cache and prints "the cache may be stale", and never treats being offline as "policy passed".
@@ -139,7 +139,7 @@ When they disagree, check in this order instead of reading 80k lines immediately
 2. **"Both ends should agree" errnos like `EBUSY`**. On Linux deleting an open file succeeds; on Windows it is `EBUSY` by default — so QZSFS mandates POSIX semantics, and the WinFsp backend must track the "open" state itself rather than ask the host. Such differences do not raise errors; they just make the same test pass on one end and fail on the other.
 3. **Dual-boot clocks**. On Linux run `timedatectl set-local-rtc 0`, otherwise switching back and forth shifts the mtime baseline by 8 hours and timestamp round-trip cases turn massively red. The symptom is "fine yesterday, all red today".
 4. **Case sensitivity**. Windows NTFS is case-insensitive by default, Linux ext4 is sensitive. **Our folding is self-implemented**; any place that accidentally uses host behavior (say, asking the host whether a name collides) diverges across ends. Criterion: wherever the code asks the host "does this file exist", check whether it is substituting for the folding logic.
-5. **Disk space**. E: has only 23.9 GB left. An 8 GiB sparse image is fine, but M3's "write 1 GiB / 100k files" and M4's 200 crashes will eat D: too; both categories always run on the Linux partition.
+5. **Disk space**. Keep the build tree and the test images on different drives if you can. An 8 GiB sparse image is fine, but M3's "write 1 GiB / 100k files" and M4's 200 crashes will eat the image drive too; both categories always run on the Linux partition.
 6. **Developer mode (measured locally)**. The frozen documents list it as a Windows mount prerequisite, but in this project symlinks are merely a target string inside the inode, in-volume operations go through WinFsp callbacks, and NTFS's privilege gate is never reached. It is currently **off** on this machine, and M5 must verify that creating/reading/following symlinks on `Z:` works with it off; if not, restore the prerequisite (D9). Also: with Developer Mode on, Huorong HIPS makes `CreateSymbolicLink` return bogus codes (`1314`/`87`, varying by volume), so the criterion must be "can it be read through", not the return value.
 
 ---
@@ -278,7 +278,7 @@ Results (Arch: glibc 2.4x, gcc 16.2.1, rustc 1.98.0; versus Ubuntu 22.04: glibc 
 
 `fuser 0.16`, which `qzsfs-fuse` depends on, builds only on Linux / macOS (its build script panics elsewhere). On Windows it cannot be built as an ordinary member; the treatment: move `fuser` / `libc` into `[target.'cfg(unix)'.dependencies]`, add `#![cfg(unix)]` to `lib.rs` and `tests/tree.rs`, and keep a non-unix `main` in `src/main.rs` (prints "FUSE required; use WinFsp on Windows, not implemented yet" and `exit 2`). On Windows the crate is an **empty shell**: it compiles, contributes no cases, and gets filled in when M5 wires up WinFsp.
 
-Measured in `E:\code\Active\QZFile` (rustc 1.98.0 / `x86_64-pc-windows-msvc`):
+Measured in `C:\src\QZFile` (rustc 1.98.0 / `x86_64-pc-windows-msvc`):
 
 | Command | Result |
 |---|---|

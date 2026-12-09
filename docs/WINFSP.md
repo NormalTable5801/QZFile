@@ -202,12 +202,12 @@ $env:WINFSP_ROOT = "D:\Program Files (x86)\WinFsp"
 $env:PATH += ";D:\Program Files (x86)\WinFsp\bin"   # optional: the backend finds it via the registry; this is just insurance
 cargo build --release -p qzsfs-cli -p qzsfs-winfsp
 
-New-Item -ItemType Directory -Force D:\qzsfs-w4 | Out-Null
-Set-Content -Encoding ascii D:\qzsfs-w4\pass.txt w4-pass
-.\target\release\qzsfs.exe create D:\qzsfs-w4\w4.qzs --size 1G --label w4 `
-    --passphrase-file D:\qzsfs-w4\pass.txt
-.\target\release\qzsfs.exe mount D:\qzsfs-w4\w4.qzs Q: --rw `
-    --passphrase-file D:\qzsfs-w4\pass.txt
+New-Item -ItemType Directory -Force D:\qzsfs-demo | Out-Null
+Set-Content -Encoding ascii D:\qzsfs-demo\pass.txt demo-pass
+.\target\release\qzsfs.exe create D:\qzsfs-demo\demo.qzs --size 1G --label demo `
+    --passphrase-file D:\qzsfs-demo\pass.txt
+.\target\release\qzsfs.exe mount D:\qzsfs-demo\demo.qzs Q: --rw `
+    --passphrase-file D:\qzsfs-demo\pass.txt
 ```
 
 Terminal 2 (Explorer works too; here we use VS Code's path):
@@ -226,7 +226,7 @@ Wrap up (terminal 3):
 
 ```powershell
 .\target\release\qzsfs.exe unmount Q:
-.\target\release\qzsfs.exe fsck D:\qzsfs-w4\w4.qzs --passphrase-file D:\qzsfs-w4\pass.txt
+.\target\release\qzsfs.exe fsck D:\qzsfs-demo\demo.qzs --passphrase-file D:\qzsfs-demo\pass.txt
 ```
 
 **Pass criteria**: saving does not raise "cannot save", reopening shows the content character for character, and `fsck` reports 0 issues after unmount.
@@ -277,8 +277,8 @@ Reproduce and verify (no GUI needed): strip WinFsp from PATH and replay the GUI'
 
 ```powershell
 $env:PATH = (($env:PATH -split ';' | Where-Object { $_ -notlike '*WinFsp*' }) -join ';')
-.\target\release\qzsfs.exe mount D:\qzsfs-w4\w4.qzs Q: --rw `
-    --passphrase-file D:\qzsfs-w4\pass.txt
+.\target\release\qzsfs.exe mount D:\qzsfs-demo\demo.qzs Q: --rw `
+    --passphrase-file D:\qzsfs-demo\pass.txt
 ```
 
 Before the fix this command ended with "backend terminated by a signal" plus exit code 2 (exactly what the GUI panel showed);

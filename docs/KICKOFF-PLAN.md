@@ -196,7 +196,7 @@ This machine (2026-12-04):
 | WinFsp | 2.x + Developer component | installed at **`D:\Program Files (x86)\WinFsp\`** (not on C:); from the 2026 release the layout is SxS, `InstallDir` and `SxsDir` are two registry values, and the `WinFsp.Launcher` service must be Running; `inc\winfsp\winfsp.h` and `lib\winfsp-x64.lib` must be present |
 | Developer Mode | not required (see §7.1) | kept off: `AllowDevelopmentWithoutDevLicense = 0`. With it off, both ways of creating NTFS symlinks return 1314 and none lands; neither product nor tests depend on it |
 | Current privileges | non-admin | confirmed `False`: installing WinFsp needs one UAC prompt |
-| Disk | enough for an 8 GiB sparse image + 1 GiB data | C: 93.8 / D: 35.6 / E: 23.9 GB. **Do not put images or crash tests on E:** |
+| Disk | enough for an 8 GiB sparse image + 1 GiB data | tens of GB free on a data drive; **do not put images or crash tests on the system drive** |
 | WSL | optional | `wsl.exe` exists, distro unverified; with a real Linux environment **do not install it**, see §7 |
 
 Commands (phase 0, one by one):
@@ -269,7 +269,7 @@ From week 2, enter phase 3 (QZSBOX M1).
 |---|---|---|---|
 | WinFsp install needs admin | every install/upgrade | one UAC prompt; if it fails, proceed with a directory mount or pure CLI. A system restore point is created automatically before installing; the 2026 release uses the SxS layout, with `InstallDir` and `SxsDir` as two values | No (blocks only M5) |
 | **Cross-platform byte-level comparison** (product axis: Windows 11 22H2+ / Ubuntu 22.04+ / KDE Plasma 6, three **equal** implementations; development axis: development happens mainly on Linux) | after each golden lands | develop on Linux and produce the golden there first; once Windows/Arch are ready, run the same golden set to recheck hashes. **Do not mix the two axes**: the product is three equal platforms, the process is Linux-first development; there is no "primary platform / second platform" | No (does not block Linux-side progress) |
-| E: has only 23.9 GB | M3 writes 1 GiB, M4 200 crashes | put images and test data on D: or the Linux partition | No |
+| Low free space on the system drive | M3 writes 1 GiB, M4 200 crashes | put images and test data on a data drive or the Linux partition | No |
 | D1 choosing b changes journal frames | phase 2 | close it together with D1, do not leave it to phase 6 | Yes |
 | Whether WinFsp byte locks can be disabled | M5 verification item | if they cannot, document it in `info` and the docs as the only non-equivalent point | No |
 | Argon2id 256 MiB fails on a low-spec machine | phase 4 | do not change parameters; suggest a key-file slot instead | No |

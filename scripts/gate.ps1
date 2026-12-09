@@ -8,7 +8,7 @@
 #   pwsh scripts/gate.ps1
 #   pwsh scripts/gate.ps1 -WithGolden    # 再加 8 GiB 整镜像 golden（要 ≥ 12 GiB 空闲）
 #   pwsh scripts/gate.ps1 -WithScale     # 再加 10 万文件规模用例
-#   pwsh scripts/gate.ps1 -Root D:\other\QZFile
+#   pwsh scripts/gate.ps1 -Root C:\src\QZFile
 #
 # 退出码：0 全过；1 有一道红；2 参数错误。
 

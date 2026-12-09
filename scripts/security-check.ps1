@@ -13,7 +13,7 @@
 #
 # 用法：
 #   pwsh scripts/security-check.ps1
-#   pwsh scripts/security-check.ps1 -Image D:\qzsfs\demo.qzs
+#   pwsh scripts/security-check.ps1 -Image C:\work\demo.qzs
 
 [CmdletBinding()]
 param(

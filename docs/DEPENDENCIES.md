@@ -165,7 +165,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 3. **Line-ending discipline**: `core.autocrlf=false`, with the rules in `.gitattributes` (already in place). This is not fastidiousness — QZSFS §12 and QZSBOX §12 both require "no text mode, no line-ending conversion", and any automatic CRLF conversion breaks byte-for-byte cross-platform golden comparison.
 4. **Do not run acceptance on images stored on ntfs-3g**. Sparse semantics, 100 ns timestamps, permission bits, and `SEEK_HOLE` all distort there, and the "inconsistency" you measure is the host FS's fault, not the project's. Correct approach: place a copy on each native partition and compare `SHA-256` + `qzsfs info --json` + `fsck -n` output.
 5. **Dual-boot clocks**: on the Linux side run `timedatectl set-local-rtc 0` (interpret the RTC as UTC consistently), otherwise switching back and forth shifts the mtime baseline and interferes with the timestamp round-trip cases in §12.
-6. **Disk quotas**: local E: has 23.9 GB free. An 8 GiB sparse image is fine, but M3's "write 1 GiB / 100k files" and M4's 200 crash tests are better run on the Linux partition's ext4.
+6. **Disk quotas**: an 8 GiB sparse image fits on any modern drive, but M3's "write 1 GiB / 100k files" and M4's 200 crash tests want tens of GB of free space — run them on the Linux partition's ext4, not on the system drive.
 
 ---
 
