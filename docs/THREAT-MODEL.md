@@ -1,8 +1,8 @@
 # QZFile Threat Model (v0.1)
 
 > Scope: merge the threat models scattered across documents into **one ledger** — the boundary ledger in Outline §3, QZSFS §2.3 / §5.3 / §5.4, QZSBOX §2.3 / §7, UI §1.1 / §6.1.
-> This document does three things only: align "protects against / does not protect against / what remains" item by item; land every protection on "which layer guarantees it, which acceptance covers it"; and put v1's gaps in the body (discipline 1.2).
-> **No new conclusions are introduced.** Where it conflicts with a source, the member document wins and a defect is recorded in §8 — this document never quietly overrules.
+> This document does three things only: align "protects against / does not protect against / what remains" item by item; map every protection to "which layer guarantees it, which acceptance covers it"; and put v1's gaps in the body (rule 1.2).
+> **No new conclusions are introduced.** Where it conflicts with a source, the source document wins and a defect is recorded in §8 — this document never quietly overrules.
 > Versions relied on: Outline v0.5 / QZSFS v0.8 / QZSBOX v0.6 / UI v1.7 / SPEC v0.1.
 
 ---
@@ -13,7 +13,7 @@
 2. What is not protected is everything "inside control": an unlocked runtime, administrators/root, stolen private keys, side channels, cross-machine rollback, and **the one step the user skips — verifying the fingerprint**.
 3. "What remains" is listed in full in §3; no unlisted leakage is accepted — if it cannot be listed, the design is unfinished.
 
-In one sentence: **we guarantee "others cannot see it", not "he really said it"** (QZSBOX §7).
+**We guarantee "others cannot see it", not "he really said it"** (QZSBOX §7).
 
 ---
 
@@ -63,7 +63,7 @@ The template has four fixed columns: **protects against / does not protect again
 | **Protects** | Implementation drift, poisoned dependencies, implementation/specification mismatch |
 | **Does not protect** | **A wrong specification** — vectors prove the implementation matches the spec, not that the spec is correct |
 | **Remains** | Nothing |
-| **Key constraints** | All vectors in CI, and each side must generate and compare its own; goldens record their input parameters and must never be just a pile of bytes (`qzsfs-format/tests/data/*.hex` is the first landing) |
+| **Key constraints** | All vectors in CI, and each side must generate and compare its own; goldens record their input parameters and must never be just a pile of bytes (`qzsfs-format/tests/data/*.hex` is the first instance) |
 
 ### 2.4 GUI and control surface (a client outside the boundary)
 
@@ -78,7 +78,7 @@ The UI is not part of the security boundary — the boundary is `qzsfs-core` plu
 
 ---
 
-## 3. "What remains" master table (leak surface)
+## 3. "What remains" master table (what can leak)
 
 This column is **what may be said publicly**: apart from the items below, neither the image nor the capsule leaks anything else. Merged from Outline §2.2 and QZSFS §5.3.
 
@@ -99,11 +99,11 @@ This column is **what may be said publicly**: apart from the items below, neithe
 
 ---
 
-## 4. Threat → countermeasure → landing point → acceptance
+## 4. Threat → countermeasure → enforcement point → acceptance
 
-"Landing point" says which layer guarantees it; "status" says how far things have come — **a settled design is not written code**. The status column was rechecked against code and tests on 2026-12-08 (several rows had been stuck on the old "phase 3/4" wording).
+"Enforcement point" says which layer guarantees it; "status" says how far things have come — **a settled design is not written code**. The status column was rechecked against code and tests on 2026-12-08 (several rows had been stuck on the old "phase 3/4" wording).
 
-| # | Threat | Countermeasure | Landing point | Status |
+| # | Threat | Countermeasure | Enforcement point | Status |
 |---|---|---|---|---|
 | T1 | Single-block tampering | AEAD tag; AAD binds `block_id ‖ class` (**`epoch` removed from AAD**, rationale in `crates/qzsfs-crypto/src/block.rs:13`) | `qzsfs-crypto` / SPEC §5 | ✅ Implemented; `qzsfs-core/tests/tamper.rs::tamper_matrix` covers data/metadata/directory/inode/superblock/journal |
 | T2 | Whole-directory / whole-block replacement | Block AAD binds `block_id ‖ class`; directory entries bind `parent_inode ‖ dir_generation` (`dir.rs::dir_aad`) | SPEC §5 / §7 | ✅ Implemented, plus the directory-block case in `tamper_matrix` |
@@ -115,9 +115,9 @@ This column is **what may be said publicly**: apart from the items below, neithe
 | T8 | Capsule flip / truncation / splicing / header swap | XChaCha20-Poly1305; header and last-chunk `final` bit in AAD; length rejected before cryptography | QZSBOX SPEC | ✅ Implemented; `qzsbox-core/src/capsule.rs::body_bit_flip_fails_auth` + `tests/fuzz_smoke.rs` |
 | T9 | Forged "signed" capsule | `capsule_type=2` hard rejection (exit code 6), **never decrypt-and-ignore** | ERRORS §1 | ✅ Implemented; `qzsbox-cli/tests/cli.rs::inspect_rejects_signed_capsule_type` (exit code 6) |
 | T10 | Cross-machine double write corrupting structures | Single-writer exclusivity + 5 s heartbeat lease | SPEC §10 / QZSFS §7.4.5 | ⬜ The layout reserves a lease block (`BlockClass::Lease`); holder / heartbeat / takeover unimplemented; `qzsfs lease` explicitly reports "not implemented" and refuses |
-| T11 | Passphrase residue on disk / swap / dump | `zeroize`, core dumps disabled, `mlock` / `SeLockMemoryPrivilege` | Every key-holding process | ◑ `zeroize` and dump suppression landed (`qzsfs-device::deny_dump`, Linux `Applied` / Windows `Mitigated`); `mlock` / `SeLockMemoryPrivilege` page locking unimplemented |
+| T11 | Passphrase residue on disk / swap / dump | `zeroize`, core dumps disabled, `mlock` / `SeLockMemoryPrivilege` | Every key-holding process | ◑ `zeroize` and dump suppression done (`qzsfs-device::deny_dump`, Linux `Applied` / Windows `Mitigated`); `mlock` / `SeLockMemoryPrivilege` page locking unimplemented |
 | T12 | Passphrase entering GUI / IME / WebView | H4 separate `qzsfs-unlock` + H1 direct input + I3 dependency-tree review | UI §3.4 / §6.1 | ✅ `qzsfs-unlock` holds the passphrase in its own process; the GUI only receives the verdict over a pipe (`qzsfs-gui/src/handshake.rs`, `state.rs:89`) |
-| T13 | Impersonation, replacement, replay, public key swapped | **No technical countermeasure**; only out-of-band fingerprint / hash checks (the only thing a human can do) | QZSBOX §7 (see §7 here) | Design and wording landed (phase 3 done); v1 still does not sign, and the capability boundary is unchanged |
+| T13 | Impersonation, replacement, replay, public key swapped | **No technical countermeasure**; only out-of-band fingerprint / hash checks (the only thing a human can do) | QZSBOX §7 (see §7 here) | Design and wording done (phase 3); v1 still does not sign, and the capability boundary is unchanged |
 | T14 | Private key theft | **Not protected.** There is no second path | — | Stating it in the documents suffices |
 | T15 | Unruly concurrent writes behaving differently on the two ends | No adapter code written; `info` and documents mark the single non-equivalence | QZSFS §7.4.4 | Pending M5 measurement of whether a switch exists |
 
@@ -127,7 +127,7 @@ The value of the T13 / T14 rows: **they are proof of what we do not do**. Any da
 
 ## 5. Key constraints (five that can veto anything)
 
-1. **No cryptographic primitive implemented in-house**; constant-time comparison through `subtle` (Outline discipline 1, QZSFS §5.5).
+1. **No cryptographic primitive implemented in-house**; constant-time comparison through `subtle` (Outline rule 1, QZSFS §5.5).
 2. **Unknown means rejected**: version, feature bits, reserved bits, `capsule_type=2` — all rejected, with no "lenient read" branch.
 3. **Wording must never loosen**: a successful `open` says only "content intact, untampered", never "from someone"; being openable ≠ a trustworthy origin (ERRORS §4).
 4. **Keys never enter an uncontrollable process**: GUI, IME, WebView renderer, crash reporter — none of them (UI I1–I3).
@@ -150,7 +150,7 @@ The value of the T13 / T14 rows: **they are proof of what we do not do**. Any da
 
 ## 7. Origin authentication: v1 does not sign, and what that means
 
-> This is the most important section of this version. Section 0 and the threat model say "v1 does not guarantee who sent it"; here it is broken down into concrete scenarios, concrete consequences, concrete countermeasures, and concrete red lines. **Reading it end to end before first use is recommended.**
+> This is the most important section of this version. Section 0 and the threat model say "v1 does not guarantee who sent it"; here it is broken down into concrete scenarios, concrete consequences, concrete countermeasures, and concrete hard limits. **Reading it end to end before first use is recommended.**
 >
 > One sentence: **v1 protects "others cannot see it", not "he really said it".**
 
@@ -171,9 +171,9 @@ Readers familiar with QZSFS will notice: this is almost exactly the capability b
 | # | Attack | How it happens | Consequence | Detectable by v1? | v1 mitigation |
 |---|---|---|---|---|---|
 | 1 | **Impersonated delivery** | Your public key is public. An attacker seals a "contract.pdf" with it and sends it to you (WeChat, email, a group chat — anywhere) | You open the attacker's content believing it came from him; if it is an .exe or a macro document, you are compromised immediately | **No** | Only accept from verified channels; after receiving, ask out of band "what did you send, how big" |
-| 2 | **Man-in-the-middle replacement on the channel** | Intercept the original capsule and replace it with another sealed under **your** public key (he needs no ability to decrypt, only to encrypt) | Both content and file name are swapped and you cannot tell | **No** | Verify the `.bin` size or SHA-256 out of band (**this needs no signature at all**) |
+| 2 | Man-in-the-middle replacement on the channel | Intercept the original capsule and replace it with another sealed under your public key (he needs no ability to decrypt, only to encrypt) | Both content and file name are swapped and you cannot tell | No | Verify the `.bin` size or SHA-256 out of band (this needs no signature at all) |
 | 3 | **Old file replayed** | Resend a capsule from three months ago as if new (he has a copy) | Decisions made on stale data: old contracts, old quotes, old configurations | **No** | Put version numbers and dates in the name/content; confirm out of band |
-| 4 | **Public key swapped (distribution)** | While you send your public key, a man in the middle swaps in his own | **"Only I can open it" collapses** — the other side encrypts to his key and he can read it too | **No** | **Verifying the 16-digit fingerprint out of band is mandatory.** The only solution, v1 included |
+| 4 | Public key swapped (distribution) | While you send your public key, a man in the middle swaps in his own | "Only I can open it" collapses — the other side encrypts to his key and he can read it too | No | Verifying the 16-digit fingerprint out of band is mandatory. The only solution, v1 included |
 | 5 | **Recipient correlation** | The plaintext `recipient_tag` exposes "this is for whom" | The social graph leaks: who sends what to whom | **No (design trade-off)** | Use a separate identity for highly sensitive contexts; do not receive sensitive material under one tag long-term |
 | 6 | **Later repudiation** | The other side says "I never sent this" | Nothing can be proven | **No** | Unsolvable. Only process traces help (email bodies, chat logs, out-of-band confirmation) |
 
@@ -198,9 +198,9 @@ sender:   qzsbox export-pub alice > alice.pub
 receiver: (by phone) read the fingerprint aloud → compare; use the .pub only if every digit matches
 ```
 
-### 7.5 Red lines: if any applies, stop using v1 and wait for signatures (or deliver by hand)
+### 7.5 Hard limits: if any applies, stop using v1 and wait for signatures (or deliver by hand)
 
-| Red line | Why |
+| hard limit | Why |
 |---|---|
 | Money, contracts, quotes, legal effect | The consequences of scenarios 1/2/3 are unbearable and unprovable |
 | The other side's identity was never verified in person or by phone (including "a friend I've chatted with on WeChat for ages") | Accounts get stolen; without identity verification, "acquaintance" does not hold |
@@ -225,7 +225,7 @@ It is here so that "the format reserves the right bits now" and so reviewers can
 | Signature algorithm | Pure Ed25519 over a 32 B BLAKE3 digest, **not Ed25519ph** | `dom2`/context handling for ph differs between libraries and blocks JS reimplementations; digest signing is verifiable by Ed25519 + BLAKE3 in any language |
 | Coverage | `BLAKE3("qzsbox-sig-v1" ‖ header ‖ slots ‖ meta_ct ‖ body ‖ sig_set)` | All header fields are inside, so "change type=1 to skip verification" is physically blocked |
 | `sig_set` in the digest | `sig_set = count ‖ sort(signer_tag…)` | Deleting a signer or inserting a fake invalidates all signatures at once; without it, multi-signature equals "delete the strictest one" |
-| Multi-signature semantics | All n must be valid; **no M-of-N** | Threshold signatures carry three traps — whether partial signatures may be published, aggregation order, whether incomplete quorums count — and the cost of error is "believing 2 people signed when 1 did" |
+| Multi-signature semantics | All n must be valid; **no M-of-N** | Threshold signatures carry three pitfalls — whether partial signatures may be published, aggregation order, whether incomplete quorums count — and the cost of error is "believing 2 people signed when 1 did" |
 | Trust anchors | Two areas: `pub/` (registered) and `trusted/` (verified) | `pub verify` requires typing the 16-digit fingerprint; the program never judges for the human |
 | Revocation | Local `pub revoke`, "refuse from now on" only | With no trusted time source, "valid until some moment" cannot be expressed; already-received items cannot be retroactively handled |
 
@@ -258,11 +258,11 @@ The definition of `identity_tag` binds **both** `enc_pub` and `sign_pub`. If v1 
 | §2.2 | QZSBOX §2.3, §7.1 | Four columns copied verbatim |
 | §2.3 | Outline §3 (vectors and self-checks), §2.2 row 3 | First time as a ledger: vectors can prove "the implementation matches the spec", not "the spec is right" |
 | §2.4 | UI §1.1 (I1–I6), §6.1 (H1–H4) | The GUI enters the threat model for the first time: records only "must not widen the boundary" |
-| §3 | Outline §2.2; QZSFS §5.3 | Two leak surfaces merged; QZSFS §5.3 is the sole authority |
-| §4 | QZSFS §5.4, §7.4.4, §7.4.5; QZSBOX §12; SPEC §3 / §5 / §10; ERRORS §1 | Only the "landing point + status" columns are new; no threat is added |
+| §3 | Outline §2.2; QZSFS §5.3 | Two exposure lists merged; QZSFS §5.3 is the sole authority |
+| §4 | QZSFS §5.4, §7.4.4, §7.4.5; QZSBOX §12; SPEC §3 / §5 / §10; ERRORS §1 | Only the "enforcement point + status" columns are new; no threat is added |
 | §7 | QZSBOX §7, full text | Included to satisfy QZSBOX §11's M0 requirement; the two must be word-for-word identical |
-| §5 / §6 | Outline disciplines 1–6; QZSFS §2.3 / §7.4.4; UI §6.1 | Constraint summary; gaps are "known unknowns" |
+| §5 / §6 | Outline rules 1–6; QZSFS §2.3 / §7.4.4; UI §6.1 | Constraint summary; gaps are "known unknowns" |
 
 **Not covered**: concrete algorithms and parameters (SPEC §1–§8), error codes and messages (ERRORS), performance costs (QZSFS §8.3), the platform-difference list (QZSFS §7). A threat model answers "whether", not "how elegantly".
 
-**Maintenance rule**: where this document conflicts with a source, the source wins and a note is recorded here; a new threat must first land in the corresponding section of the source document and then be backfilled into §4 — never "mentioned in passing" only here.
+**Maintenance rule**: where this document conflicts with a source, the source wins and a note is recorded here; a new threat must first be recorded in the corresponding section of the source document and then be backfilled into §4 — never "mentioned in passing" only here.

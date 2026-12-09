@@ -21,7 +21,7 @@
 Not a line of semantics lives here: all reads, writes, directories, renames, and truncations are forwarded to `qzsfs-core::Volume`,
 the same path `qzsfs-fuse` takes. This layer only does "whatever shape WinFsp wants, translate into that shape".
 
-**Why a write-back cache is mandatory**: without it, one 8 MiB `write` from WinFsp lands as 4 KiB transactions,
+**Why a write-back cache is mandatory**: without it, one 8 MiB `write` from WinFsp breaks into 4 KiB transactions,
 and 32 MiB took 4 minutes (debug) and was far slower than the fuse side. Now writes merge per inode,
 and one stretch of data goes down in a single transaction.
 
@@ -141,7 +141,7 @@ covers only "can recover after being killed", not "looks like a clean exit but w
 > Read-only mounts use `--ro`: dirty volumes open too (no replay), good for "let me look at what is inside first".
 > Read-write mounts replay the journal automatically, matching `open_rw` on Linux.
 
-**The GUI must be built with its own feature** (iron rule 5: no GUI by default):
+**The GUI must be built with its own feature** (hard rule 5: no GUI by default):
 
 ```powershell
 cargo build --release -p qzsfs-gui --features gui
@@ -170,7 +170,7 @@ It creates a 64 MiB volume, mounts it at `Q:` (moving on if occupied), unmounts 
 | # | Case | Criterion | Status |
 |---|---|---|---|
 | W1 | Mount an empty volume, create directories/files | Drive letter appears; `mkdir` / write / read-back all succeed | ✅ Automated (2026-12-06) |
-| W2 | Sequentially write a large file | 32 MiB written and read back identical; release: write **0.64 s (≈48 MiB/s)**, read **0.20 s (≈191 MiB/s)**. **1 GiB** (1.5 GiB volume) read back and verified MiB by MiB: write **10.05 s (≈102 MiB/s)**, read **5.63 s (≈182 MiB/s)** (rechecked 2026-12-07, see §7-4) | ✅ Both 32 MiB and 1 GiB pass automatically |
+| W2 | Sequentially write a large file | 32 MiB written and read back identical; release: write 0.64 s (≈48 MiB/s), read 0.20 s (≈191 MiB/s). 1 GiB (1.5 GiB volume) read back and verified MiB by MiB: write 10.05 s (≈102 MiB/s), read 5.63 s (≈182 MiB/s) (rechecked 2026-12-07, see §7-4) | ✅ Both 32 MiB and 1 GiB pass automatically |
 | W3 | Read out of the volume and compare byte by byte | 32 MiB identical | ✅ Automated |
 | W4 | Open a directory in VS Code, edit a file, save | Save succeeds, reopening shows correct content; `fsck` reports 0 issues after unmount | ✅ Manual (2026-12-08, see §5.1) |
 | W5 | `git init && git add && git commit` on the volume | Commit succeeds, `status` normal, no leftover `index.lock` | ✅ Automated (2026-12-06) |
@@ -180,7 +180,7 @@ It creates a 64 MiB volume, mounts it at `Q:` (moving on if occupied), unmounts 
 | W9 | Force-kill the process while mounted | A new `--rw` mount replays automatically, `fsck` clean | ✅ Automated (spawn a mount child → write 2 MiB → kill → `open_rw` + `fsck`) |
 | W10 | Mount with a wrong passphrase | Fails immediately, no drive letter appears, non-zero exit | ✅ Automated (`wrong_passphrase_never_mounts`) |
 
-**Two traps hit during the first real mount** (both fixed; written down so they are not repeated):
+**Two pitfalls hit during the first real mount** (both fixed; written down so they are not repeated):
 
 1. **Security descriptor**: a hand-written self-relative SD was rejected by Windows with `ERROR_INVALID_SECURITY_DESCR` (1338);
    switched to SDDL generation, and the owner must not be empty.
@@ -234,7 +234,7 @@ Wrap up (terminal 3):
 **On failure, check three things first**: `Q:` is occupied (switch to `R:`), `WINFSP_ROOT` points elsewhere (the process fails to start, no drive letter),
 the volume is too small (writing it full returns `STATUS_DISK_FULL`).
 
-### 5.2 Three traps hit by the first manual W4 (all fixed)
+### 5.2 Three pitfalls hit by the first manual W4 (all fixed)
 
 None of these was "the environment is wrong"; all were code or document debts. They are written down because **their symptoms all lie**.
 
@@ -364,7 +364,7 @@ qzsfs-gui ── pipe read end → stdin of qzsfs.exe mount      --passphrase-fd
   write `from-cli.txt`, create a directory, write a child file → unmount → `fsck` 0 issues (3 directories, 4 files);
   the GUI test `handshake_delivers_one_frame_between_helper_and_cli` genuinely passes on Windows.
 
-**One measured trap (not this project's problem)**: chaining shell pipes like
+**One measured pitfall (not this project's problem)**: chaining shell pipes like
 `cmd /c "echo pass | qzsfs-unlock ... | qzsfs mount ..."` makes the WinFsp mount return `0xC0000022 (ACCESS_DENIED)`; the same arguments from
 `Process.Start` (stdin redirected to a pipe) or launched by the GUI work fine. Judged to be a limitation of the Job Object / window station
 cmd runs in. When writing automation, do not chain mounts through cmd's `|`; use `Process.Start` and write the frame directly.

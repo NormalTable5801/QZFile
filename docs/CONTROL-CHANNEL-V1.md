@@ -7,7 +7,7 @@
 > **implementation contract**: field names, rejection conditions, and the failure matrix
 > follow this text; where code disagrees, the code is wrong.
 
-## 0. Boundary in one sentence
+## 0. Boundary
 
 The control channel **carries status and commands only, never keys**. It is a local AF_UNIX
 byte stream that any process of the same user can connect to — so the protocol deliberately
@@ -25,12 +25,12 @@ with `--passphrase-stdin` to the point of "giving both exits 1".
 | Session id | Given explicitly via `--session-id=` (the GUI uses `gui-<pid>-<unix seconds>`), otherwise the backend generates `<pid>-<unix seconds>` |
 | Encoding | One JSON object per line (terminated by `\n`), UTF-8, snake_case field names |
 
-> **Two platforms, one protocol, two carriers**: AF_UNIX sockets on Linux, named pipes on Windows (G2b has landed).
+> **Two platforms, one protocol, two transports**: AF_UNIX sockets on Linux, named pipes on Windows (G2b is done).
 > **stdio was cut** from the early design — the GUI's "attach to an external session / cross-process `status`" requires
 > an address, and stdio only covers parent and child; its permission model would also need a separate review (today
 > `security-check.sh` verifies the socket's "directory 0700 + file 0600", while fd inheritance in stdio has no notion
-> of "who may connect"). A named pipe is **not a third transport** but the same protocol landed on Windows: the
-> protocol layer is unaware of the carrier, and the contract test pins JSONL semantics, not sockets.
+> of "who may connect"). A named pipe is **not a third transport** but the same protocol implemented on Windows: the
+> protocol layer is unaware of the transport, and the contract test pins JSONL semantics, not sockets.
 
 Session files are written as "write `*.json.tmp` first, then `rename`" to avoid reading half a file.
 `list_sessions()` also prunes: if `/proc/<pid>` is gone, both the `.json` and the `.sock` are
@@ -185,7 +185,7 @@ qzsfs unmount <mountpoint>
 | Fine-grained byte progress | KDF and `mount2` are both indivisible; faking it would deceive (see §2.2) |
 | Remote (TCP) | No. Cross-machine access wants an SSH tunnel, not exposing this to the network |
 
-> **Windows named pipes: done (G2b, 2026-12-07)**. `qzsfs-control` hosts both carriers: AF_UNIX on
+> **Windows named pipes: done (G2b, 2026-12-07)**. `qzsfs-control` hosts both transports: AF_UNIX on
 > Unix (directory 0700 / socket 0600, pinned by `security-check`), named pipes on Windows
 > (`interprocess`, name `\\.\pipe\qzsfs-<session>`). The session logic above (`Shared`/`Session`/`serve`)
 > exists once, in `qzsfs_control::session`, shared by both backends (`qzsfs-fuse` / `qzsfs-winfsp`).

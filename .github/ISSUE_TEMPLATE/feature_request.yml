@@ -1,13 +1,13 @@
 name: Feature request
-description: Propose a capability, or argue that an existing refusal is wrong
+description: Propose a feature, or a change to existing behaviour
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        The project's default answer to a new feature is "no" until it survives the four disciplines: single profile, no
-        semantic downgrade, unknown means reject, no home-grown cryptography. A proposal that says *why the feature can be
-        built without a second behaviour* is far more likely to land than one that says who else has it.
+        New features are weighed against the rules in CONTRIBUTING.md: single profile, no semantic downgrade, unknown
+        means reject, no home-grown cryptography. A proposal that explains how the feature fits without adding a second
+        behaviour is more likely to be accepted than one that points at other projects that have it.
 
         Features already declined on purpose are listed in `docs/PROJECT-OUTLINE.md` (deniable volumes, compatibility
         modes, ecosystem plugins) and the known-gaps list in the README.
@@ -16,7 +16,7 @@ body:
     id: problem
     attributes:
       label: The problem
-      description: What can you not do today, and what do you do instead? Concrete use beats hypothetical use.
+      description: What you cannot do today, and what you do instead. Describe a real workflow, not a hypothetical one.
     validations:
       required: true
 
@@ -31,7 +31,7 @@ body:
   - type: textarea
     id: disciplines
     attributes:
-      label: How it survives the disciplines
+      label: Fit with the project rules
       description: |
         - Does it add a configuration switch or a second code path?
         - What does an old or unknown volume do — reject, or degrade?

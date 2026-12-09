@@ -1,8 +1,7 @@
 # QZFile Kickoff Plan (v0.2)
 
 > Scope: turn five frozen documents — the Project Outline, the QZSFS Design, the QZSBOX Design, the UI Technology Assessment, and the Dependency and Environment Inventory — into one **executable sequence**.
-> This document answers only three questions: what comes first, why this order, and what makes each step count as done. It **changes no design conclusion of any member document**; design gaps found while reading are collected in §4 as M0 inputs, to be decided by M0, and are not smuggled in here.
-> v0.1: first draft. Source document versions: Outline v0.5 / QZSFS v0.8 / QZSBOX v0.6 / UI v1.7 / Dependency v0.2.
+> This document answers only three questions: what comes first, why this order, and what makes each step count as done. It **changes no design conclusion of any of those documents**; design gaps found while reading are collected in §4 as M0 inputs, to be decided by M0, and are not smuggled in here.
 
 ---
 
@@ -13,7 +12,7 @@ Three ordering criteria, by priority:
 | Criterion | Meaning | Consequence |
 |---|---|---|
 | **A Blockers first** | One-off actions needing admin rights, reinstalls, another machine, or another disk go to the front | Deferred, they block three things at once with no alternative path |
-| **B Expose cheaply first** | The same class of discipline error costs about 1/10 as much on a small member as on a large one | QZSBOX goes before QZSFS |
+| **B Expose cheaply first** | The same class of rule violation costs about 1/10 as much on a small member as on a large one | QZSBOX goes before QZSFS |
 | **C Irreversible decisions first** | "Get it wrong and start over" decisions must be settled before the first line of format code | STRIDE and the capacity definition must close in M0 |
 
 **Main sequence**:
@@ -25,7 +24,7 @@ environment and skeleton → M0-A shared base → M0-B byte-level SPEC + self-ch
 (G0 control protocol is inserted at the tail of M3; G1–G4 run in parallel with M4/M5)
 ```
 
-**In one sentence**: first let "the cheapest member" run through the whole discipline once, then touch the 50-day mainline; inside the mainline, advance by "reads correctly → writes correctly → mounts → survives crashes → is fast → installs", not by document chapter order.
+Order: first run the smallest component through the whole rule set once, then start the 50-day mainline; inside the mainline, advance by "reads correctly → writes correctly → mounts → survives crashes → is fast → installs", not by document chapter order.
 
 ---
 
@@ -40,8 +39,8 @@ Durations assume one person at 4–6 hours a day and are **estimates, not commit
 | **2** | M0-B SPEC freeze | QZSFS byte-level SPEC (§4 expands it) + QZSBOX SPEC + threat model + test plan + **struct-offset self-check code** + golden hexdump of the empty image / empty capsule | `docs/SPEC.md`, `docs/THREAT-MODEL.md`, layout assertions in `qzsfs-format` / `qzsbox-format` | All self-check assertions green; golden bytes identical on both ends; D1–D8 in §4 all closed | 1 | 3 days | — |
 | **3** | QZSBOX M1–M3 | X25519/HKDF/XChaCha/Argon2id → streaming seal/open/inspect → keygen/export-pub/multi-key slot selection | A usable `qzsbox` binary | All items of QZSBOX §12; the 10-step acceptance experiment across two machines (including negative steps 9 and 10) | 2 | 8 days | **A file really transferred between two machines** |
 | **4** | QZSFS M1 + mini-mkfs | Argon2id/AEAD/SIV/key slots/zeroize; a **test-only image writer** | `qzsfs-crypto` + a tool that produces a 100k-file test image | All RFC/NIST vectors pass; flipping any byte fails; old passphrase dead after rekey | 2 | 5.5 days | — |
-| **5** | M2 read-only | Format parsing, inode, directory B+tree, extents, block cache, `statfs`, `fsck -n`; **FUSE only in the last two days** | Read-only mount | `ls`/`cat` correct on a 100k-file volume; `fsck -n` zero errors; ciphertext-order `readdir` confirmed | 4 | 8 days | **Read-only mount** |
-| **6** | M3 write path | Create/write/truncate/rename/link/permissions/locks/`statfs`; **minimal journal lands in week one** | Read-write volume | 120 in-house semantic cases + `pjdfstest` ≥90%; sparse growth per the new definition | 5 | 10 days | **Full read-write volume** |
+| 5 | M2 read-only | Format parsing, inode, directory B+tree, extents, block cache, `statfs`, `fsck -n`; FUSE only in the last two days | Read-only mount | `ls`/`cat` correct on a 100k-file volume; `fsck -n` zero errors; ciphertext-order `readdir` confirmed | 4 | 8 days | Read-only mount |
+| 6 | M3 write path | Create/write/truncate/rename/link/permissions/locks/`statfs`; minimal journal ships in week one | Read-write volume | 120 in-house semantic cases + `pjdfstest` ≥90%; sparse growth per the new definition | 5 | 10 days | Full read-write volume |
 | **7** | M5 Windows | WinFsp backend, drive letter, POSIX open semantics, cache flush | `Z:` drive | Explorer copies 1 GiB without hanging; VS Code / git work; mount refused when prerequisites are missing | 6 | 8 days | **Both platforms have it** |
 | **8** | M4 + M6 | Crash injection, `fsck` repair, checkpoint optimization; read-ahead / write coalescing / parallel encryption / allocator / benchmarks | Crash test report + `PERF.md` | 200 power cuts, zero errors; performance reaches 80% of §8.1 | 6, 7 | 12 days | — |
 | **9** | M7 packaging + G0 | zip/MSI/PKGBUILD/deb; control protocol (`--events=jsonl`, `status`, `cancel`) | Installable packages + protocol contract tests | The same `.bin` is byte-identical across platforms; `--help` compared in full, no compatibility switches | 8 | 8 days | **Deliverable** |
@@ -58,7 +57,7 @@ Total **≈64.5 working days** (about ten and a half weeks) to M7+G0, with the G
 **Reasons**:
 
 1. It **touches neither** FUSE nor WinFsp, needs no admin rights and no second disk — full positive and negative acceptance can be completed on a single local machine (seal it yourself, open it yourself, two keys).
-2. It runs the most expensive batch of QZSFS **discipline tests** on a small scale first: tamper matrix, cross-platform golden bytes, `atomic rename + .part` cleanup, error-message snapshot, `--help` baseline comparison, unknown-means-reject. Written in the 10k-line QZSBOX this costs 2 days; retrofitted into the 80k-line QZSFS it costs 2 weeks.
+2. It runs the most expensive batch of QZSFS **compliance tests** on a small scale first: tamper matrix, cross-platform golden bytes, `atomic rename + .part` cleanup, error-message snapshot, `--help` baseline comparison, unknown-means-reject. Written in the 10k-line QZSBOX this costs 2 days; retrofitted into the 80k-line QZSFS it costs 2 weeks.
 3. It **produces real usage immediately**: one file transfer between two machines already exposes problems "I could not think of while writing docs" (Windows text mode, path length, overwrite by same name, Ctrl-C leftovers). QZSFS only has that ability three weeks later.
 4. Lowest format risk: QZSBOX's 64 B header + 112 B slot will hardly change again; QZSFS's superblock may still be changed once by D1 after M0.
 
@@ -70,7 +69,7 @@ Total **≈64.5 working days** (about ten and a half weeks) to M7+G0, with the G
 
 The original schedule put the journal in M4 (consistency), but M3's first acceptance item is `rename` atomicity, and atomicity depends entirely on the journal. Writing "a write path without logging" first and adding logging in M4 amounts to rewriting the entire write path.
 
-**Handling**: in week one of M3, build only the **minimum viable subset** of the journal — single transaction, `desc/data/commit` three records, replay, discard of a torn tail. M4 is left with checkpoint optimization, the `fsck` repair engine, and crash injection. **No format change, only a scheduling change.**
+Handling: in week one of M3, build only the minimum viable subset of the journal — single transaction, `desc/data/commit` three records, replay, discard of a torn tail. M4 is left with checkpoint optimization, the `fsck` repair engine, and crash injection. No format change, only a scheduling change.
 
 ### 2.3 All one-off environment actions moved to phase 0
 
@@ -86,7 +85,7 @@ M2's acceptance says "can read a 100k-file volume generated by `mkfs`", but the 
 
 ## 3. Write the "negative acceptance" first in every phase
 
-Discipline 1.3 requires "prove it really does not do what it should not". The way to land that: **the first thing in every phase is writing down the cases that must fail**, not adding them at the end.
+Rule 1.3 requires "prove it really does not do what it should not". The way to enforce that: **the first thing in every phase is writing down the cases that must fail**, not adding them at the end.
 
 | Phase | Cases it must fail first | Source document |
 |---|---|---|
@@ -95,16 +94,16 @@ Discipline 1.3 requires "prove it really does not do what it should not". The wa
 | 5 M2 | Unknown `format_ver`, undefined `feature_flags` bit, non-zero `reserved` → consistently rejected; `qzsbox inspect` sniffing a `QZSFSBIN` must warn instead of trying to parse | QZSFS §4.2 / QZSBOX §13 |
 | 6 M3 | `xattr`/ADS/immutable → `ENOTSUP`; `a:b`, `CON`, `name.`, trailing space → `EPERM` (same on Linux); `A` vs `a` → `EEXIST`; a 4097-byte path → `ENAMETOOLONG`; deleting an open file → success (no `EBUSY`) | QZSFS §7.4.2 |
 | 7 M5 | **Mounts with Developer Mode off, and creating / reading / following symlinks inside the volume all succeed** (D9; if not borne out, revert to "required"); launching the GUI elevated → mount refused; creating links on `Z:` does not trip host antivirus (reparse points handled by WinFsp callbacks) | QZSFS §7.4.3 / UI §9 |
-| 8 M4 | `fsck` zero errors after 200 power cuts; no "half-written visible file" on `ENOSPC` | QZSFS §6.5 |
+| 8 M4 | `fsck` zero errors after 200 power cuts; no "half-written visible file" on `ENOSPC` | QZSFS §6, point 5 |
 | 9 M7 | `--help` compared in full against the baseline, with no compatibility/degradation switch of any kind | QZSFS §12 |
 
 ---
 
 ## 4. Format decisions (D1–D8)
 
-The eight items below are places found while reading that **will blow up during coding**. Since v0.2 none is left hanging: each has a settled conclusion, the derivation stays in the subsections below, **the table is authoritative**, and the byte-level landing is in `docs/SPEC.md`.
+The eight items below are places found while reading that **will blow up during coding**. Since v0.2 none is left hanging: each has a settled conclusion, the derivation stays in the subsections below, **the table is authoritative**, and the byte-level definition is in `docs/SPEC.md`.
 
-| # | Question | Conclusion | Lands in |
+| # | Question | Conclusion | Defined in |
 |---|---|---|---|
 | D1 | STRIDE 4124 is unaligned | **Choose b**: separate nonce region (341/page) + separate tag region (256/page), data region in strict 4096 steps; one block write = one page write | SPEC §5 |
 | D2 | Capacity definition | `--size` defines **nominal capacity = total_blocks × 4096**; image logical length = nominal + fixed overhead (8 GiB → 8.19 GiB), `info` reports both; `total_blocks = 2³²` allowed, `> 2³²` rejected. Also corrected: the 2³² limit is **cumulative encryption count**, not block count; the superblock records a `write_ops` counter | SPEC §9 |
@@ -149,7 +148,7 @@ Options ("alignment" must first say to what: **page 4096** and **LBA 512**, not 
 
 ### D3 `qzsfs info` has no passphrase but reports usage (QZSFS §10 vs §4.2 vs §5.3)
 
-§10's `info` has no `-k` argument yet must output "nominal capacity, usage rate, key slot, cipher suite, profile"; but `total_blocks`/`free_blocks` live in the **encrypted body**. §5.3 then claims "the superblock's leak surface includes the image's nominal capacity", contradicting §4.2's plaintext header field table. Only one of the three can be right.
+§10's `info` has no `-k` argument yet must output "nominal capacity, usage rate, key slot, cipher suite, profile"; but `total_blocks`/`free_blocks` live in the **encrypted body**. §5.3 then claims "the superblock's exposure includes the image's nominal capacity", contradicting §4.2's plaintext header field table. Only one of the three can be right.
 
 **Recommendation**: put `total_blocks` and `image_uuid` together into the plaintext header (the `reserved` region, 48 B is enough); without a passphrase `info` reports only the plaintext header + physical usage, and other fields require `-k`. Then §5.3's statement holds and `info`'s default behavior is well defined.
 
@@ -211,7 +210,7 @@ setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
 cargo install cargo-deny --locked; cargo install cargo-audit --locked; cargo install cargo-nextest --locked
 
 # 1.98.0-gnu need not be installed: winfsp-sys's build.rs accepts only msvc and gnu+abi=llvm (dependency inventory §1.1)
-# where items 1 and 2 land is in the §5 table (WinFsp lives on D:)
+# where items 1 and 2 go is in the §5 table (WinFsp lives on D:)
 # 3 Developer Mode: **currently off, and not planned to be turned on** (D9). The original documents treated it as a mount
 #   prerequisite, on the grounds that "Windows needs it to create symlinks"; but this project's symlinks are only a target
 #   string in the inode, creation inside the volume goes through WinFsp callbacks and never touches NTFS's privilege gate
@@ -247,7 +246,7 @@ Three levels of handling, by cost from low to high:
 
 Conclusion: **do not touch qemu before M4**; by then, if you do not want to keep a VM, 1 + 2 cover the acceptance, and qemu stays as an optional "cover the last unknown class" item.
 
-How the two systems divide work, how code flows between them, the daily commands, and the six traps are a separate document: **[DUAL-PLATFORM.md](DUAL-PLATFORM.md)**. Key points: phases 0–4 run the full case set on both ends (best place to practice discipline); from phase 5 there is "only one side can run full acceptance" (M2's FUSE and 100k files); phase 8's power cuts happen only on Linux; CI only guards against regression and **cannot replace comparisons produced by each end**.
+How the two systems divide work, how code flows between them, the daily commands, and the six pitfalls are a separate document: **[DUAL-PLATFORM.md](DUAL-PLATFORM.md)**. Key points: phases 0–4 run the full case set on both ends (best place to exercise the rules); from phase 5 there is "only one side can run full acceptance" (M2's FUSE and 100k files); phase 8's power cuts happen only on Linux; CI only guards against regression and **cannot replace comparisons produced by each end**.
 
 ---
 
@@ -257,7 +256,7 @@ How the two systems divide work, how code flows between them, the daily commands
 |---|---|---|
 | **D1** | Toolchain download (background) → meanwhile create the empty workspace, `cargo generate-lockfile`, two-platform CI dry run, `cargo deny check` | One green pipeline; `cargo build` passes under both gnu and msvc |
 | **D2** | M0-A: `docs/ERRORS.md` (D8), `deny.toml` aligned to the whitelist, `zeroize` / no-`unsafe` lints into crate-level `#![deny]` | `cargo clippy` fully green; every crate header has `#![deny(unsafe_code)]` |
-| **D3** | Finalize D1 (STRIDE) and D2 (capacity definition), write them into the QZSFS §4.1 revision; land `qzsfs-format` constants and offset tables | All struct `size_of` assertions green |
+| **D3** | Finalize D1 (STRIDE) and D2 (capacity definition), write them into the QZSFS §4.1 revision; write the `qzsfs-format` constants and offset tables | All struct `size_of` assertions green |
 | **D4** | Finalize D3–D7; `docs/SPEC.md` chapters 1–5 (layout / superblock / key slot / block layer / inode); superblock and key-slot serialization + self-check | Empty-image golden hexdump generated and referenced by tests |
 | **D5** | SPEC for directories and journal frames; QZSBOX SPEC proofread; `docs/THREAT-MODEL.md` merges the three threat models | M0 review checklist ticked item by item |
 
@@ -268,7 +267,7 @@ From week 2, enter phase 3 (QZSBOX M1).
 | Blocker | Trigger | Handling | Blocks mainline? |
 |---|---|---|---|
 | WinFsp install needs admin | every install/upgrade | one UAC prompt; if it fails, proceed with a directory mount or pure CLI. A system restore point is created automatically before installing; the 2026 release uses the SxS layout, with `InstallDir` and `SxsDir` as two values | No (blocks only M5) |
-| **Cross-platform byte-level comparison** (product axis: Windows 11 22H2+ / Ubuntu 22.04+ / KDE Plasma 6, three **equal** implementations; development axis: development happens mainly on Linux) | after each golden lands | develop on Linux and produce the golden there first; once Windows/Arch are ready, run the same golden set to recheck hashes. **Do not mix the two axes**: the product is three equal platforms, the process is Linux-first development; there is no "primary platform / second platform" | No (does not block Linux-side progress) |
+| Cross-platform byte-level comparison (product axis: Windows 11 22H2+ / Ubuntu 22.04+ / KDE Plasma 6, three equal implementations; development axis: development happens mainly on Linux) | after each golden set is produced | develop on Linux and produce the golden there first; once Windows/Arch are ready, run the same golden set to recheck hashes. Do not mix the two axes: the product is three equal platforms, the process is Linux-first development; there is no "primary platform / second platform" | No (does not block Linux-side progress) |
 | Low free space on the system drive | M3 writes 1 GiB, M4 200 crashes | put images and test data on a data drive or the Linux partition | No |
 | D1 choosing b changes journal frames | phase 2 | close it together with D1, do not leave it to phase 6 | Yes |
 | Whether WinFsp byte locks can be disabled | M5 verification item | if they cannot, document it in `info` and the docs as the only non-equivalent point | No |
@@ -283,7 +282,7 @@ From week 2, enter phase 3 (QZSBOX M1).
 - **Zero fallbacks in product code**. Not one line of "probe whether the file exists after an error" — that welds environment quirks into the product
 - **`env_precheck` reports environment capability without blocking**: can create → record `symlink=available`; reports 1314 and nothing was created → record `symlink=unavailable(reason: dev-mode-off)` and continue, because fixtures do not take that path
 
-**Two traps to know before re-enabling Developer Mode**: ① Huorong HIPS makes `CreateSymbolicLink` return bogus codes (the wrong code varies by volume); the criterion must be "can it be read through", not the return value, and this interference **appears only with Developer Mode on**; ② when assembling `REPARSE_DATA_BUFFER` yourself, `SYMLINK_FLAG_RELATIVE = 1` in `Flags` means a **relative** path, so pairing it with an absolute path requires 0 — writing 1 yields a structurally valid but unopenable dead link (`Get-Item` shows `LinkType=SymbolicLink` and everything looks fine, while `type` reports file not found).
+Two pitfalls to know before re-enabling Developer Mode: ① Huorong HIPS makes `CreateSymbolicLink` return bogus codes (the wrong code varies by volume); the criterion must be "can it be read through", not the return value, and this interference appears only with Developer Mode on; ② when assembling `REPARSE_DATA_BUFFER` yourself, `SYMLINK_FLAG_RELATIVE = 1` in `Flags` means a relative path, so pairing it with an absolute path requires 0 — writing 1 yields a structurally valid but unopenable dead link (`Get-Item` shows `LinkType=SymbolicLink` and everything looks fine, while `type` reports file not found).
 
 Also: adding an antivirus exclusion is still optional, with speed as the only reason left — `target/` produces hundreds of MB of new files per round, and real-time scanning of each one makes incremental builds more than twice as slow. That is not the same as "turning protection off" and affects no acceptance.
 
@@ -298,8 +297,15 @@ Also: adding an antivirus exclusion is still optional, with speed as the only re
 | Phase 4 | QZSFS §11 M1 + new `mini-mkfs` |
 | Phases 5–9 | QZSFS §11 M2–M7 (journal moved to M3) |
 | Phase 10 | UI §7 G1–G4 |
-| §3 negative acceptance | QZSFS §12, QZSBOX §12, UI §8, discipline 1.3 |
+| §3 negative acceptance | QZSFS §12, QZSBOX §12, UI §8, rule 1.3 |
 | §4 D1–D9 | QZSFS §4.1–4.6, §5.2–5.4, §5.3, §7.4.3, §10; QZSBOX appendix; UI §4.6 |
 | §5 environment | Dependency inventory §1–§6 |
 | Dual-system division after §5.1 | See also [DUAL-PLATFORM.md](DUAL-PLATFORM.md) |
 | §7 blockers | QZSFS §13, QZSBOX §13, UI §9, dependency inventory §4 |
+
+---
+
+## Revision history
+
+
+- **v0.1** — first draft. Source document versions: Outline v0.5 / QZSFS v0.8 / QZSBOX v0.6 / UI v1.7 / Dependency v0.2.

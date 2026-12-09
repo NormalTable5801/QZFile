@@ -1,6 +1,6 @@
 # QZSFS Performance Baseline (first M6 version)
 
-> The goal is not a high score but a ruler for later optimization: know where it is slow now, and whether each change helped.
+> The goal is not a high score but a baseline for later optimization: know where it is slow now, and whether each change helped.
 > Every number comes from `scripts/bench.sh` with fixed commands and parameters; changing machines only requires a rerun.
 
 ## Environment

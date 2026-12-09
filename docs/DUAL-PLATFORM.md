@@ -11,11 +11,11 @@ The Strict Profile set by the Project Outline is: **for the same `.bin`, the set
 
 - Without Linux, `fsck`'s consistency judgment has only half the evidence;
 - Without Linux, the 90% POSIX semantics pass rate of `pjdfstest` is unattainable (no equivalent on Windows);
-- Without Linux, M4's power-loss tests degrade to in-process injection (priority set in §6.3).
+- Without Linux, M4's power-loss tests degrade to in-process injection (the three levels and their order are set in Test Plan §8).
 
 Conversely, Windows is not an accessory either: WinFsp's byte lock, drive letters, and Explorer's copy semantics cannot be tested on Linux at all.
 
-**Division in one sentence**: Linux decides "what the semantics should be", Windows decides "whether it can still be the same outside FUSE"; both green is passing.
+**Division**: Linux decides "what the semantics should be", Windows decides "whether it can still be the same outside FUSE"; both green is passing.
 
 ---
 
@@ -26,7 +26,7 @@ Conversely, Windows is not an accessory either: WinFsp's byte lock, drive letter
 | 0 Environment and skeleton | primary | install tools + run `cargo test` once | Both sides green for the first time marks "the baseline holds" |
 | 1 M0 documents and decisions | primary | read | Plain text, no platform differences |
 | 2 Format and SPEC | writes the code | **pull and run tests on every commit** | The format is the core of Strict Profile; both ends must be green together |
-| 3 QZSBOX | primary | primary | No mounting, no kernel; **100% of cases run on both ends**, the best place to practice dual-system discipline |
+| 3 QZSBOX | primary | primary | No mounting, no kernel; **100% of cases run on both ends**, the best place to practice cross-platform rules |
 | 4 `mini-mkfs` + M1 | primary | primary | First cross-platform golden: same seed, images built on both ends, compare `SHA-256` |
 | 5 M2 read-only volume | **core tests only** | **main battlefield** (FUSE + `pjdfstest` + 100k files) | The first "only one side can run full acceptance" |
 | 6 M3 read-write | primary (WinFsp side) | primary (FUSE side) | 120 semantic cases run on both ends; outputs normalized then `diff`ed |
@@ -100,13 +100,6 @@ scripts/gate.sh --with-golden  # plus the 8 GiB whole-image golden recheck (~2 s
 scripts/gate.sh --with-scale   # plus the 100k-file scale case (~1 s)
 ```
 
-Whether patches apply cleanly is also verified by script; never run `git apply` by hand one at a time (**order = argument order, never filename order**):
-
-```bash
-scripts/apply-patches.sh /tmp/qzcheck p1.patch p2.patch p3.patch   # order = argument order
-QZ_ROOT=/tmp/qzcheck scripts/gate.sh --with-golden                  # run the same gate on the clone
-```
-
 **Windows uses the same gate through a different entry point** (`.ps1` and `.sh` correspond one-to-one; the CI `windows-2022` job calls it — "the command CI runs" and "the command a human types" must be the same one):
 
 ```powershell
@@ -133,7 +126,7 @@ When they disagree, check in this order instead of reading 80k lines immediately
 
 ---
 
-## 6. Six traps (ordered by probability of being bitten)
+## 6. Six pitfalls (ordered by probability of being bitten)
 
 1. **Running Linux-side acceptance on `ntfs-3g`**. Sparse semantics, 100 ns timestamps, permission bits, and `SEEK_HOLE` all distort, and the "inconsistency" measured is the host file system's fault. Put a copy on each native partition and compare `SHA-256` + `qzsfs info --json` + `fsck -n`.
 2. **"Both ends should agree" errnos like `EBUSY`**. On Linux deleting an open file succeeds; on Windows it is `EBUSY` by default — so QZSFS mandates POSIX semantics, and the WinFsp backend must track the "open" state itself rather than ask the host. Such differences do not raise errors; they just make the same test pass on one end and fail on the other.

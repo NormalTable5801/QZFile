@@ -22,9 +22,9 @@ The project answers one question only: **once the data leaves your control, what
 
 ## What this is
 
-Two independent tools sharing one cryptographic discipline but **not a disk format** — one is a mountable volume, the other a single-use envelope.
+Two independent tools sharing one set of cryptographic rules but **not a disk format** — one is a mountable volume, the other a single-use envelope.
 
-| Member | What it does | Carrier (distinguished by magic) |
+| Tool | What it does | Container (told apart by magic) |
 |---|---|---|
 | **QZSFS** — QZSafeFileSystem | Packs a directory into a single encrypted volume; once mounted, read and write it like an ordinary file system | `.bin` / `QZSFSBIN` |
 | **QZSBOX** | Seals a single file into an envelope that only the recipient's private key can open | `.bin` / `QZSBOX01` |
@@ -70,7 +70,7 @@ Criteria and numbers from each real run are not archived separately; see `git lo
 - **Hidden (deniable) volumes.** Not in this phase, and no format bits reserved
 - **Platform equivalence.** Screenshot protection exists on Windows only and covers the passphrase window only; dump suppression is `Applied` on Linux but only `Mitigated` on Windows
 
-Countermeasures, landing points, and current status for the 14 threats are in the [threat model](docs/THREAT-MODEL.md).
+Countermeasures, enforcement points, and current status for the 14 threats are in the [threat model](docs/THREAT-MODEL.md).
 
 ## Platforms
 
@@ -100,7 +100,7 @@ cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs
 cargo build --release -p qzsfs-gui --features gui    # the GUI requires the feature
 ```
 
-Two ordering traps:
+Two ordering pitfalls:
 
 - **Test first, build the GUI last.** `cargo test --workspace` builds the bin target without `gui` and overwrites the previous exe with a ~129 KB stub (double-clicking the stub shows "GUI not compiled" rather than exiting silently)
 - Line-ending and encoding conversion are globally disabled by `.gitattributes` (`* -text`); do not change `core.autocrlf`
@@ -152,7 +152,7 @@ crates/
   qzsfs-gui/       egui front end (--features gui)
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qzsbox-format/   qzsbox-crypto/   qzsbox-core/   qzsbox-cli/
-docs/              design documents (16, see below)
+docs/              design documents (17, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 ```
@@ -168,17 +168,18 @@ packaging/         PKGBUILD
 | [QZSBOX design](docs/QZSBOX-DESIGN.md) | Capsule format, encryption flow, capability boundary of v1 without signatures |
 | [QZSFS byte-level SPEC](docs/SPEC.md) | Constants, layout, superblock, key slots, block layer, inode, journal, mount order |
 | [QZSBOX byte-level SPEC](docs/QZSBOX-SPEC.md) | Capsule layout, header and slots, Meta/Body, key derivation, parse order |
-| [Threat model](docs/THREAT-MODEL.md) | Attacker model, four ledgers, leak surface, threat → landing point → status |
+| [Threat model](docs/THREAT-MODEL.md) | Attacker model, four ledgers, what can leak, threat → enforcement point → status |
 | [Error code table](docs/ERRORS.md) | Family exit codes 0–9, errno mapping, control protocol, message rules |
 | [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, vector and golden registry, tamper matrix, outstanding debt |
 | [Kickoff plan](docs/KICKOFF-PLAN.md) | Phase order and rationale, open decisions, negative acceptance |
 | [UI technology selection](docs/UI-ASSESSMENT.md) | Runtime form, security invariants I1–I6, control protocol |
 | [Control channel v1](docs/CONTROL-CHANNEL-V1.md) | One JSON per line, session directory, state machine |
-| [Dual-platform development](docs/DUAL-PLATFORM.md) | Which side each phase happens on, how code flows, daily commands, six traps |
+| [Dual-platform development](docs/DUAL-PLATFORM.md) | Which side each phase happens on, how code flows, daily commands, six pitfalls |
 | [Dependencies and environment](docs/DEPENDENCIES.md) | Toolchains, system dependencies, crate allowlist, collaboration rules |
 | [WINFSP](docs/WINFSP.md) | Windows backend implementation, W1–W10 acceptance record, license structure |
 | [Cross-platform remediation plan](docs/CROSS-PLATFORM-REMEDIATION.md) | Parity work F1–F13, negative acceptance, do-not-do list |
 | [Performance](docs/PERF.md) | Benchmark methodology and measured numbers |
+| [Glossary](docs/GLOSSARY.md) | The English terms `docs/` uses, and the two writing habits it follows |
 
 ## Development and acceptance
 
@@ -200,7 +201,7 @@ One rule: **green CI ≠ the two sides agree**. A cross-platform conclusion come
 
 One distinction has to be stated: **a Windows artifact is, as a whole, GPL-3.0 (v3)**. Not because of WinFsp itself — that is a runtime prerequisite, never bundled, licensed GPLv3 with a FLOSS exception — but because the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 and are statically linked into the exe. So a Windows release must ship the source archive of the same tag next to it. Linux and Arch artifacts contain neither crate and are plain or-later.
 
-- Third-party inventory, where each GPL obligation lands, and why the Windows binary is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- Third-party inventory, where each GPL obligation applies, and why the Windows binary is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - License texts for the embedded fonts (Hack / Noto Emoji / Ubuntu Light / emoji-icon-font): [LICENSES/](LICENSES/) — keep them with any binary you redistribute
 - Security policy and disclosure channel: [SECURITY.md](SECURITY.md)
 
@@ -210,7 +211,7 @@ One distinction has to be stated: **a Windows artifact is, as a whole, GPL-3.0 (
 
 The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile). Issues and pull requests are welcome, including ones that only poke holes in the design docs. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
 
-- Four disciplines are not negotiable: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
+- The rules are not negotiable: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
 - `unsafe_code = "deny"` plus clippy's `unwrap_used` / `expect_used` / `panic` are the baseline; anything needing `unsafe` starts as an issue
 - One gate command: `scripts/gate.sh` (`pwsh scripts/gate.ps1` on Windows) — the same one CI runs
 - Branches: `dev` is the integration line (daily work lands here, normally ahead of `main`, not promised stable); `main` is the stable line (releases and hotfixes only); **open PRs against `dev`**
@@ -219,4 +220,4 @@ The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZ
 
 Security is the exception: **do not** open a public issue, use the private channel in [SECURITY.md](SECURITY.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
 
-The v0.1.0 design, implementation, and acceptance work was led by the original author; the project is now maintained and decided jointly by its maintainers, and outside contributions go through the same gate — neither loosened nor tightened because they come from outside.
+The v0.1.0 design, implementation, and acceptance work was done by the original author. The project is maintained by [@NormalTable5801](https://github.com/NormalTable5801), and outside contributions go through the same gate as everything else.

@@ -4,7 +4,7 @@
 
 ## Why
 
-<!-- The argument, not the announcement. If behaviour and a design doc disagree, say which one this fixes. -->
+<!-- Why the change is correct. If behaviour and a design doc disagree, say which one this fixes. -->
 
 ## Checklist
 

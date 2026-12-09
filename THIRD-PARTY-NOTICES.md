@@ -9,7 +9,7 @@ obligations that follow. It is generated from `Cargo.lock` and refreshed on ever
 
 ## 1. Components that carry obligations
 
-| Component | Version | License | Where it lands |
+| Component | Version | License | Where it is used |
 |---|---|---|---|
 | `winfsp` | 0.13.2+winfsp-2.1 | **GPL-3.0** (only) | Rust bindings, statically linked into Windows binaries |
 | `winfsp-sys` | 0.12.1+winfsp-2.1 | **GPL-3.0** (only) | Raw FFI layer, same |

@@ -1,14 +1,14 @@
 # Security policy
 
 QZFile stores data in a single encrypted volume (QZSFS) or a public-key envelope (QZSBOX). Bugs here mean lost
-confidentiality or lost data, so reports are taken seriously — but read the scope first, because a large part of what a
-storage tool "should" defend against is **explicitly out of scope by design**.
+confidentiality or lost data. Read the scope first: much of what a storage tool is expected to defend against is
+**out of scope by design**.
 
 ## Not audited
 
 **This project has not been through an independent security audit.** The format is frozen and the tests are thorough,
 but "no known break" is not "reviewed by cryptographers". Do not put data you cannot lose into it, and do not deploy it
-where a failure is somebody else's incident. That statement is the honest state of v0.1.0, not boilerplate.
+where a failure is somebody else's incident.
 
 ## Reporting a vulnerability
 
@@ -27,7 +27,7 @@ Please include:
 - what you expected versus what happened, and why you think it is a security issue rather than a bug.
 
 Never send real passphrases, real keys, or real user data. A truncated or synthetic image that still reproduces the issue
-is worth far more than a full one.
+is more useful than a full one.
 
 ## What to expect
 

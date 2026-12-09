@@ -1,15 +1,19 @@
 # Contributing to QZFile
 
-Thanks for looking. This is a small project that has just been opened up, so the process is deliberately small:
-decisions are made by the maintainers together, there is no CLA and no bot bureaucracy — but a few disciplines are
-non-negotiable because they are the product.
+Thanks for looking. The process here is small: no CLA, and the short list of rules below.
 
-Read this file before opening a PR. If something here blocks a change you want to make, open an issue first; it is
-cheaper than a rejected patch.
+Read this file before opening a pull request. If a rule below blocks what you want to do, open an issue before
+writing code.
+
+## Maintainers
+
+QZFile is maintained by [@NormalTable5801](https://github.com/NormalTable5801). The maintainer decides what enters the
+codebase; where a decision follows from the design, it is explained by citing the doc. This section is updated in the
+same commit that grants someone commit access.
 
 ## Ground rules
 
-The five disciplines come from the design and are not up for negotiation in a PR:
+The five rules come from the design and are not negotiable in a pull request:
 
 1. **Single profile.** No compatibility switches, no "lenient read" path, no version negotiation.
 2. **No semantic downgrade.** A feature is either implemented or explicitly refused; nothing silently degrades.
@@ -22,8 +26,7 @@ The five disciplines come from the design and are not up for negotiation in a PR
    `thiserror` included — gives the property up and needs a review.
 
 Two more that are enforced by the build: `unsafe_code = "deny"` (workspace lints) and `clippy::unwrap_used` /
-`expect_used` / `panic` as warnings. A PR that needs `unsafe` must be discussed in an issue first — that rule protects the
-project more than any single feature is worth.
+`expect_used` / `panic` as warnings. A PR that needs `unsafe` must be discussed in an issue first.
 
 ## Building
 
@@ -56,8 +59,8 @@ pwsh scripts/gate.ps1                          # Windows: same gate
 scripts/gate.sh --with-golden --with-scale     # plus 8 GiB golden image and 100k-file scale run
 ```
 
-A PR is expected to pass `gate` on at least the platform it touches. Say in the PR which platforms you actually ran —
-"CI is green" is not the same statement as "both ends behave the same" (see `docs/DUAL-PLATFORM.md`).
+A PR is expected to pass `gate` on at least the platform it touches. State in the PR which platforms you ran; CI
+passing is not the same as both sides behaving the same (see `docs/DUAL-PLATFORM.md`).
 
 ## Tests
 
@@ -83,8 +86,8 @@ merge.
 - **`main`** — stable. This is what a user should clone and what gets tagged. It only moves on a release (a merge from
   `dev`) or on a hotfix, and a hotfix is merged back into `dev` in the same breath.
 
-So `dev` is normally **ahead of** `main`, sometimes by many commits. `main` being ahead means a hotfix that has not been
-merged back yet.
+`dev` is normally **ahead of** `main`, sometimes by many commits. `main` ahead of `dev` means a hotfix that has not
+been merged back yet.
 
 **Open pull requests against `dev`.** A PR against `main` will be asked to retarget unless it is a hotfix for a released
 bug.
@@ -93,8 +96,7 @@ bug.
 
 - One logical change per commit; English commit message, imperative mood, first line under 72 characters.
 - Prefix the subject with one of `fix:`, `feat:`, `docs:`, `refactor:`, `chore:`; a scope in parentheses is fine
-  (`docs(winfsp): ...`). `refactor:` is the one for restructuring code without changing behaviour. A few older
-  commits carry a `Normal:` prefix by mistake — that is a name, not a type; do not copy it.
+  (`docs(winfsp): ...`). `refactor:` is for restructuring code without changing behaviour.
 - **DCO**: every commit must be signed off (`git commit -s`), certifying you wrote it or have the right to submit it
   (https://developercertificate.org). Sign with **your own** git identity — never a project-wide placeholder, a borrowed
   name, or someone else's address, and an agent must never sign on a human's behalf. There is no CLA: contributions come
@@ -105,6 +107,8 @@ bug.
 
 - `docs/` is English. `README.md` is Chinese, `README.EN.md` is its English twin — a user-visible change updates **both**,
   or the PR is incomplete.
+- `docs/GLOSSARY.md` fixes the English for the terms the documents use. It is a style rule; a PR that changes a term
+  across documents should change the glossary in the same commit.
 - Design docs are the specification: if behaviour and `docs/SPEC.md` disagree, that is a bug in one of them, and the PR
   must say which one it fixed.
 - New dependencies: update `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` in the same commit.
@@ -114,5 +118,4 @@ bug.
 Use the issue templates. For anything that looks like a security problem, stop and read [SECURITY.md](SECURITY.md) —
 do not open a public issue with details.
 
-Small, focused PRs get reviewed faster than large ones. If you are planning something big, open an issue with the design
-sketch first; the project would rather decline a feature early than reject a finished patch.
+Small, focused PRs get reviewed faster than large ones. For something big, open an issue with the design sketch first.

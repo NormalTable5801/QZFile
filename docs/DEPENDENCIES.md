@@ -1,7 +1,6 @@
 # Dependency and Environment Inventory (v0.2)
 
 > This project contains zero Python; dependencies live in **three non-overlapping layers**, and any flat list misses one of them.
-> v0.2 changes: §0 became "three layers of dependencies and where versions come from", dropping the comparison with `requirements.txt`.
 
 ## 0. Three layers and where versions come from
 
@@ -79,7 +78,7 @@ user_allow_other
 *  hard  memlock  524288
 ```
 
-**Platform scope (F1, since 2026-12-08)**: only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` has been replaced with an explicit `cfg(windows)`, and the platform guard is a **`target_os` allowlist** (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — **never `not(any(unix, windows))`**, which would let macOS through and leave only a pile of `E0308`. `docs/DUAL-PLATFORM.md` §1 is the sole basis. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.
+Platform scope (F1, since 2026-12-08): only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` has been replaced with an explicit `cfg(windows)`, and the platform guard is a `target_os` allowlist (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — never `not(any(unix, windows))`, which would let macOS through and leave only a pile of `E0308`. `docs/DUAL-PLATFORM.md` §1 is the sole basis. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.
 
 ---
 
@@ -110,13 +109,13 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 | `interprocess` | `LocalSocketStream` / `Listener` for Windows named pipes (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; the Unix side still uses `std::os::unix::net` untouched. Local IPC only, no networking |
 | `widestring` | Converts `PIPE_SDDL` into a `U16CString` for `SecurityDescriptor` (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; a direct dependency added in F4, already in `interprocess`'s tree, so the lockfile adds no downloads |
 | `windows-sys` | Process object DACL: `ConvertStringSecurityDescriptorToSecurityDescriptorW` / `SetSecurityInfo` (`qzsfs-device`) | MIT OR Apache-2.0 | `cfg(windows)` only; added in F5, pinned to 0.61 with only `Foundation`/`Security`/`Security_Authorization`/`System_Threading` enabled |
-| `serde` `serde_json` | JSON encoding for control channel v1 (`qzsfs-control`, GUI display layer) | MIT OR Apache-2.0 | Added 2026-12-07; lands only in `qzsfs-control` and the GUI inspector, **never** in `qzsfs-core`/`qzsfs-crypto` |
+| `serde` `serde_json` | JSON encoding for control channel v1 (`qzsfs-control`, GUI display layer) | MIT OR Apache-2.0 | Added 2026-12-07; is used only in `qzsfs-control` and the GUI inspector, **never** in `qzsfs-core`/`qzsfs-crypto` |
 | `eframe` `egui` `egui_extras` `egui_plot` | GUI | MIT OR Apache-2.0 | Always `default-features = false` |
 | `rfd` `single-instance` `tracing` | File dialogs / single instance / logging | MIT OR Apache-2.0 | GUI only |
 | `egui_kittest` | GUI snapshot regression (dev) | MIT OR Apache-2.0 | |
 
 **`deny.toml` already encodes the allowed license set from this table**; adding a license requires a review.
-**Review record for the GUI's first real eframe introduction (2026-12-06)**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, landed with `cargo deny check licenses` reporting `licenses ok` — no new license category, so the allowlist is unchanged. It also confirmed: without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client was pulled in (`eframe`'s `links` and `image` features are off). Two historical warnings remain, unrelated to the GUI: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
+**Review record for the GUI's first real eframe introduction (2026-12-06)**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, were introduced with `cargo deny check licenses` reporting `licenses ok` — no new license category, so the allowlist is unchanged. It also confirmed: without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client was pulled in (`eframe`'s `links` and `image` features are off). Two historical warnings remain, unrelated to the GUI: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
 
 **Review record for H4 (2026-12-07)**:
 - **New crate `qzsfs-unlock`**: a workspace-internal crate (`publish = false`), not a new external dependency. It depends only on `eframe` (same trimmed configuration as `qzsfs-gui`), `qzsfs-format`, and `zeroize` — **deliberately not linking** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`, so that "the little passphrase window" contains no line of code that can touch the volume format.
@@ -162,7 +161,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 
 1. **Do not share `target/`**. Windows (msvc) and Linux artifacts, incremental caches, and file-lock semantics are mutually incompatible, and a cross-partition `CARGO_TARGET_DIR` brings path and hard-link problems. Each side keeps its own; `.gitignore` already excludes it.
 2. **Do not share `~/.cargo/registry`** (sharing is optional, but the benefit is smaller than the risk). It barely works when both `cargo` versions match; once they diverge, the index cache gets corrupted.
-3. **Line-ending discipline**: `core.autocrlf=false`, with the rules in `.gitattributes` (already in place). This is not fastidiousness — QZSFS §12 and QZSBOX §12 both require "no text mode, no line-ending conversion", and any automatic CRLF conversion breaks byte-for-byte cross-platform golden comparison.
+3. **Line-ending rules**: `core.autocrlf=false`, with the rules in `.gitattributes` (already in place). This is not fastidiousness — QZSFS §12 and QZSBOX §12 both require "no text mode, no line-ending conversion", and any automatic CRLF conversion breaks byte-for-byte cross-platform golden comparison.
 4. **Do not run acceptance on images stored on ntfs-3g**. Sparse semantics, 100 ns timestamps, permission bits, and `SEEK_HOLE` all distort there, and the "inconsistency" you measure is the host FS's fault, not the project's. Correct approach: place a copy on each native partition and compare `SHA-256` + `qzsfs info --json` + `fsck -n` output.
 5. **Dual-boot clocks**: on the Linux side run `timedatectl set-local-rtc 0` (interpret the RTC as UTC consistently), otherwise switching back and forth shifts the mtime baseline and interferes with the timestamp round-trip cases in §12.
 6. **Disk quotas**: an 8 GiB sparse image fits on any modern drive, but M3's "write 1 GiB / 100k files" and M4's 200 crash tests want tens of GB of free space — run them on the Linux partition's ext4, not on the system drive.
@@ -188,7 +187,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 - [ ] Enable Developer Mode (symlink prerequisite)
 - [ ] `wsl --install` + reboot (rehearse locally on the FUSE side; optional but strongly recommended)
 
-**Linux (dual-boot partition / collaborator machine)**
+**Linux (dual-boot partition / @Lro-Steven-aq's machine)**
 - [ ] `fuse3 libfuse3-dev pkg-config build-essential`
 - [ ] `cargo-deny cargo-audit cargo-nextest`
 - [ ] `qemu-system-x86 libvirt` plus a test VM that can be `virsh destroy`ed (for M4)
@@ -214,3 +213,10 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
   - Why `zeroize`: the read frame is wrapped in `Zeroizing`, consistent with the `qzsfs` side; no new license category.
 - `qzsfs-unlock` still has only `eframe` + `qzsfs-format` + `zeroize`, and **does not link** `qzsbox-core` / `qzsbox-crypto` — the passphrase window neither needs nor should understand any cryptography.
 - The GUI side added no external dependency: `handshake::run_box()` reuses the existing `Command` + `UnixStream::pair()` path.
+
+---
+
+## Revision history
+
+
+- **v0.2** — §0 became "three layers of dependencies and where versions come from", dropping the comparison with `requirements.txt`.

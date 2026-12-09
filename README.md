@@ -152,7 +152,7 @@ crates/
   qzsfs-gui/       egui 前端（--features gui）
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qzsbox-format/   qzsbox-crypto/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（16 份，见下）
+docs/              设计文档（17 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 ```
@@ -179,6 +179,7 @@ packaging/         PKGBUILD
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
 | [跨平台整改计划](docs/CROSS-PLATFORM-REMEDIATION.md) | F1–F13 的对等整改、负向验收、不做清单 |
 | [性能](docs/PERF.md) | 基准口径与实测数字 |
+| [用语表](docs/GLOSSARY.md) | `docs/` 使用的英文用词，以及两条行文规则 |
 
 社区与合规文件：`CONTRIBUTING.md`（贡献流程与门禁）、`SECURITY.md`（漏洞披露与不在范围内的威胁）、`CHANGELOG.md`（版本记录）、`THIRD-PARTY-NOTICES.md` + `LICENSES/`（第三方许可）。
 
@@ -212,7 +213,7 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 仓库在 [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile)。欢迎 issue 与 PR，也欢迎只来挑设计文档的错。开工前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：
 
-- 四条纪律不谈判：单一 profile、语义零降级、未知即拒绝、不自行实现密码原语
+- 纪律不谈判：单一 profile、语义零降级、未知即拒绝、不自行实现密码原语
 - `unsafe_code = "deny"` 与 clippy 的 `unwrap_used` / `expect_used` / `panic` 是基线，需要 `unsafe` 的改动先开 issue
 - 门禁只有一条命令：`scripts/gate.sh`（Windows 是 `pwsh scripts/gate.ps1`），CI 跑的就是它
 - 分支：`dev` 是集成线（日常开发都落这里，通常领先 `main`，不保证稳定），`main` 是稳定线（只放发版与热修）；**PR 请对 `dev` 提**
@@ -221,4 +222,4 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 安全问题是例外：**不要**开公开 issue，按 [SECURITY.md](SECURITY.md) 走私密渠道。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-v0.1.0 的设计、实现与验收由作者主导完成；此后由维护者共同维护、共同决策，外部贡献按同一套门禁审核，不因为"是外面来的"放宽，也不因为"是外面来的"收紧。
+v0.1.0 的设计、实现与验收由作者完成。此后由维护者维护与决策，外部贡献走同一套门禁，不因为是外部来的而放宽或收紧。

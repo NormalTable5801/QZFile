@@ -2,12 +2,6 @@
 
 > Goal: an **encrypted file system** carried in a single `.bin` image, with the full feature set of a standard file system, read and written directly by ordinary programs on **Windows (as a drive letter)** and **Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend)**.
 > This document is planning and decision freezing only, with no implementation. Once approved, work starts per the milestones in §11.
-> v0.8 change: removed the 26-item divergence handling table, the xattr→ADS mapping argument, the "cascading deletion degradation logic" table, and the "comparison with existing solutions" appendix; §7.4 subsections renumbered to 7.4.1–7.4.5 with cross-references synced.
-> v0.7 change: capacity definition settled — nominal capacity defaults to **8 GiB**, `create --size` accepts **64 MiB–16 TiB** (4 KiB aligned); the image becomes a sparse file whose logical length equals nominal capacity and whose physical usage grows with writes; the capacity ceiling is fixed at creation and v1 has no online grow; `info` separates nominal capacity from physical usage.
-> v0.6 change: internal contradictions fixed per review — key slots gained `reserved2(8)` to reach 128 B; added the encrypted lease region at logical block 2 (previously 7.4.8 had the mechanism but no layout); crate prefix unified to `qzsfs-*`; setuid/setgid/sticky explicitly "bits preserved, execution semantics not in force" (no longer counted under `ENOTSUP`); removed `--no-sparse`; rollback detection changed to local best-effort; added the Ubuntu 22.04+ baseline and the CLI command surface (status/unmount/cancel/rekey).
-> v0.5 change: all identifiers unified to `qzsfs` (CLI, crates, fstab, example paths); magic fixed to the 8-byte `"QZSFSBIN"`, fixing a previous field-length overflow.
-> v0.4 change: project named **QZSFS**; identifiers, crates, magic, and mount parameters renamed throughout.
-> v0.3 change: compatibility converged to a **single Strict Profile** — zero semantic degradation, no switches. Of the 26 divergences, 19 were eliminated by constraints/unified limits, 4 were removed from the feature set, 1 became a consistent failure (setuid bit preserved but not in force), 1 became a mount prerequisite, 1 is irreducible (lock enforcement); all corresponding degradation code was deleted (7.4.7).
 
 ---
 
@@ -26,7 +20,7 @@
 | Compatibility | **Strict Profile, single mode: zero semantic degradation, no switches** (sole exception in 7.4.4) | The feature set is the intersection of both platforms; outside it, both ends reject consistently; no "degrade if the platform cannot" branch exists in the code (7.4) |
 | Positioning | A self-built, teachable, controllable encrypted volume | Format and semantics entirely our own: modifiable and auditable; the cost is owning the correctness risk |
 
-**Architecture in one sentence**: `qzsfs-core` (an OS-independent FS kernel + crypto layer) exposes POSIX semantics upward and reads/writes the `.bin` downward through a `BlockDevice` trait; the two thin adapters (WinFsp / FUSE3) **only translate protocols, never fix semantics** (a direct consequence of Strict Profile).
+**Architecture**: `qzsfs-core` (an OS-independent FS kernel + crypto layer) exposes POSIX semantics upward and reads/writes the `.bin` downward through a `BlockDevice` trait; the two thin adapters (WinFsp / FUSE3) **only translate protocols, never fix semantics** (a direct consequence of Strict Profile).
 
 ---
 
@@ -44,7 +38,7 @@
 
 ### 2.2 Explicitly not done (written down to avoid "missing feature" disputes)
 
-Device nodes, FIFO/socket files (consistent `EPERM` on both ends); **extended attributes (xattr), alternate data streams (ADS), immutable/append-only flags** (all three consistently `ENOTSUP` on both ends); **mandatory locks** (not implemented in core; the Windows driver-level byte lock cannot be disabled, see 7.4.4); **setuid/setgid/sticky bits preserved while execution semantics are consistently not in force on both ends** (Linux mounts fixed `nosuid,nodev`, see 7.4.2, without returning `ENOTSUP`); plus SELinux/AppArmor labels, full POSIX ACLs, quotas, snapshots/CoW, online compression, and TRIM passthrough (mapped to punch-hole). Scenarios that need extra metadata travelling with a file use ordinary files inside the volume (for example a conventional `.qzsfsmeta/` directory).
+Device nodes, FIFO/socket files (consistent `EPERM` on both ends); extended attributes (xattr), alternate data streams (ADS), immutable/append-only flags (all three consistently `ENOTSUP` on both ends); mandatory locks (not implemented in core; the Windows driver-level byte lock cannot be disabled, see 7.4.4); setuid/setgid/sticky bits preserved while execution semantics are consistently not in force on both ends (Linux mounts fixed `nosuid,nodev`, see 7.4.2, without returning `ENOTSUP`); plus SELinux/AppArmor labels, full POSIX ACLs, quotas, snapshots/CoW, online compression, and TRIM passthrough (mapped to punch-hole). Scenarios that need extra metadata travelling with a file use ordinary files inside the volume (for example a conventional `.qzsfsmeta/` directory).
 
 ### 2.3 Threat model (must be explicit — this is the lifeline of an encryption project)
 
@@ -185,8 +179,8 @@ dir block: header{level, count, used, parent_inode, dir_generation}
 entries: key(16 B = BLAKE3(SIV(fold(name)))[0..16]) | inode(8) | name_len(1) | name_ct(variable, SIV(original name))
 ```
 - Sorted by `key`, binary search. **Design goal**: a directory exceeding one block splits into a B+tree automatically, so `lookup` in a 100k-file directory stays O(log n).
-- **Implementation status (write-back 2026-12-08)**: it is currently a **single level of multiple blocks + extent leaf nodes**, at most 255 blocks per directory (≈1 MiB of entries), and `lookup` binary-searches the block chain sequentially; `qzsfs-core/src/dir.rs:40` reports "multi-level directory B+tree not implemented" when `level != 0`. So 100k files is achieved **by splitting into subdirectories** (`qzsfs-core/tests/scale.rs`: 41 directories × 2500 files), not by a single-directory B+tree. A single directory with 100k files requires adding split/internal nodes first; until then, that O(log n) is a goal, not the current state.
-- File names use **AES-256-SIV deterministic encryption**: the lookup key is **ASCII-folded first and then encrypted**, so `A` and `a` hit the same entry — that is exactly where Strict Profile's case insensitivity lands, and a collision at create/rename returns `EEXIST`.
+- Implementation status (write-back 2026-12-08): it is currently a single level of multiple blocks + extent leaf nodes, at most 255 blocks per directory (≈1 MiB of entries), and `lookup` binary-searches the block chain sequentially; `qzsfs-core/src/dir.rs:40` reports "multi-level directory B+tree not implemented" when `level != 0`. So 100k files is achieved by splitting into subdirectories (`qzsfs-core/tests/scale.rs`: 41 directories × 2500 files), not by a single-directory B+tree. A single directory with 100k files requires adding split/internal nodes first; until then, that O(log n) is a goal, not the current state.
+- File names use **AES-256-SIV deterministic encryption**: the lookup key is **ASCII-folded first and then encrypted**, so `A` and `a` hit the same entry — that is exactly where Strict Profile's case insensitivity applies, and a collision at create/rename returns `EEXIST`.
 - `name_ct` stores the SIV ciphertext of the **original name** for display, preserving case exactly; AAD = `parent_inode || dir_generation`, preventing entries from being moved to another directory.
 - `readdir` order is ciphertext order (not lexicographic) — an inherent cost of an encrypted FS, consistent on both ends.
 - Name lengths are padded to a multiple of 16 B to suppress length leakage; `..` stores no name, only the parent inode number.
@@ -228,7 +222,7 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 ### 5.3 File names and metadata
 
-| Object | Scheme | Leak surface |
+| Object | Scheme | What it leaks |
 |---|---|---|
 | File names | AES-256-SIV, AAD = parent directory inode + generation | length (padded to a multiple of 16 B), whether the same name exists in the same directory |
 | Directory structure | whole directory block under AEAD | number of directories, approximate entry count (block count) |
@@ -568,3 +562,15 @@ Current machine state: `rustc/cargo` available, `gcc` available, **WinFsp not in
 - WinFsp documentation (`winfsp.dev`): FSP callback semantics, caching, and `FileInfoTimeout`
 - libfuse 3 documentation: `fuse_operations` semantics, `default_permissions`
 - ext4 on-disk layout (kernel docs): engineering trade-offs of superblock/bitmap/inode/extent
+
+---
+
+## Revision history
+
+
+- **v0.3** — compatibility converged to a **single Strict Profile** — zero semantic degradation, no switches. Of the 26 divergences, 19 were eliminated by constraints/unified limits, 4 were removed from the feature set, 1 became a consistent failure (setuid bit preserved but not in force), 1 became a mount prerequisite, 1 is irreducible (lock enforcement); all corresponding degradation code was deleted (7.4.7).
+- **v0.4** — project named **QZSFS**; identifiers, crates, magic, and mount parameters renamed throughout.
+- **v0.5** — all identifiers unified to `qzsfs` (CLI, crates, fstab, example paths); magic fixed to the 8-byte `"QZSFSBIN"`, fixing a previous field-length overflow.
+- **v0.6** — internal contradictions fixed per review — key slots gained `reserved2(8)` to reach 128 B; added the encrypted lease region at logical block 2 (previously 7.4.8 had the mechanism but no layout); crate prefix unified to `qzsfs-*`; setuid/setgid/sticky explicitly "bits preserved, execution semantics not in force" (no longer counted under `ENOTSUP`); removed `--no-sparse`; rollback detection changed to local best-effort; added the Ubuntu 22.04+ baseline and the CLI command surface (status/unmount/cancel/rekey).
+- v0.7 — capacity definition settled — nominal capacity defaults to 8 GiB, `create --size` accepts 64 MiB–16 TiB (4 KiB aligned); the image becomes a sparse file whose logical length equals nominal capacity and whose physical usage grows with writes; the capacity ceiling is fixed at creation and v1 has no online grow; `info` separates nominal capacity from physical usage.
+- **v0.8** — removed the 26-item divergence handling table, the xattr→ADS mapping argument, the "cascading deletion degradation logic" table, and the "comparison with existing solutions" appendix; §7.4 subsections renumbered to 7.4.1–7.4.5 with cross-references synced.

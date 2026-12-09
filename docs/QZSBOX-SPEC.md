@@ -1,7 +1,7 @@
 # QZSBOX Byte-Level SPEC (v0.1)
 
 > Basis: `docs/QZSBOX-DESIGN.md` §3–§6 (v0.6). This document specifies "what a capsule looks like" in enough detail to implement directly: constants, offsets, fields, validation order, rejection codes.
-> Same discipline as the QZSFS SPEC: **fixed-length regions first, no scanning for boundaries, deterministic parsing, reject anything unknown**.
+> Same rules as the QZSFS SPEC: **fixed-length regions first, no scanning for boundaries, deterministic parsing, reject anything unknown**.
 > Design conclusions are unchanged. Where the original left a point open and the implementation must choose one of two options, the choices are collected in §13, each marked "added by this document"; reviewers only need that section.
 
 ---
@@ -88,7 +88,7 @@ offset          region    length
 - `meta_len ≠ 0` → must be `AEAD(json) ‖ tag`, length = len(json) + 16
 - The original file name lives only here; no plaintext name may appear anywhere on disk
 
-Fields (key order fixed, see §13.4):
+Fields (key order fixed, see §13, B4):
 
 ```json
 {"name":"quarterly-report.pdf","mtime":1767225600,"mode":420,"note":"","sender_hint":"zhang"}
@@ -107,7 +107,7 @@ is **self-declared** and the UI must mark it untrusted.
 This is a **deliberate trade-off**, not "not done yet": Windows has no POSIX permission bits, and inventing a
 mapping (say, turning `0o755` into "executable") would make the same capsule yield different visible attributes
 on the two systems. Restoration happens **before the rename** (set on the temporary file, then `rename`), so there
-is no window where "the file lands first and permissions follow". An earlier version recorded `mode` in `seal` but
+is no window where "the file appears first and permissions follow". An earlier version recorded `mode` in `seal` but
 did not read it in `open` — "recorded but unused" is worse than not recording, and it now follows the table above.
 
 ---
@@ -221,7 +221,7 @@ const _: () = assert!(176 == HEADER_LEN + SLOT_LEN);
 const _: () = assert!(CHUNK_SIZE == 65536);
 ```
 
-golden: an empty capsule = `header(64) ‖ slot(112) ‖ tag(16)` = 192 B. The first 176 B are deterministic plaintext and go into the golden file; the last 16 B are the AEAD tag, generated with a fixed key and pinned alongside (landed in phase 3).
+golden: an empty capsule = `header(64) ‖ slot(112) ‖ tag(16)` = 192 B. The first 176 B are deterministic plaintext and go into the golden file; the last 16 B are the AEAD tag, generated with a fixed key and pinned alongside (done in phase 3).
 An empty capsule has `plaintext_len = 0`, `meta_len = 0`, `n_chunks = 1`, `len_0 = 0` — all four must hold at once; without any one of them it is not 192 B.
 
 ---

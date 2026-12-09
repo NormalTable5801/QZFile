@@ -2,10 +2,6 @@
 
 > This project is built by an obsessive-compulsive with a deep interest in computers. The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
 
-> v0.5 changes: the body keeps only current conclusions — the empty "rejected index" table and the settled items in the "decision ledger" are removed; section 6 is now limited to open items.
-> v0.4 changes: the umbrella project is renamed **SafeFS → QZFile** (the repository directory follows as `QZFile`); member names, crate prefixes, magics, disk format, and all semantics are unchanged.
-> v0.3 changes: QZSFS nominal capacity defaults to 8 GiB, creatable from 64 MiB to 16 TiB, sparse physical growth on demand (the capacity ceiling is fixed at creation); QZSBOX v1 is fixed to a single recipient; open items drop to QZSFS 2 + QZSBOX 2.
-> v0.2 changes: QZSFS is fixed as **QZSafeFileSystem** with the crate prefix `qzsfs-*`; the naming table gains `QZSKEY01`; the boundary ledger gains the format version, used inode count, and directory entry count; Strict Profile notes its single lock exception; QZSBOX open items drop from 4 to 3 (zero-install HTML rejected).
 
 This document covers only the abstract layer: what the project is, what it believes, what it consists of, and where its boundaries lie. Byte-level details live in "QZSFS-DESIGN.md" and "QZSBOX-DESIGN.md" and are not repeated here.
 
@@ -13,7 +9,8 @@ This document covers only the abstract layer: what the project is, what it belie
 
 ## 0. Positioning
 
-QZFile started as a **one-person project held to group-level standards**: at the beginning the staff was one person while the standards were those of a group. Since open-sourcing it is maintained and decided by its maintainers; the standards themselves did not change.
+QZFile was written and reviewed by one person, against standards written for a much larger project. Since open-sourcing
+it is maintained by [@NormalTable5801](https://github.com/NormalTable5801); the standards themselves have not changed.
 
 - It serves insiders first, not a market. **Open source since 2026-12-09 under GPL-3.0-or-later**: implementation, both byte-level SPECs, and the test vectors are published together, for audit and interoperability rather than for adoption targets.
 - No pursuit of ecosystem, compatibility, or user numbers.
@@ -75,7 +72,7 @@ Every member answers the same sentence:
 The shared answer to all three. Currently parasitic on the members; it should stand alone later:
 
 - **Primitive allowlist**: only audited crates, no self-implemented cryptographic primitives, constant-time comparison via `subtle`.
-- **Format discipline**: bounds-checked accessors, no `unsafe` pointer casts, AEAD on every block, AAD binding position and epoch.
+- **Format rules**: bounds-checked accessors, no `unsafe` pointer casts, AEAD on every block, AAD binding position and epoch.
 - **Threat-model template**: protection goals / non-protection / key constraints, three fixed columns.
 - **Verification methods**: RFC/NIST vectors, tamper matrix, fuzzing, cross-platform golden files.
 
@@ -112,14 +109,14 @@ One per member, three lines: protects against / does not protect against / what 
 
 ---
 
-## 4. Discipline
+## 4. Rules
 
 1. Do not implement cryptographic primitives yourself; all vectors go into CI.
 2. Single profile, zero semantic downgrade, no compatibility switches; anything unknown is rejected. The only exception is the mandatory byte lock in the WinFsp driver layer (QZSFS §7.4.4), which affects neither format nor data.
 3. The threat model comes first; capability boundaries are written in the body.
 4. Wording must never loosen: opening ≠ trustworthy origin.
 5. A breaking format change must ship with a migration or an explicit statement that old data is abandoned.
-6. Consistent naming: one project prefix, one magic per carrier type.
+6. Consistent naming: one project prefix, one magic per container type.
 
 ---
 
@@ -129,7 +126,7 @@ One per member, three lines: protects against / does not protect against / what 
 |---|---|
 | Project | QZFile (maintainer-run, started as a solo project) |
 | Members | QZSFS = **QZSafeFileSystem** (encrypted volume), QZSBOX (public-key envelope) |
-| Carriers | `.bin`, distinguished by magic: `QZSFSBIN` / `QZSBOX01`; the QZSBOX private key file is `QZSKEY01` |
+| File types | `.bin`, distinguished by magic: `QZSFSBIN` / `QZSBOX01`; the QZSBOX private key file is `QZSKEY01` |
 | Code prefixes | `qzsfs-*` and `qzsbox-*` (Rust crate names match the CLI names) |
 | `QZS` | Family prefix: QZS = **QZSafe** (QZSFS = QZSafeFileSystem); QZSBOX shares the prefix |
 
@@ -138,3 +135,13 @@ One per member, three lines: protects against / does not protect against / what 
 ## 6. Open items
 
 Two for QZSFS (whether to build hidden volumes, the feature-cut list), two for QZSBOX (whether private keys require a passphrase, default output naming). Details are in the final section of each document.
+
+---
+
+## Revision history
+
+
+- **v0.2** — QZSFS is fixed as **QZSafeFileSystem** with the crate prefix `qzsfs-*`; the naming table gains `QZSKEY01`; the boundary ledger gains the format version, used inode count, and directory entry count; Strict Profile notes its single lock exception; QZSBOX open items drop from 4 to 3 (zero-install HTML rejected).
+- **v0.3** — QZSFS nominal capacity defaults to 8 GiB, creatable from 64 MiB to 16 TiB, sparse physical growth on demand (the capacity ceiling is fixed at creation); QZSBOX v1 is fixed to a single recipient; open items drop to QZSFS 2 + QZSBOX 2.
+- **v0.4** — the umbrella project is renamed **SafeFS → QZFile** (the repository directory follows as `QZFile`); member names, crate prefixes, magics, disk format, and all semantics are unchanged.
+- **v0.5** — the body keeps only current conclusions — the empty "rejected index" table and the settled items in the "decision ledger" are removed; section 6 is now limited to open items.

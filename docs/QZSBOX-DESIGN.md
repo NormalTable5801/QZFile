@@ -3,13 +3,7 @@
 > Positioning: the sibling project of QZSFS — a **public-key envelope**. Generate a key pair locally and hand out the public key; the other side uses a small tool to seal any file into a single `.bin` that **only your local private key can open**. The sender needs no keys, no network, and no prior negotiation.
 > **v1's positioning must be nailed down: this is "a confidentiality tool between acquaintances on a trusted channel", not "a trusted-delivery tool".** It guarantees content is not seen by bystanders; it **does not guarantee who sent the file**. Capability boundaries are in §7.
 > This document is planning and decision freezing only, with no implementation. Once approved, work starts per §11.
-> It shares QZSFS's cryptographic choices, its "single profile, zero degradation" discipline, and its CLI taste; it **does not share the on-disk format** (QZSFS is "a mountable encrypted volume", QZSBOX is "an envelope torn open once" — two different things).
-> v0.6 change: removed the algorithm rejection table, the zero-install sender (former M5) rejection note, the "comparison with existing solutions" section, and three settled items; §15 keeps only two open items.
-> v0.5 change: v1 is fixed to a single recipient — `slot_count` must be 1 on both the writing and reading side, and anything else is rejected (code 6); removed the multi-recipient/multi-slot wording; open items reduced to 2.
-> v0.4 change: `chunk_size` changed to must-equal 65536; bech32 lengths corrected to the real values (enc 65 / sign 69) with a recomputable example; the body's AAD binding header+slots made explicit; the zero-install sender rejected for M5, v1 schedule 10 days.
-> v0.3 change: **v1 does no signing** (confidentiality only); §7 rewritten as "risk statement for the missing origin authentication", with the v2 signing design given (frozen, unimplemented); format bits and identity model stay complete so that v2 does not invalidate any verified fingerprint; M3 back to 2 days.
-> v0.2 change: added the signing system design; identity model fixed as one identity = two independent keys, X25519 + Ed25519; slots and trailer uniformly use `identity_tag`; signing algorithm fixed as "pure Ed25519 over a BLAKE3 digest"; trailer changed from 104 B to `4 + 72n`.
-> v0.1: first draft.
+> It shares QZSFS's cryptographic choices, its "single profile, zero degradation" rules, and its CLI taste; it **does not share the on-disk format** (QZSFS is "a mountable encrypted volume", QZSBOX is "an envelope torn open once" — two different things).
 
 ---
 
@@ -17,11 +11,11 @@
 
 1. **A public key cannot encrypt a file directly.** RSA-4096 encrypts only about 190 bytes at a time; X25519 is key agreement, not an encryption function at all. So **hybrid encryption** is inevitable: the public key protects only a random 32 B file key, and the file itself is streamed through a symmetric AEAD in chunks. age, GPG, and libsodium's sealed box are all this structure. If you expect "feed the public key straight into the `.bin`", you will find it mathematically impossible — settled here, not discussed again.
 
-2. **Handing out a public key ≠ being able to verify the other side's identity.** Anyone holding your public key can send you a `.bin`, including an impersonator. You **can open** it but **do not know who sent it**. v1 has **no solution** for this (signing is scheduled for v2); §7 lists the consequences one by one, and all v1 can do is two manual actions: "verify out of band" and "use only trusted channels".
+2. Handing out a public key ≠ being able to verify the other side's identity. Anyone holding your public key can send you a `.bin`, including an impersonator. You can open it but do not know who sent it. v1 has no solution for this (signing is scheduled for v2); §7 lists the consequences one by one, and all v1 can do is two manual actions: "verify out of band" and "use only trusted channels".
 
 3. **After sending, the sender cannot open it either.** The file key exists only inside the capsule and is unwrapped by the recipient's private key; the sender keeps no copy and derives none. That is the correct envelope semantics, but it surprises first-time users ("I can't even open the file I sent myself?"). If you truly need a copy, keep the original; v1 is fixed to a single recipient and has no "also seal to myself" slot.
 
-4. **"Acquaintances sharing files" has preconditions; it is not a feeling.** Three must hold at once: ① the other side's fingerprint has been verified in person or by phone (a WeChat contact ≠ an acquaintance; accounts get stolen); ② the channel is one you control (not a public group, not a forwarding chain); ③ if the content is lost, resending once is acceptable, with no money or legal effect involved. If any one fails, escalate per §7.5's red lines to v2 signing rather than "just send it and hope".
+4. **"Acquaintances sharing files" has preconditions; it is not a feeling.** Three must hold at once: ① the other side's fingerprint has been verified in person or by phone (a WeChat contact ≠ an acquaintance; accounts get stolen); ② the channel is one you control (not a public group, not a forwarding chain); ③ if the content is lost, resending once is acceptable, with no money or legal effect involved. If any one fails, escalate per §7.5's hard limits to v2 signing rather than "just send it and hope".
 
 ---
 
@@ -30,7 +24,7 @@
 | Decision | Conclusion | Rationale |
 |---|---|---|
 | Positioning | **v1 = confidential transfer between acquaintances; no origin authentication** | The need is "only I can open it", not "prove who sent it"; signing is scheduled for v2, but the format bits are reserved now |
-| Form | A single `.bin` capsule file + a standalone `qzsbox` CLI | Same discipline as QZSFS: one file, copyable, usable over any channel (IM/mail/USB/cloud) |
+| Form | A single `.bin` capsule file + a standalone `qzsbox` CLI | Same rules as QZSFS: one file, copyable, usable over any channel (IM/mail/USB/cloud) |
 | Key algorithm | **X25519** (32 B public key) for encryption | Keys can be copied by hand or read aloud; RustCrypto has an audited implementation |
 | Encryption | **Hybrid**: X25519-ECDH → HKDF-SHA256 → **XChaCha20-Poly1305** chunked streaming | The public key can protect only a 32 B file key; streaming means a 100 GB file still needs 64 KiB of memory |
 | Chunking | 64 KiB per chunk, 16 B tag each, **0.0244%** overhead | Any size can stream, can fail early, memory is O(1) |
@@ -42,9 +36,9 @@
 | Public key distribution | A bech32 text string (`qzsbox1…` / `qzsboxsign1…`, with checksum) + a 16-hex-digit fingerprint | Can be sent over WeChat, read aloud, and checksums catch typos |
 | Profile | **Single mode**: unknown versions/algorithm bits are always rejected; no degradation, no guessing | Same spirit as QZSFS 7.4; "lenient reading" of an encrypted format is a vulnerability |
 | Interop | No interop with age/GPG, but **public SPEC + test vectors** | The value of self-built is control, reuse, and teaching; if it does not interop, it must be locked down tight, proven internally consistent by vectors |
-| Relation to QZSFS | A separate crate sharing `qzsfs-crypto`'s dependencies and discipline; usable later as a transport wrapper for QZSFS images | Sending an image to one person = QZSFS already encrypted + an outer layer open only to him |
+| Relation to QZSFS | A separate crate sharing `qzsfs-crypto`'s dependencies and rules; usable later as a transport wrapper for QZSFS images | Sending an image to one person = QZSFS already encrypted + an outer layer open only to him |
 
-**Architecture in one sentence**: `qzsbox-core` turns "read a file, write a capsule" into a one-way streaming state machine that knows only `Read/Write` and `Rng`; `qzsbox-crypto` is a thin wrapper over X25519/HKDF/AEAD/Argon2/Ed25519; `qzsbox-cli` only parses arguments. No backend, no mounting, no resident process — that is why it can run within a day.
+**Architecture**: `qzsbox-core` turns "read a file, write a capsule" into a one-way streaming state machine that knows only `Read/Write` and `Rng`; `qzsbox-crypto` is a thin wrapper over X25519/HKDF/AEAD/Argon2/Ed25519; `qzsbox-cli` only parses arguments. No backend, no mounting, no resident process — that is why it can run within a day.
 
 ---
 
@@ -164,7 +158,7 @@ offset      region         length
 | 40 | 24 | `wrap_nonce` (random) |
 | 64 | 48 | `wrapped_file_key` = AEAD(file_key 32 B) + tag 16 B |
 
-The slot carries the 8 B `recipient_tag` in plaintext, so **the recipient is correlatable** (leak surface: §2.3 unprotected item 4); in exchange, `inspect` can say "this is for you" without touching the private key, and a multi-key machine can give a precise error.
+The slot carries the 8 B `recipient_tag` in plaintext, so **the recipient is correlatable** (what it leaks: §2.3 unprotected item 4); in exchange, `inspect` can say "this is for you" without touching the private key, and a multi-key machine can give a precise error.
 
 ### 4.4 Meta (AEAD ciphertext, plaintext is JSON)
 
@@ -292,9 +286,9 @@ fingerprint: 19A4 32B0 40EB 3324
 
 ## 7. Origin authentication: no signing in v1, and what that means
 
-> This is the most important section of this version. §0 and the threat model say "v1 does not guarantee who sent it"; here it is broken into concrete scenarios, concrete consequences, concrete countermeasures, and concrete red lines. **Read it once before first use.**
+> This is the most important section of this version. §0 and the threat model say "v1 does not guarantee who sent it"; here it is broken into concrete scenarios, concrete consequences, concrete countermeasures, and concrete hard limits. **Read it once before first use.**
 >
-> In one sentence: **v1 protects "others cannot see it", not "he is the one speaking".**
+> **v1 protects "others cannot see it", not "he is the one speaking".**
 
 ### 7.1 v1's real security boundary
 
@@ -313,9 +307,9 @@ Readers familiar with QZSFS will notice: the capability boundary is almost the s
 | # | Attack | How it happens | Consequence | Detectable by v1 | v1 mitigation |
 |---|---|---|---|---|---|
 | 1 | **Impersonated delivery** | Your public key is public. An attacker seals "contract.pdf" with it and sends it to you (WeChat, mail, a group — any way) | You open the attacker's content thinking it came from him; if it is an .exe or a macro document, you are compromised immediately | **No** | Accept only from verified channels; ask out of band "what did you send, how big" |
-| 2 | **Man-in-the-middle substitution** | Intercept the original capsule and replace it with one sealed under **your** public key (he does not need to decrypt, only to encrypt) | Content and file name both replaced, completely undetectable | **No** | Verify the `.bin`'s size or SHA-256 out of band (**this needs no signature**) |
+| 2 | Man-in-the-middle substitution | Intercept the original capsule and replace it with one sealed under your public key (he does not need to decrypt, only to encrypt) | Content and file name both replaced, completely undetectable | No | Verify the `.bin`'s size or SHA-256 out of band (this needs no signature) |
 | 3 | **Old-file replay** | Resend a three-month-old capsule as new (he has a copy) | Decisions made on stale data: old contract, old quote, old config | **No** | Put version numbers and dates in the file name/content; confirm out of band |
-| 4 | **Public key swapped (distribution)** | While you send your public key, a man in the middle replaces it with his own | **"Only I can open it" fails outright** — the other side encrypts to his key and he can read it | **No** | **Verify the 16-digit fingerprint out of band**. The only solution, even in v1 |
+| 4 | Public key swapped (distribution) | While you send your public key, a man in the middle replaces it with his own | "Only I can open it" fails outright — the other side encrypts to his key and he can read it | No | Verify the 16-digit fingerprint out of band. The only solution, even in v1 |
 | 5 | **Recipient correlation** | The plaintext `recipient_tag` reveals "this one is for whom" | The social graph leaks: who is sending what to whom | **No (design trade-off)** | Use a separate identity for highly sensitive cases; do not receive sensitive items under the same tag long-term |
 | 6 | **Retroactive denial** | The other side says "I never sent this" | Cannot be proven | **No** | Unsolvable. Only process evidence (mail body, chat logs, out-of-band confirmation) |
 
@@ -340,9 +334,9 @@ sender:   qzsbox export-pub alice > alice.pub
 recipient:(phone) read the fingerprint aloud → compare; use this .pub only if all digits match
 ```
 
-### 7.5 Red lines: any one of these means stop using v1 and wait for signing (or hand-deliver)
+### 7.5 Hard limits: any one of these means stop using v1 and wait for signing (or hand-deliver)
 
-| Red line | Why |
+| hard limit | Why |
 |---|---|
 | Involves money, contracts, quotes, or legal effect | The consequences of scenarios 1/2/3 are unbearable, and nothing can be proven |
 | The other side's identity was never verified in person or by phone (including "a friend I have chatted with on WeChat for ages") | Accounts get stolen; with unverified identity, "acquaintance" does not hold |
@@ -367,7 +361,7 @@ It lives here so that "the format is reserved correctly now" and reviewers can j
 | Signing algorithm | Pure Ed25519 over a 32 B BLAKE3 digest, **not Ed25519ph** | Libraries handle ph's `dom2`/context differently and JS reimplementations get stuck; signing a digest lets Ed25519 + BLAKE3 in any language verify it |
 | Coverage | `BLAKE3("qzsbox-sig-v1" ‖ header ‖ slots ‖ meta_ct ‖ body ‖ sig_set)` | All header fields included, so "change type=1 to skip verification" is physically blocked |
 | `sig_set` in the digest | `sig_set = count ‖ sort(signer_tag…)` | Removing a signer or inserting a fake one invalidates all signatures at once; without this, multisig means "delete the strictest one" |
-| Multisig semantics | All n must be valid; **no M-of-N** | Threshold signatures have three traps ("can partial signatures be published", "aggregation order", "is an incomplete set complete"), and an error means "we thought 2 signed, actually 1" |
+| Multisig semantics | All n must be valid; **no M-of-N** | Threshold signatures have three pitfalls ("can partial signatures be published", "aggregation order", "is an incomplete set complete"), and an error means "we thought 2 signed, actually 1" |
 | Trust anchors | `pub/` (registry) and `trusted/` (verified) zones | `pub verify` requires typing the 16 digits by hand; the program never decides for the human |
 | Revocation | Local `pub revoke`, meaning only "refuse from now on" | With no trusted time source, "valid until instant X" cannot be expressed; already-received items cannot be retroactively handled |
 
@@ -453,7 +447,7 @@ qzsbox/
    └─ VECTORS.md        # deterministic vectors with fixed keys + fixed nonces
 ```
 
-Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkdf`, `sha2`, `blake3`, `zeroize`, `subtle`, `rand_chacha`) is inherited as is, plus `x25519-dalek` and `bech32` (v2 adds `ed25519-dalek`). **No cryptographic primitive is implemented in-house** — the same red line as QZSFS 5.5.
+Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkdf`, `sha2`, `blake3`, `zeroize`, `subtle`, `rand_chacha`) is inherited as is, plus `x25519-dalek` and `bech32` (v2 adds `ed25519-dalek`). **No cryptographic primitive is implemented in-house** — the same hard limit as QZSFS 5.5.
 
 ---
 
@@ -510,7 +504,7 @@ Total ≈ 10 days to a complete v1. **Steps 1–8 of the §8 experiment can be c
 **Semantics**
 - [ ] Empty file, 1 byte, exactly 64 KiB, 64 KiB+1 → round-trip identical
 - [ ] A 4 GiB file (= 2³² B) → round-trip identical (verifies 64-bit length handling)
-- [ ] File names with CJK/emoji/255 bytes → round-trip identical; illegal Windows characters produce a clear message and replacement policy when landing on disk
+- [ ] File names with CJK/emoji/255 bytes → round-trip identical; illegal Windows characters produce a clear message and replacement policy when written to disk
 - [ ] Target file exists → refused, not overwritten
 - [ ] 100 wrong passphrases → all fail with the same exit code and message (no "you are close" leak)
 - [ ] Ctrl-C mid-`open` → no `.part` residue, the original capsule unmodified
@@ -534,7 +528,7 @@ Total ≈ 10 days to a complete v1. **Steps 1–8 of the §8 experiment can be c
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **v1 has no origin authentication → impersonated delivery / man-in-the-middle substitution / old-file replay are all unsolvable** | **Extremely high** | The version's biggest known gap, not papered over with engineering: §7.2/7.3/7.5 make it a usage precondition and red lines; `keygen` prints the §7.8 paragraph directly; `open` messages must not imply origin |
+| **v1 has no origin authentication → impersonated delivery / man-in-the-middle substitution / old-file replay are all unsolvable** | **Extremely high** | The version's biggest known gap, not papered over with engineering: §7.2/7.3/7.5 make it a usage precondition and hard limits; `keygen` prints the §7.8 paragraph directly; `open` messages must not imply origin |
 | Users treat "it opens" as "he really sent it" | **Extremely high** | CLI message snapshot tests (§12); `inspect` always prints "anonymous delivery: origin unverifiable" for type=1; §0 item 2 up front |
 | The public key is swapped during distribution → "only I can open it" fails | **Extremely high** | `pub inspect` + phone fingerprint check is v1's only solution; `keygen`/`export-pub` output both carry fingerprint guidance; §7.4 stands alone |
 | "Acquaintance" gets relaxed to "WeChat contact" | High | §0 item 4 and 7.3 item 3 state the three preconditions; no "skip verification" convenience switch is provided |
@@ -558,11 +552,11 @@ Total ≈ 10 days to a complete v1. **Steps 1–8 of the §8 experiment can be c
 | | QZSFS | QZSBOX |
 |---|---|---|
 | What it is | A mountable encrypted volume (long-term storage) | A one-shot envelope (transfer between people) |
-| Carrier | A `.bin` image, mounted as Z: or /mnt | A `.bin` capsule, used once and discarded |
+| Container | A `.bin` image, mounted as Z: or /mnt | A `.bin` capsule, used once and discarded |
 | Keys | Passphrase-derived KEK wrapping a DEK, multiple key slots | One identity with two long-term keys (enc + sign), public key handed out |
 | Across people | Not involved (single-user volume) | The core scenario |
 | Origin authentication | Not needed (you talk to yourself) | **Not in v1, added in v2** |
-| Shared | RustCrypto dependency whitelist, single-profile discipline, CLI taste, `zeroize`/mlock constraints | Same |
+| Shared | RustCrypto dependency whitelist, single-profile rule, CLI taste, `zeroize`/mlock constraints | Same |
 
 **Combined use** (the project's real shape): a QZSFS image is already encrypted, but sending it to someone still means "whoever gets it can try to crack it". Wrapping it in a QZSBOX capsule for the recipient's public key turns it into "only he can obtain that encrypted image, and he still needs the passphrase to mount it" — two independent layers, and failure of either alone is not fatal. Note: **this still does not solve "who sent it"**; substitution attacks remain (§7.2 scenario 2), except the attacker receives "an image he cannot open", downgrading the harm from "content leak" to "poisoning".
 
@@ -589,3 +583,15 @@ Total ≈ 10 days to a complete v1. **Steps 1–8 of the §8 experiment can be c
 | 7 | State conflict | target exists (without --force), a leftover `.part` |
 
 **Division of labor between 3, 4, and 6**: 4 = "not for you" (try another key); 3 = "the data itself is wrong" (resend); 6 = "this file uses a capability this version does not have" (upgrade or use another tool). The three must have distinct messages because user actions differ completely; but **within 3 the message must be uniform** (wrong key and corrupt ciphertext say the same thing), otherwise it becomes a padding oracle.
+
+---
+
+## Revision history
+
+
+- **v0.1** — first draft.
+- **v0.2** — added the signing system design; identity model fixed as one identity = two independent keys, X25519 + Ed25519; slots and trailer uniformly use `identity_tag`; signing algorithm fixed as "pure Ed25519 over a BLAKE3 digest"; trailer changed from 104 B to `4 + 72n`.
+- **v0.3** — **v1 does no signing** (confidentiality only); §7 rewritten as "risk statement for the missing origin authentication", with the v2 signing design given (frozen, unimplemented); format bits and identity model stay complete so that v2 does not invalidate any verified fingerprint; M3 back to 2 days.
+- **v0.4** — `chunk_size` changed to must-equal 65536; bech32 lengths corrected to the real values (enc 65 / sign 69) with a recomputable example; the body's AAD binding header+slots made explicit; the zero-install sender rejected for M5, v1 schedule 10 days.
+- **v0.5** — v1 is fixed to a single recipient — `slot_count` must be 1 on both the writing and reading side, and anything else is rejected (code 6); removed the multi-recipient/multi-slot wording; open items reduced to 2.
+- **v0.6** — removed the algorithm rejection table, the zero-install sender (former M5) rejection note, the "comparison with existing solutions" section, and three settled items; §15 keeps only two open items.

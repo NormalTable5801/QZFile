@@ -1,4 +1,4 @@
-﻿# QZFile Test Plan (v0.1)
+# QZFile Test Plan (v0.1)
 
 > Scope: turn the acceptance items scattered across documents into **one executable, ordered table** — which layer, which machine, what criterion, and where things stand now.
 > Sources: QZSFS §12, QZSBOX §12, UI §8, Kickoff Plan §3, Threat Model §4, ERRORS §4.
@@ -8,7 +8,7 @@
 
 ## 1. Three judging principles
 
-1. **A case that cannot fail does not exist**. Every negative case must state "when it fails, which code and which message"; anything that says only "should reject" is treated as absent in review (discipline 1.3).
+1. **A case that cannot fail does not exist**. Every negative case must state "when it fails, which code and which message"; anything that says only "should reject" is treated as absent in review (rule 1.3).
 2. **Exit codes and messages are authoritative**, not "looks right". Exit codes exist in exactly one table, ERRORS §1, and any new code must change that table first.
 3. **A cross-platform conclusion can only come from each side's own artifacts**. Running one side and copying the result to the other is not a comparison, it is a retelling (dual-platform development §8).
 
@@ -43,7 +43,7 @@
 | AES-256-SIV | RFC 5297 Appendix A | dual SIV for file names |
 | BLAKE3 | official test vectors | digest, AAD prefix |
 
-**Discipline**: vectors are exercised through each crate's own `tests/` (`qzsbox-crypto/tests/vectors.rs`, `qzsfs-crypto/tests/vectors.rs`); **constants are never copied into the implementation**; any vector change must answer "which version of the specification it came from".
+**Rule**: vectors are exercised through each crate's own `tests/` (`qzsbox-crypto/tests/vectors.rs`, `qzsfs-crypto/tests/vectors.rs`); **constants are never copied into the implementation**; any vector change must answer "which version of the specification it came from".
 
 ---
 
@@ -104,7 +104,7 @@ All four files live under `tests/data/`, and **each carries its own input parame
 
 **Consistency scan criterion (L2)**: `fsck -n` now also checks **coverage continuity** of extent tables — gaps, overlaps, going past EOF, insufficient coverage, zero length, and an empty file carrying an extent are `extent-coverage`; a mismatch between file `size` and block count is `size-blocks-mismatch`. Short inlined symlinks occupy no blocks and count as 0 blocks.
 
-**Crash recovery (L3)**: `scripts/crash-recovery-smoke.sh` (CLI only, no `/dev/fuse` needed). After the writer is `kill -9`ed: `fsck` must be clean, `open_rw` must still be clean after journal replay, the target file's length must be **an integer multiple of the transaction block count**, and the content all zeros. Transaction size is computed at runtime from journal capacity (`core::write::txn_blocks`: `journal_frames − 16`, clamped to 1…384 blocks), **not a fixed 128 blocks** — 240 blocks (960 KiB) on a 64 MiB volume, 384 blocks (1.5 MiB) on 256 MiB and above. So "crash in the middle" shows up as "the last several whole transactions did not land"; a half block, a half transaction, or an out-of-range tail is not allowed. The script takes this number from `journal_frames=` in `qzsfs info --porcelain` rather than hardcoding a constant.
+Crash recovery (L3): `scripts/crash-recovery-smoke.sh` (CLI only, no `/dev/fuse` needed). After the writer is `kill -9`ed: `fsck` must be clean, `open_rw` must still be clean after journal replay, the target file's length must be an integer multiple of the transaction block count, and the content all zeros. Transaction size is computed at runtime from journal capacity (`core::write::txn_blocks`: `journal_frames − 16`, clamped to 1…384 blocks), not a fixed 128 blocks — 240 blocks (960 KiB) on a 64 MiB volume, 384 blocks (1.5 MiB) on 256 MiB and above. So "crash in the middle" shows up as "the last several whole transactions did not reach the disk"; a half block, a half transaction, or an out-of-range tail is not allowed. The script takes this number from `journal_frames=` in `qzsfs info --porcelain` rather than hardcoding a constant.
 
 ### 5.1 Power-loss tier (the second tier of L4)
 
@@ -138,7 +138,7 @@ Criteria:
 
 **Result (2026-12-09, Linux/TCG, 2 cores)**: 200/200 rounds passed, zero failures; every round replayed the journal and scanned with `fsck`, and the 20 extra "replay again" rounds also passed. The whole run took about 2.8 h of machine time and the sandbox was reset 3 times along the way; `run.py 200 auto` resumed from "the last fully verified round + 1", so rounds 1–200 are continuous with no gaps. Per-round logs: `scripts/powercut/work/logs/NNN-{write,verify}.log`.
 
-**One observed phenomenon (now part of the criteria)**: when the crash lands mid-write, the file length runs ahead of the data —
+**One observed phenomenon (now part of the criteria)**: when the crash happens mid-write, the file length runs ahead of the data —
 `write_file_at` first `truncate`s the length to the end of this call, then writes data by transaction;
 crashing between the two yields "length reached, data not yet" zero holes on read-back. So the criterion is "pattern prefix + trailing zero hole",
 not "the whole file is the pattern". A zero hole is allocation semantics, not corruption, but it does mean **length cannot be used as evidence that data is on disk** —
@@ -265,7 +265,7 @@ Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an a
 **T6 measurement conclusion (2026-12-08): ⬜ not measured.**
 
 - Already established on the format side: A/B occupy one whole block each (block 0 / block 1), i.e. two page-aligned 4 KiB pages,
-  and **no single 4 KiB write can land on both pages at once**; `tamper.rs::single_superblock_tamper_falls_back`
+  and **no single 4 KiB write can span both pages at once**; `tamper.rs::single_superblock_tamper_falls_back`
   verifies the read path "A broken → use B".
 - Not yet established: this is **layout reasoning**, not power-loss evidence. On real devices the "same page" risk comes from
   partial writes inside a 4 KiB page (sector tear) and write-cache reordering, and only the 200 power-loss rounds of §5.1 (plus
@@ -296,7 +296,7 @@ Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an a
 
 | This document | Source | Relationship |
 |---|---|---|
-| §1 / §11 | Outline disciplines 1.3 / 1.2; ERRORS §4 | Turns "negative first" into executable criteria |
+| §1 / §11 | Outline rules 1.3 / 1.2; ERRORS §4 | Turns "negative first" into executable criteria |
 | §2 / §8 | Kickoff Plan §5.1; dual-platform development §8 | Layering and the three injection levels follow the originals |
 | §3 | QZSFS §5.5, QZSBOX §3 | Vector sources named one by one |
 | §4 | Kickoff Plan phase 2 deliverables | Hashes are the values in the repository |
@@ -306,4 +306,4 @@ Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an a
 | §12 | THREAT-MODEL §4 | Threat numbers correspond one to one |
 | §13 | — | Debt list, updated per phase |
 
-**Not covered**: concrete commands and scripts (landing with the crates from phase 3), the CI YAML structure (`.github/workflows/ci.yml`), performance tuning techniques (QZSFS §8.2).
+**Not covered**: concrete commands and scripts (exercising the crates from phase 3), the CI YAML structure (`.github/workflows/ci.yml`), performance tuning techniques (QZSFS §8.2).

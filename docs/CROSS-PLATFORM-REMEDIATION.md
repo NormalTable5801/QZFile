@@ -3,7 +3,7 @@
 > This document turns the divergences found in the 2026-12-08 **read-only cross-platform review** into an executable, acceptable, batch-mergeable list.
 > The judgment standard follows Dual-System Development §8: **green CI ≠ both ends agree**; only conclusions drawn from comparing each end's own artifacts count.
 >
-> **v0.4 change**: adds F14 "first Linux mount experience". It did not come out of the review — it came from **a collaborator's first real mount
+> **v0.4 change**: adds F14 "first Linux mount experience". It did not come out of the review — it came from **@Lro-Steven-aq's first real mount
 > on Linux**, where four problems chained into a "needs a human teacher" path, and the first error message pointed
 > in exactly the opposite direction. See §2 F14.
 
@@ -46,7 +46,7 @@
 | | F13 | `gate.ps1` aligned with `gate.sh` | — | 0.5 d | CI's Windows job calls it |
 | **5 First-mount experience** | F14 | Mount point owned by the product + preflight moved earlier + error classification + Ctrl-C wrap-up | — | 1 d | A new VM user mounts without reading docs; no dead mount after Ctrl-C |
 
-**Batches 1 and 2 can land today**; batch 3 is one day; F11 gets its own branch and its own review round, never mixed with others.
+**Batches 1 and 2 can be done today**; batch 3 is one day; F11 gets its own branch and its own review round, never mixed with others.
 **F14 is done** (code blocks A/B/C plus this document); the second batch's B-signal and D changes alter exit behavior and require rerunning
 `gate.sh` / `gate.ps1` and `crash-200`.
 
@@ -103,7 +103,7 @@ pub fn dumpable() -> Option<bool>   // None = platform unsupported
 ### F3 Write the "cannot do"s into the threat model, not into the review record
 
 **Fix**
-- Add three rows to the leak-surface table in `docs/THREAT-MODEL.md`:
+- Add three rows to the exposure table in `docs/THREAT-MODEL.md`:
   - H2 anti-screenshot: **Windows only** (`SetWindowDisplayAffinity`); Linux has no equivalent, and under X11 the passphrase mini-window can be captured;
   - H3 dump prevention: **Linux only** (`prctl`); on Windows it is a mitigation or unimplemented;
   - Name domain: **UTF-8**; the FUSE side returns `EINVAL` for non-UTF-8 names (`qzsfs-fuse/src/lib.rs:515`).
@@ -164,7 +164,7 @@ let inner = ListenerOptions::new().name(name).security_descriptor(sd).create_syn
 - Admin privileges can still dump (**this is expected behavior and must be written into the test comment**, not treated as a bug);
 - `qzsfs doctor` reports `h3=mitigated`, not `applied`.
 
-**Risk**: the `cfg(windows)` section of `qzsfs-device` needs `windows-sys` (`Win32_Security` / `Win32_System_Threading` / `Win32_Foundation`), which must be synced into `docs/DEPENDENCIES.md` §3's whitelist and `deny.toml` per discipline. Under `unsafe_code = deny`, use a local `#[allow(unsafe_code)]` with a SAFETY comment, the same style as the `prctl` site.
+**Risk**: the `cfg(windows)` section of `qzsfs-device` needs `windows-sys` (`Win32_Security` / `Win32_System_Threading` / `Win32_Foundation`), which must be synced into `docs/DEPENDENCIES.md` §3's whitelist and `deny.toml` as the rules require. Under `unsafe_code = deny`, use a local `#[allow(unsafe_code)]` with a SAFETY comment, the same style as the `prctl` site.
 
 ---
 
@@ -267,7 +267,7 @@ Historical numbers (README, G2b): Windows 1 GiB write ≈102 MiB/s, read ≈182 
 - `fsck -n` 0 issues on both ends;
 - `docs/PERF.md` gains a two-end parity table.
 
-**Risk**: **high** (crash consistency). Own branch, own review round, own QEMU smoke, not mixed with others. If not done soon, promote "Windows has no write-back cache" from a code comment into `PERF.md` and the threat model, so it is a **known trade-off** rather than an **undiscovered difference**.
+Risk: high (crash consistency). Own branch, own review round, own QEMU smoke, not mixed with others. If not done soon, promote "Windows has no write-back cache" from a code comment into `PERF.md` and the threat model, so it is a known trade-off rather than an undiscovered difference.
 
 ---
 
@@ -295,8 +295,8 @@ Historical numbers (README, G2b): Windows 1 GiB write ≈102 MiB/s, read ≈182 
 
 ### F14 First Linux mount experience (mount point, errors, signals)
 
-**Where this came from**: not from the review, but from a collaborator's first mount on Linux, where **four traps hit in a row**.
-None was an environment problem; all were product defects; and the first trap's error message pointed him in exactly the opposite direction
+**Where this came from**: not from the review, but from @Lro-Steven-aq's first mount on Linux, where **four pitfalls hit in a row**.
+None was an environment problem; all were product defects; and the first pitfall's error message pointed him in exactly the opposite direction
 (he went to check `/dev/fuse` and `/usr/bin/fusermount3`, and both were present).
 
 **The real case (recorded verbatim so the next person does not repeat the walk)**
@@ -327,7 +327,7 @@ Three log lines, three misdirections:
 | 3 | Session starts before the failure | `Session::start` ran before `mount2` | Move preflight earlier (`/dev/fuse` openable, `fusermount3` available, mount point writable); start the session only when all three pass |
 | 4 | `Ctrl-C` breaks the mount | Zero signal handling in the repo; killed by `SIGINT` → `Drop` never runs, `umount2` never called → the kernel leaves a dead `Transport endpoint is not connected` mount | `sigaction` for `SIGINT|SIGTERM|SIGHUP` (`SA_RESTART`), the handler only sets a flag, a 100 ms polling thread runs exactly the same wrap-up as `qzsfs unmount`; a second `Ctrl-C` goes straight to `umount2(MNT_DETACH)` |
 
-**Fix (three blocks A/B/C, landed)**
+**Fix (three blocks A/B/C, done)**
 
 A. `crates/qzsfs-cli/src/mount.rs`, `main.rs` — **the mount point is owned by the product**
 
@@ -391,7 +391,7 @@ automatic deletion of the mount point directory happens only when this process c
 
 ## 3. Negative acceptance (what each item plugs)
 
-Following Kickoff Plan discipline 1.3: every change must answer "without it, what fails silently".
+Following Kickoff Plan rule 1.3: every change must answer "without it, what fails silently".
 
 - F1: without it, macOS compiles fine and `status` forever shows "not mounted".
 - F4: without it, another user on the same machine can connect to the control channel and send `cancel` / read `stat`.
@@ -438,7 +438,7 @@ Reasons:
 | This document | Aligned with | Notes |
 |---|---|---|
 | §0 structural baseline | `Cargo.toml` comments, `docs/QZSFS-DESIGN.md` §9 | "core does not know the OS" must be verifiable; this document gives three checkable criteria |
-| §2 F4/F5 | `docs/THREAT-MODEL.md` leak-surface table | Two-end parity of security capabilities, landed as script assertions rather than prose promises |
+| §2 F4/F5 | `docs/THREAT-MODEL.md` exposure table | Two-end parity of security capabilities, enforced by script assertions rather than prose promises |
 | §2 F7/F9 | `docs/TEST-PLAN.md` six layers | Adds the dimension "the same layer must run on both ends" |
 | §2 F11 | `docs/PERF.md`, `docs/KICKOFF-PLAN.md` M3 | Commit-point boundaries untouched; only the cache moves |
 | §2 F14 | `docs/TEST-PLAN.md` §2 L4, `docs/WINFSP.md` §4 | Ctrl-C semantics identical on both ends; power-cut tier and T6 measurements scheduled into L4 |

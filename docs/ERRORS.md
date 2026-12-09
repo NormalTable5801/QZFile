@@ -2,7 +2,7 @@
 
 > One table governs three CLIs (`qzsfs` / `qzsbox` / `qzsfs-unlock`) and two mount backends. This is the conclusion of D8.
 > QZSBOX's original 0–7 are all kept and never renumbered; QZSFS adds 8 and 9 on top. The GUI only maps `code → message` and **never defines its own code values** (UI §4.6).
-> Iron rule: **code values are stable, messages may change, meanings must never drift**. Changing one requires a review and a matching update to the message snapshots in §4.
+> Hard rule: **code values are stable, messages may change, meanings must never drift**. Changing one requires a review and a matching update to the message snapshots in §4.
 
 ---
 
@@ -65,7 +65,7 @@ The `code` of an `error` event can only be 0–9 from §1; `msg` is for humans, 
 2. `qzsbox inspect` always prints "Anonymous delivery: origin cannot be verified" for `type=1`.
 3. Output for 100 wrong passphrases must be word-for-word identical (exit code 5), with no "getting closer/try again".
 4. When `qzsfs info` runs without `-k`, the usage column prints "passphrase required" rather than guessing a number.
-5. Any "we guarantee…" message must have a matching SPEC section, or it is deleted (discipline 1.2).
+5. Any "we guarantee…" message must have a matching SPEC section, or it is deleted (rule 1.2).
 
 ---
 
@@ -77,4 +77,4 @@ The `code` of an `error` event can only be 0–9 from §1; `msg` is for humans, 
 | §1 codes 8, 9 | New (kickoff plan D7, D2) |
 | §2 | Capability boundaries of QZSFS §7.4.2 / §2.2 |
 | §3 | UI §4.5 |
-| §4 | QZSBOX §7.3, QZSFS §12, discipline 1.2 |
+| §4 | QZSBOX §7.3, QZSFS §12, rule 1.2 |

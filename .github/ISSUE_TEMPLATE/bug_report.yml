@@ -14,7 +14,7 @@ body:
     id: what-happened
     attributes:
       label: What happened
-      description: The actual behaviour, with the exact command and output. Paste text, not screenshots of text.
+      description: The actual behaviour, with the exact command and its output as text rather than a screenshot.
       placeholder: |
         $ qzsfs put vault.bin big.bin /big.bin
         ...
