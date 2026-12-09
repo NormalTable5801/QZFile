@@ -40,6 +40,6 @@ blake3.workspace = true
 # F14：父进程要忽略 Ctrl-C，把收尾唯一地交给后端。
 # Unix 走 libc（已在上面）；Windows 要 SetConsoleCtrlHandler，只补这一个 feature。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Console"] }
+windows = { version = "0.101", features = ["Win32_System_Console"] }
 
 # 测试用 std::env::temp_dir，不引入 tempfile：白名单里没有它，加一条要走 review。
