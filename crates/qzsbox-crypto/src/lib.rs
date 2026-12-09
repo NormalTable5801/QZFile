@@ -17,6 +17,8 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+use std::fmt;
+
 mod aead;
 mod kdf;
 mod keys;
@@ -53,8 +55,8 @@ pub enum CryptoError {
     Params,
 }
 
-impl core::fmt::Display for CryptoError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for CryptoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WeakPublicKey => write!(f, "对端公钥无效（小阶点）"),
             Self::AuthFailed => write!(f, "认证失败：密钥不对或数据被篡改"),
@@ -64,4 +66,4 @@ impl core::fmt::Display for CryptoError {
     }
 }
 
-impl core::error::Error for CryptoError {}
+impl std::error::Error for CryptoError {}

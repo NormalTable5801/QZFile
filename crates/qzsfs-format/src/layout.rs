@@ -9,7 +9,7 @@
 //! 所有字段单位都是**块**（4096 B），只有 `total_blocks`/`inode_count` 这类计数
 //! 是"个"。这个约定写在这里一次，别处不再重复。
 
-use core::fmt;
+use std::fmt;
 
 use crate::{BLOCK_SIZE, NONCES_PER_PAGE, TAGS_PER_PAGE};
 

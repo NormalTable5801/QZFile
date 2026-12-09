@@ -11,4 +11,7 @@ repository.workspace = true
 [lints]
 workspace = true
 
+# 刻意留空（CONTRIBUTING.md 第 5 条）：格式层零依赖，才能被单独审计、单独 fuzz，
+# 也保证解析行为不随第三方 crate 版本漂移。往这里加任何一条都在放弃这条性质，
+# 需要一次 review —— 包括 thiserror（错误类型因此手写 Display / impl Error）。
 [dependencies]

@@ -3,6 +3,7 @@
 
 //! 开卷与读块（SPEC §3.3 / §10）：这是只读路径的全部入口。
 
+use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -78,8 +79,8 @@ impl MountError {
     }
 }
 
-impl core::fmt::Display for MountError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for MountError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "读镜像失败：{e}"),
             Self::Format(m) => write!(f, "结构不合法：{m}"),

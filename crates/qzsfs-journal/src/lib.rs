@@ -14,6 +14,7 @@
 use hmac::{Hmac, Mac};
 use qzsfs_crypto::Key;
 use sha2::Sha256;
+use std::fmt;
 
 /// 一条帧的长度。
 pub const FRAME_LEN: usize = 4224;
@@ -82,8 +83,8 @@ pub enum JournalError {
     Format(&'static str),
 }
 
-impl core::fmt::Display for JournalError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for JournalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Auth => write!(f, "journal 帧认证失败"),
             Self::Format(m) => write!(f, "journal 帧结构不合法：{m}"),

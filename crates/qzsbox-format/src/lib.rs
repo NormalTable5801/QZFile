@@ -9,6 +9,13 @@
 //! 都在这里；`qzsbox-core` / `qzsbox-crypto` 只引用它，不自己复制数字。
 //!
 //! 不做的事：不持有密钥、不做 AEAD、不读磁盘。
+//!
+//! 依赖纪律：`[dependencies]` **刻意保持为空**（CONTRIBUTING.md 第 5 条）。
+//! 格式层是封口端与解封端共用的唯一实现，零依赖才能被单独审计、单独 fuzz，
+//! 解析行为也不会随任何第三方 crate 的版本漂移。因此这里的错误类型手写
+//! `Display` 与 `impl std::error::Error`：**不引入 thiserror 不是为了省事，
+//! 是为了保住"这一层没有第三方代码"这个性质**。
+
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod header;

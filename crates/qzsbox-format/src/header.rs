@@ -6,7 +6,7 @@
 //! 只处理"解任何东西之前"必须读到的 176 B 前缀：校验格式、暴露字段。
 //! Slot 的 `wrapped_file_key` 是密文，这里只按偏移取，不解释。
 
-use core::fmt;
+use std::fmt;
 
 use crate::{
     AEAD_ID_XCHACHA20_POLY1305, CAPSULE_TYPE_PLAIN, CAPSULE_TYPE_SIGNED, CHUNK_SIZE, FORMAT_VER,

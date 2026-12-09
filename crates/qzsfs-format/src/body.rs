@@ -6,7 +6,7 @@
 //! 同一份编码/解码只留一处——建卷端和挂载端各写一遍字段偏移，是"能编过、
 //! 跑起来才发现两边差 8 字节"的经典来源。
 
-use core::fmt;
+use std::fmt;
 
 use crate::SB_BODY_LEN;
 
@@ -78,7 +78,7 @@ impl fmt::Display for BodyError {
     }
 }
 
-impl core::error::Error for BodyError {}
+impl std::error::Error for BodyError {}
 
 /// §3.2 的全部字段。字段名与 SPEC 表一致，不做"更顺口"的改名。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,7 +209,7 @@ impl SuperblockBody {
         }
         let raw = &b[off::VOLUME_LABEL..off::VOLUME_LABEL + VOLUME_LABEL_LEN];
         let end = raw.iter().position(|x| *x == 0).unwrap_or(raw.len());
-        let volume_label = core::str::from_utf8(&raw[..end])
+        let volume_label = std::str::from_utf8(&raw[..end])
             .map_err(|_| BodyError::BadLabel)?
             .to_string();
         Ok(Self {

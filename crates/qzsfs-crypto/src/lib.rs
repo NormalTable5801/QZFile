@@ -10,6 +10,8 @@
 //! 2. 所有派生串写死（`"qzsfs:v1:*"`），改一个字节就是改格式版本；
 //! 3. 口令错与槽被改对外只有 [`QsError::Unlock`]（退出码 5）——§4.2 明确要求同一句话。
 
+use std::fmt;
+
 mod block;
 mod kdf;
 mod name;
@@ -52,8 +54,8 @@ impl PartialEq for Key {
 
 impl Eq for Key {}
 
-impl core::fmt::Debug for Key {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Debug for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Key(<已隐藏>)")
     }
 }
@@ -96,8 +98,8 @@ impl QsError {
     }
 }
 
-impl core::fmt::Display for QsError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for QsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unlock => write!(f, "解锁失败：口令错误或密钥槽被改"),
             Self::Auth => write!(f, "认证失败：块或目录项已损坏"),
@@ -107,4 +109,4 @@ impl core::fmt::Display for QsError {
     }
 }
 
-impl core::error::Error for QsError {}
+impl std::error::Error for QsError {}

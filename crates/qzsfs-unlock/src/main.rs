@@ -381,7 +381,7 @@ fn deny_capture(frame: &eframe::Frame) {
     };
 
     let hwnd = match frame.window_handle().map(|h| h.as_raw()) {
-        Ok(RawWindowHandle::Win32(w)) => w.hwnd.get() as *mut core::ffi::c_void,
+        Ok(RawWindowHandle::Win32(w)) => w.hwnd.get() as *mut std::ffi::c_void,
         _ => {
             eprintln!("H2：拿不到窗口句柄，跳过防截屏");
             return;

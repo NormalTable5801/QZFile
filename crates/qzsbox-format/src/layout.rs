@@ -8,7 +8,7 @@
 //!
 //! 所有偏移以"文件起点"为原点，单位字节。
 
-use core::fmt;
+use std::fmt;
 
 use crate::{CHUNK_SIZE, META_MAX, PREFIX_LEN, TAG_LEN};
 

@@ -10,7 +10,7 @@
 //!
 //! D3 的结论在这里：`total_blocks` 放明文头，`qzsfs info` 不带口令也能报容量。
 
-use core::fmt;
+use std::fmt;
 
 use crate::{BLOCK_SIZE, FORMAT_VER, KEY_SLOTS, MAGIC, SB_HEADER_LEN, SLOT_LEN};
 

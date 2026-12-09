@@ -18,6 +18,7 @@
 use hkdf::Hkdf;
 use rand_chacha::rand_core::CryptoRngCore;
 use sha2::{Digest, Sha256};
+use std::fmt;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -63,8 +64,8 @@ impl Key {
     }
 }
 
-impl core::fmt::Debug for Key {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Debug for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // 不打印任何密钥字节，连长度之外的线索也不给
         f.write_str("Key(<已隐藏>)")
     }

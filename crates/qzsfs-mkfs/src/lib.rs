@@ -24,6 +24,7 @@
 //! 根目录一个数据块、备份布局块。其余块保持稀疏（读出来是全零），
 //! 由分配器在首次分配时初始化。
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -147,8 +148,8 @@ pub enum MkfsError {
     Entropy,
 }
 
-impl core::fmt::Display for MkfsError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for MkfsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "写镜像失败：{e}"),
             Self::Layout(e) => write!(f, "布局不合法：{e}"),

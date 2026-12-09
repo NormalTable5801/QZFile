@@ -131,7 +131,7 @@ pub mod harden {
         const SDDL: &str = "D:P(A;;GA;;;OW)(A;;GA;;;SY)(A;;GA;;;BA)";
         let wide: Vec<u16> = SDDL.encode_utf16().chain(std::iter::once(0)).collect();
 
-        let mut sd: *mut core::ffi::c_void = null_mut();
+        let mut sd: *mut std::ffi::c_void = null_mut();
         // SAFETY: 传入的是以 NUL 结尾的 UTF-16（`wide` 在本函数存活），
         // 输出写到栈上的 `sd`；失败时 `sd` 保持 null，调用方不释放。
         #[allow(unsafe_code)]

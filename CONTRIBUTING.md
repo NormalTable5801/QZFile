@@ -9,13 +9,17 @@ cheaper than a rejected patch.
 
 ## Ground rules
 
-The four disciplines come from the design and are not up for negotiation in a PR:
+The five disciplines come from the design and are not up for negotiation in a PR:
 
 1. **Single profile.** No compatibility switches, no "lenient read" path, no version negotiation.
 2. **No semantic downgrade.** A feature is either implemented or explicitly refused; nothing silently degrades.
 3. **Unknown means reject.** Unknown version, undefined feature bit, non-zero reserved field, unexpected magic: error out.
 4. **No home-grown cryptography.** Only the crates listed in `docs/DEPENDENCIES.md` §3 and `deny.toml`; no new primitive,
    no new mode, no "temporary" workaround in the crypto layer.
+5. **Format layers stay dependency-free.** `qzsfs-format` and `qzsbox-format` keep an empty `[dependencies]`. They are the
+   one implementation the writing side and the mounting side share, so they must stay auditable and fuzzable on their own.
+   Their error types are hand-written (`Display` + `impl std::error::Error`) for that reason. Adding any crate there —
+   `thiserror` included — gives the property up and needs a review.
 
 Two more that are enforced by the build: `unsafe_code = "deny"` (workspace lints) and `clippy::unwrap_used` /
 `expect_used` / `panic` as warnings. A PR that needs `unsafe` must be discussed in an issue first — that rule protects the
@@ -88,6 +92,9 @@ bug.
 ## Commits and sign-off
 
 - One logical change per commit; English commit message, imperative mood, first line under 72 characters.
+- Prefix the subject with one of `fix:`, `feat:`, `docs:`, `refactor:`, `chore:`; a scope in parentheses is fine
+  (`docs(winfsp): ...`). `refactor:` is the one for restructuring code without changing behaviour. A few older
+  commits carry a `Normal:` prefix by mistake — that is a name, not a type; do not copy it.
 - **DCO**: every commit must be signed off (`git commit -s`), certifying you wrote it or have the right to submit it
   (https://developercertificate.org). There is no CLA: contributions come in under the project license,
   GPL-3.0-or-later, outbound.
