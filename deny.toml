@@ -37,6 +37,14 @@ allow = [
   # 它们只在本机 IPC 的实现内部，不接触密码与格式代码。2026-12-08 由 F13
   # 的 gate.ps1 首次跑出来（此前没有 Windows 侧门禁，Linux 侧一直没装 cargo-deny）。
   "0BSD",
+  # BSL-1.0（Boost Software License）：OSI 认可、与 GPL-3.0 兼容的宽松许可，
+  # 只要求保留版权声明，不传染源码。
+  # 命中来源是 GUI 的剪贴板链 `eframe → egui-winit → arboard → clipboard-win
+  # → error-code`——只有开 `--all-features` 时才被拉进来。2026-12-09 由 CI 的
+  # cargo-deny-action（默认参数 `--all-features`）首次跑出来；本地 gate.ps1 跑的
+  # 是裸 `cargo deny check`，所以此前一直没暴露。error-code 只是 Windows 侧
+  # 剪贴板操作的错误码类型，不参与密钥派生与卷格式编解码。
+  "BSL-1.0",
   "Unicode-3.0",
   "MPL-2.0",
   # egui 内置字体（`epaint_default_fonts`）：OFL-1.1 的 Ubuntu / Noto 字体，
