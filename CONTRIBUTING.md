@@ -92,15 +92,12 @@ been merged back yet.
 **Open pull requests against `dev`.** A PR against `main` will be asked to retarget unless it is a hotfix for a released
 bug.
 
-## Commits and sign-off
+## Commits
 
 - One logical change per commit; English commit message, imperative mood, first line under 72 characters.
 - Prefix the subject with one of `fix:`, `feat:`, `docs:`, `refactor:`, `chore:`; a scope in parentheses is fine
   (`docs(winfsp): ...`). `refactor:` is for restructuring code without changing behaviour.
-- **DCO**: every commit must be signed off (`git commit -s`), certifying you wrote it or have the right to submit it
-  (https://developercertificate.org). Sign with **your own** git identity — never a project-wide placeholder, a borrowed
-  name, or someone else's address, and an agent must never sign on a human's behalf. There is no CLA: contributions come
-  in under the project license, GPL-3.0-or-later, outbound.
+- Contributions come in under the project license, GPL-3.0-or-later, outbound.
 - Reference the issue in the body (`Refs #12`) when there is one.
 
 ## Documentation

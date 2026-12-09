@@ -8,7 +8,6 @@
 
 ## Checklist
 
-- [ ] Commits are signed off with my own identity (`git commit -s`) — DCO, no CLA
 - [ ] `scripts/gate.sh` (or `scripts/gate.ps1` on Windows) passes on the platform I touched
 - [ ] Tested on: <!-- Linux FUSE3 / Windows WinFsp / unit tests only -->
 - [ ] No new `unsafe` (or: discussed in an issue first, linked here)

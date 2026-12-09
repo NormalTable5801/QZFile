@@ -151,7 +151,8 @@ crates/
   qzsfs-mkfs/      确定性建卷（测试与 golden 专用）
   qzsfs-gui/       egui 前端（--features gui）
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
-  qzsbox-format/   qzsbox-crypto/   qzsbox-core/   qzsbox-cli/
+  qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
+  qzsbox-format/   qzsbox-core/   qzsbox-cli/
 docs/              设计文档（17 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
@@ -217,7 +218,6 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 - `unsafe_code = "deny"` 与 clippy 的 `unwrap_used` / `expect_used` / `panic` 是基线，需要 `unsafe` 的改动先开 issue
 - 门禁只有一条命令：`scripts/gate.sh`（Windows 是 `pwsh scripts/gate.ps1`），CI 跑的就是它
 - 分支：`dev` 是集成线（日常开发都落这里，通常领先 `main`，不保证稳定），`main` 是稳定线（只放发版与热修）；**PR 请对 `dev` 提**
-- 提交带 DCO 签名（`git commit -s`），不签 CLA；贡献以 GPL-3.0-or-later 进、以同许可出
 - 新增依赖 = 一次 review，要同时改 `docs/DEPENDENCIES.md` §3、`deny.toml`、`THIRD-PARTY-NOTICES.md`
 
 安全问题是例外：**不要**开公开 issue，按 [SECURITY.md](SECURITY.md) 走私密渠道。版本变化见 [CHANGELOG.md](CHANGELOG.md)。

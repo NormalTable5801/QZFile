@@ -151,7 +151,8 @@ crates/
   qzsfs-mkfs/      deterministic volume creation (tests and goldens only)
   qzsfs-gui/       egui front end (--features gui)
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
-  qzsbox-format/   qzsbox-crypto/   qzsbox-core/   qzsbox-cli/
+  qz-cli-support/  argv plumbing (the only place that reads process arguments)
+  qzsbox-format/   qzsbox-core/   qzsbox-cli/
 docs/              design documents (17, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
@@ -215,7 +216,6 @@ The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZ
 - `unsafe_code = "deny"` plus clippy's `unwrap_used` / `expect_used` / `panic` are the baseline; anything needing `unsafe` starts as an issue
 - One gate command: `scripts/gate.sh` (`pwsh scripts/gate.ps1` on Windows) — the same one CI runs
 - Branches: `dev` is the integration line (daily work lands here, normally ahead of `main`, not promised stable); `main` is the stable line (releases and hotfixes only); **open PRs against `dev`**
-- Commits carry a DCO sign-off (`git commit -s`); there is no CLA, contributions come in under GPL-3.0-or-later and go out the same way
 - A new dependency is a review: `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` change in the same commit
 
 Security is the exception: **do not** open a public issue, use the private channel in [SECURITY.md](SECURITY.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
