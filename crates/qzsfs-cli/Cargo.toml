@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["cli", "filesystem", "encryption"]
+categories = ["command-line-utilities", "filesystem"]
 
 [lints]
 workspace = true
@@ -16,6 +19,7 @@ name = "qzsfs"
 path = "src/main.rs"
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 # SIGPIPE 复原（`status | head` 不能 panic）。平台判断在代码里。
 libc = "0.2"
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }

@@ -7,11 +7,15 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["fuse", "mount", "filesystem"]
+categories = ["filesystem"]
 
 [lints]
 workspace = true
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
 # H3：关 dumpable（prctl），先于开卷调用。
 qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }

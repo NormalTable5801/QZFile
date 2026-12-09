@@ -2403,10 +2403,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qz-cli-support"
+version = "0.1.0"
+
+[[package]]
 name = "qzsbox-cli"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "qz-cli-support",
  "qzsbox-core",
  "qzsbox-format",
  "qzsfs-format",
@@ -2418,25 +2423,14 @@ dependencies = [
 name = "qzsbox-core"
 version = "0.1.0"
 dependencies = [
- "bech32",
- "blake3",
- "qzsbox-crypto",
- "qzsbox-format",
- "rand_chacha",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "qzsbox-crypto"
-version = "0.1.0"
-dependencies = [
  "argon2",
+ "bech32",
  "blake3",
  "chacha20poly1305",
  "ed25519-dalek",
  "hex",
  "hkdf",
+ "qzsbox-format",
  "rand_chacha",
  "sha2 0.10.9",
  "x25519-dalek",
@@ -2454,6 +2448,7 @@ dependencies = [
  "blake3",
  "getrandom 0.3.4",
  "libc",
+ "qz-cli-support",
  "qzsfs-control",
  "qzsfs-core",
  "qzsfs-crypto",
@@ -2515,6 +2510,9 @@ dependencies = [
 [[package]]
 name = "qzsfs-format"
 version = "0.1.0"
+dependencies = [
+ "qz-cli-support",
+]
 
 [[package]]
 name = "qzsfs-fuse"
@@ -2522,6 +2520,7 @@ version = "0.1.0"
 dependencies = [
  "fuser",
  "libc",
+ "qz-cli-support",
  "qzsfs-control",
  "qzsfs-core",
  "qzsfs-device",
@@ -2537,6 +2536,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "os_pipe",
+ "qz-cli-support",
  "qzsbox-format",
  "qzsfs-control",
  "qzsfs-crypto",
@@ -2563,6 +2563,7 @@ dependencies = [
  "blake3",
  "getrandom 0.3.4",
  "hex",
+ "qz-cli-support",
  "qzsfs-crypto",
  "qzsfs-format",
 ]
@@ -2572,6 +2573,7 @@ name = "qzsfs-unlock"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "qz-cli-support",
  "qzsfs-format",
  "raw-window-handle",
  "windows-sys 0.59.0",
@@ -2582,6 +2584,7 @@ dependencies = [
 name = "qzsfs-winfsp"
 version = "0.1.0"
 dependencies = [
+ "qz-cli-support",
  "qzsfs-control",
  "qzsfs-core",
  "qzsfs-device",

@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["gui", "egui", "filesystem"]
+categories = ["gui", "filesystem"]
 
 [lints]
 workspace = true
@@ -18,6 +21,7 @@ default = []
 gui = ["dep:eframe"]
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 # H4 之后 GUI **不链** qzsfs-core / qzsfs-crypto 的开卷路径，也不链 qzsfs-mkfs：
 # 解锁、体检、建卷全部交给 `qzsfs` 子进程，口令由 `qzsfs-unlock` 写进管道。
 # 这里只留"读明文头"要用的格式层 + 槽参数（都是公开信息，与口令无关）。

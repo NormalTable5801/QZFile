@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["winfsp", "mount", "filesystem"]
+categories = ["filesystem", "windows"]
 
 [[bin]]
 name = "qzsfs-winfsp"
@@ -16,6 +19,7 @@ path = "src/bin/qzsfs-winfsp.rs"
 workspace = true
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 # G2b：控制通道（会话文件 + 命名管道）。与 qzsfs-fuse 共用同一份 session 实现。

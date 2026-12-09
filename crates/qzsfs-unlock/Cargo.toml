@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["passphrase", "gui", "prompt"]
+categories = ["gui", "authentication"]
 
 [lints]
 workspace = true
@@ -16,6 +19,7 @@ name = "qzsfs-unlock"
 path = "src/main.rs"
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 # 只为了"写一帧"和"读一帧"的布局：不链 qzsfs-core / qzsfs-crypto，
 # 这个二进制不派生任何密钥（见 docs/UI-ASSESSMENT.md §5、§3.4）。
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }

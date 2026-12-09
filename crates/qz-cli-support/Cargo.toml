@@ -1,0 +1,17 @@
+[package]
+name = "qz-cli-support"
+description = "Shared argv plumbing for the QZFile command-line binaries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["cli", "argv", "command-line"]
+categories = ["command-line-utilities"]
+
+[lints]
+workspace = true
+
+[dependencies]

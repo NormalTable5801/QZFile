@@ -55,7 +55,7 @@ echo "== 2 口令小窗：不许链 core / crypto / 重型 egui 插件"
 HELPER_TREE=$(cargo tree -p qzsfs-unlock -e normal --prefix none 2>/dev/null || true)
 [ -n "$HELPER_TREE" ] || bad "取不到 qzsfs-unlock 依赖树"
 sec2=0
-for c in qzsfs-core qzsfs-crypto qzsbox-core qzsbox-crypto egui_extras egui_plot rfd; do
+for c in qzsfs-core qzsfs-crypto qzsbox-core egui_extras egui_plot rfd; do
     if tree_has "$HELPER_TREE" "$c"; then bad "qzsfs-unlock 依赖树里有 $c"; sec2=1; fi
 done
 tree_has "$HELPER_TREE" eframe && note "（有 eframe：小窗本体，设计如此）"

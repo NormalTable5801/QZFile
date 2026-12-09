@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["format", "capsule", "encoding"]
+categories = ["encoding", "cryptography"]
 
 [lints]
 workspace = true

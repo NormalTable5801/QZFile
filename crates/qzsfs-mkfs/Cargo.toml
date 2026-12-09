@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["filesystem", "image", "mkfs"]
+categories = ["filesystem", "command-line-utilities"]
 
 [lints]
 workspace = true
@@ -17,6 +20,7 @@ name = "mini-mkfs"
 path = "src/main.rs"
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
 blake3.workspace = true

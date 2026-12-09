@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["cli", "encryption", "capsule"]
+categories = ["command-line-utilities", "cryptography"]
 
 [lints]
 workspace = true
@@ -16,6 +19,7 @@ name = "qzsbox"
 path = "src/main.rs"
 
 [dependencies]
+qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
 qzsbox-core = { path = "../qzsbox-core", version = "0.1.0" }
 qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
 # 口令帧 `[u32 LE len][bytes]`：与 qzsfs 的 H4 通道**同一份实现**，不另写一套解析。

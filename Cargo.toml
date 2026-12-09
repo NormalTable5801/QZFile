@@ -22,12 +22,13 @@ members = [
   "crates/qzsfs-winfsp",
   "crates/qzsfs-cli",
   "crates/qzsfs-mkfs",
+  # 命令行公共外壳（argv 取一次）
+  "crates/qz-cli-support",
   # GUI（默认不编，`--features gui` 才有窗口）
   "crates/qzsfs-gui",
   "crates/qzsfs-unlock",
   # QZSBOX（公钥信封）
   "crates/qzsbox-format",
-  "crates/qzsbox-crypto",
   "crates/qzsbox-core",
   "crates/qzsbox-cli",
 ]
@@ -99,6 +100,8 @@ all = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
+# 函数长度：阈值的数值在 clippy.toml（100 行）。超出就拆，不写 allow。
+too_many_lines = "warn"
 
 [profile.release]
 # 二进制纪律：产物要能复现地比对，保留符号表便于 golden 测试定位差异
