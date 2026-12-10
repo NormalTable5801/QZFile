@@ -23,6 +23,13 @@
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
+/// 宿主文件能力：稀疏标记与"实际占了多少磁盘"。
+///
+/// 建卷（`qzsfs-mkfs`）与 `doctor` 都靠它说实话：镜像的**逻辑长度**是标称容量，
+/// **物理占用**才是宿主真正付出的一块。两者不一致是设计的一部分，但只有在
+/// 稀疏真正生效时才会不一致。
+pub mod fs;
+
 /// H3 的实际结果。`Unsupported` 不是失败：那个平台确实没有等价能力。
 ///
 /// `Mitigated` 单列出来，是因为 Windows 那一档**不是等价物**：把"提高门槛"

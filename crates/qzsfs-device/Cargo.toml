@@ -27,5 +27,10 @@ windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
+  # fs::mark_sparse：FSCTL_SET_SPARSE 与 GetFileInformationByHandleEx。
+  # 不新增任何 crate，只是给已装的 windows-sys 多开两扇门。
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
   "Win32_System_Threading",
 ] }
