@@ -1,4 +1,4 @@
-# UI Technology Assessment and Architecture (v1.7, pending review)
+# UI Technology Assessment and Architecture
 
 > Scope: the **UI layer** runtime shape, process model, and control protocol in front of the QZSFS console and QZSBOX desktop (framework choice already settled as egui, see §0). It changes neither QZSFS/QZSBOX's on-disk format, nor their cryptographic choices, nor Strict Profile.
 > Four hard constraints (frozen, in priority order): **① no impact on security ② must run on KDE / Ubuntu Desktop / Windows ③ the audience is developers ④ looks come last**.
@@ -172,7 +172,7 @@ Three routes, ordered by cleanliness:
 6. mount reads the first frame → zeroize → derive KEK/DEK → close the fd → reply ready
 ```
 
-> **v1.9 note (G2a, 2026-12-07)**: steps 2/3 above ultimately did **not** use "pass numbers to
+> **Note**: steps 2/3 above do **not** use "pass numbers to
 > the child" (`--passphrase-fd=<r>` / `--passphrase-handle=<hex>`); instead both ends of the handshake are
 > plugged into the child's **stdin (0) / stdout (1)**. Reason: the number corridor would require two extra
 > things (Unix `dup2` onto a fixed fd, Windows `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), while std's `Stdio`
@@ -299,7 +299,7 @@ Dependency trimming (I3 / I6 satisfied): `eframe` and `egui` always use `default
 | ID | Measure | Necessity | Effort |
 |---|---|---|---|
 | **H1** | The passphrase box **forces direct input**: ignores IME composition events, accepts only visible ASCII, reuses a `with_capacity` buffer, and a custom `TextBuffer` `zeroize`s on drop | Mandatory | 0.5 day |
-| **H2** | On Windows the passphrase window calls `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` to block screenshots/recording; Linux has no equivalent and it is listed as a known limitation | ✅ Done (2026-12-07, called once on `qzsfs-unlock`'s first frame; reads back `0x11` on a real machine) | 0.5 day |
+| **H2** | On Windows the passphrase window calls `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` to block screenshots/recording; Linux has no equivalent and it is listed as a known limitation | ✅ Implemented: called once on `qzsfs-unlock`'s first frame; reads back `0x11` on a real machine | 0.5 day |
 | **H3** | Dumps suppressed at process start: Linux `prctl(PR_SET_DUMPABLE, 0)`; Windows turns off WER UI and LocalDumps; the docs state "system-level dumps cannot be fully prevented" | Mandatory | 0.5 day |
 | H4 | The passphrase does not enter the long-lived GUI: `qzsfs-unlock` as a separate minimal binary owns the input window and writes the passphrase into mount's inherited pipe handle, exiting immediately after | Mandatory (design in §3.4) | 2 days |
 
@@ -309,7 +309,7 @@ H4 already provides I1's structural proof: the long-lived GUI (200+ dependencies
 
 ### 6.2 Interface copy (egui has no style layer; text carries the information itself)
 
-In egui's immediate mode every string is redrawn each frame, with no CSS backstop: if it is not written clearly, it is not read clearly. The rules below came out of the 2026-12-08 copy cleanup; check against these nine when editing text.
+In egui's immediate mode every string is redrawn each frame, with no CSS backstop: if it is not written clearly, it is not read clearly. The rules below govern the copy; check against these nine when editing text.
 
 | # | Rule | Counter-example (which really existed before the cleanup) |
 |---|---|---|
@@ -338,47 +338,17 @@ Self-check: if deleting a line costs the user no information, delete it.
 | **G4** | QZSBOX mini-window: drop a `.bin` → progress → done; `inspect` card | Dropping a 1 GiB capsule without stutter; failure leaves no half-product | 3–4 days |
 
 **Total 22–28 days**, inserted after M3 (semantics frozen) and parallel with M4/M5. H1–H4 are included.
-**Progress (2026-12-07)**: G1's second slice = **H4 implemented** ("the GUI passes handles, not bytes" went from design to code).
 
-- New crate `qzsfs-unlock` (binary of the same name, ~400 lines): depends only on `eframe` (egui) + `qzsfs-format` + `zeroize`, and does **not link** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`; `cargo tree -p qzsfs-unlock` finds neither core nor crypto.
-- Frame format moved down into `qzsfs_format::pass_frame`: `[u32 LE len][bytes]`, 1024 B cap; CLI, helper, and `qzsfs-fuse` share `read_frame` / `write_frame`, with unit tests covering round trips (including empty string and the cap), over-length rejection without leaving half a frame, distinguishable EOF vs truncation, and no preallocation on a `u32::MAX` length prefix.
-- The channel uses `UnixStream::pair()` (socketpair) + `Stdio::from(OwnedFd)`: no `unsafe` needed (`unsafe_code = "deny"` in this repo), with the same semantics as `pipe(2)`. The two ends are handed to the two children as fd 0 / fd 1, and the children use standard streams.
-- **A pitfall actually hit**: after `Command::spawn()` the `Command` still holds that `Stdio` — without a `drop` the "parent never closes the write end", so after the helper exits the CLI never sees EOF and the test hangs outright (the helper becomes a zombie). Now `drop(helper)` / `drop(cli)` happen immediately after spawn.
-- CLI `--passphrase-fd=<n>`: fd 0/1/2 use standard streams directly (`/proc/self/fd` cannot open a socketpair), other fds reopen the same object via `/proc/self/fd/<n>` (`from_raw_fd` does not compile under `deny(unsafe_code)`); the frame read is wrapped in `Zeroizing` immediately. `qzsfs mount --passphrase-fd` **only forwards the number** to the backend and does not read it itself. `qzsfs-fuse` unifies the environment variable and file sources into `Option<Zeroizing<Vec<u8>>>`.
-- GUI side: `handshake::run()` returns `Handshake { cli_code, cli_stdout, cli_stderr, helper_code }` plus `summary()`: cancel (helper 3), peer exited first (helper 4), and failure (with CLI stderr) all say "exactly what the command said", with no guessing.
-- `crates/qzsfs-gui/src/secret.rs` **deleted**: the GUI has no passphrase input box and no `Secret` type; create/unlock/checkup all raise the helper popup, and button tooltips only say "type the passphrase in the popup" (2026-12-08 copy cleanup: tooltips no longer stack implementation notes, see §6.2).
-- The helper's first frame grabs **system keyboard focus** (`ViewportCommand::Focus` several frames running until `i.focused` is true): without that line, a user who just clicked a main-window button types into the main window's "image path" field — plaintext ended up in that box once under Xvfb, exactly the scenario H4 exists to block.
-- Window-level verification (Xvfb + real xdotool clicks, not command-line simulation): unlocked → click "unlock" → `Unlock · demo.qzs` pops up → type the passphrase without clicking the box (9 dots) → Enter → the window closes by itself (no more 8 s wait for another event) → the main window becomes "unlocked (read-only view, not mounted)", body summary inode 4096, 657/15727 blocks.
-- Gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo clippy -p qzsfs-gui --features gui --all-targets -D warnings
-                       （2026-12-10 起真的在 gate.sh / gate.ps1 / ci.yml 里了；
-                         在此之前这条只写在本文档里，脚本从没执行过它）`, `cargo test --workspace`, `cargo deny check licenses` (`deny.toml` gained `OFL-1.1`, `Ubuntu-font-1.0`, from egui's bundled fonts) all green.
+**Constraints the milestone work left behind** (the table above is the plan; these are rules the code has to keep):
 
-**Progress (2026-12-07, third slice = G0 control channel + a real GUI mount)**: details in [Control Channel v1](CONTROL-CHANNEL-V1.md).
+- `qzsfs-unlock` is the only process that holds a passphrase: it links `eframe`, `qzsfs-format` and `zeroize`, and neither `qzsfs-core` nor `qzsfs-crypto`. The frame is `[u32 LE len][bytes]` capped at 1024 B from `qzsfs_format::pass_frame`, shared by the CLI, the helper and `qzsfs-fuse`.
+- The channel is a socketpair handed over as fd 0/1 (`UnixStream::pair()` + `Stdio::from(OwnedFd)`, no `unsafe`). `Command` keeps that `Stdio` after `spawn()`, so the parent has to `drop` it at once or the reader never sees EOF.
+- The helper's first frame takes **system keyboard focus**. Without it, a user who just clicked a main-window button types into that window's image-path field, which is the case H4 exists to prevent.
+- The GUI has no passphrase input at all; actions that need none (`seal`, `inspect`) never raise the popup.
+- Acceptance is window-level: real clicks (Xvfb + xdotool) or real drag and drop, never command-line simulation.
+- G2a/G2b: one passphrase channel on both platforms (anonymous pipe + `--passphrase-fd=0`; the `--passphrase-handle` design is void), one control channel (named pipe on Windows, Unix socket on Linux, shared `qzsfs_control::session`). Details in [Control Channel v1](CONTROL-CHANNEL-V1.md).
 
-- New crate `qzsfs-control` (lib, depending only on `serde` + `serde_json`): protocol v1 = one JSON per line; `Command{Ping,Stat,Cancel,Unmount}`, `Event{Ready,Stat,Progress,Error,Bye}`; session directory resolution `QZSFS_SESSION_DIR` > `$XDG_RUNTIME_DIR/qzsfs` > temp dir, directory 0700 / socket 0600; session id `<pid>-<unix seconds>`, file writing via tmp→rename, `prune_stale` clearing dead sessions via `/proc/<pid>`. On bind, a same-name socket is probed first: if it accepts a connection, report it as occupied (never delete someone else's); only delete when it does not accept.
-- `qzsfs-fuse`'s `control.rs`: `Shared` atomic state (mounted/cancel/unmount/progress/exit_code), one thread per client; `Drop` deletes the session file **and the socket** — when the accept thread is blocked `Listener::drop` never runs, and without an explicit delete you leave an empty shell that "looks like a session but nobody answers". The mount thread actually runs `fusermount3 -u` when it receives `cancel`/`unmount`.
-- `qzsfs-cli`: `mount` enables the control channel by default (`--no-control` disables it, and the flag is only added on unix — the Windows backend does not accept it today and errors immediately; hit in this round's measurements); `status [--json]` merges "control sessions" and `/proc/self/mountinfo`; `cancel` sends the command and reads the receipt; `unmount` first asks the session to exit and only falls back to `fusermount3` on failure.
-- H3 dump suppression: `qzsfs-device` gained `harden::deny_dump()` (`prctl(PR_SET_DUMPABLE,0)`, local `#[allow(unsafe_code)]` with a SAFETY comment), called by `qzsfs-fuse` **before opening the volume** — while the passphrase sits on the heap, `/proc/<pid>/mem` is unreadable.
-- GUI: the mount panel has three branches (mounted by this window / attached external session / no session), the left column "mount sessions" refreshes every 2 s, and the center bottom holds "QZSBOX capsule · inspect" (runs `qzsbox inspect --json` and splits it into a field table; sealing/opening only offers the equivalent command).
-- Sandbox limits stated as they are: no `/dev/fuse`, so a real mount necessarily fails. Window-level real clicks take the **truthful** path "session ready → backend exits 2" (screenshot in the README), not fake data.
-
-**Progress (2026-12-07, fourth slice = QZSBOX workbench)**: QZSBOX went from "inspect only" to "actually works".
-
-- `qzsbox` gained `--passphrase-fd <n>` (both `=` and space forms), with the passphrase frame reusing `qzsfs_format::pass_frame` — QZSFS and QZSBOX share **one** channel and one helper, with no separate protocol.
-- `qzsfs-unlock` gained `--action <verb>`: window title, buttons, and hints all use that verb ("generate key / export public key / open"), no longer always saying "unlock".
-- `handshake::spawn_pair` refactored into `spawn_pair_for(program, action, …)` plus a new `run_box()`: only "which binary does the work" changes; the channel, frames, and `drop(Stdio)` timing are identical.
-- Four collapsible GUI sections: ① key pair (generate / export public key + read-only public key box with copy) ② seal (no passphrase needed, straight `Command`) ③ open (via the popup) ④ inspect (read-only field table). All actions run on background threads and the UI shows elapsed time.
-- **Actions needing no passphrase do not use the popup** (`seal` needs only the recipient's public key, `inspect` only reads the header); for the three that do, the GUI has no passphrase box at all — H4's boundary was not worn down by "more features".
-- Pre-check: when the output exists and "overwrite" is unchecked, the popup is not raised (`qzsbox` would exit on the conflict first, leaving an orphan window nobody asked for a passphrase).
-- Full window-level real-click flow: generate key → export public key → seal a 339 B capsule → open → `cmp` the plaintext, identical → inspect field table (1 chunk / 55 bytes plaintext / recipient fingerprint `316b91b52f787c78`).
-
-**Progress (2026-12-07, fifth slice = progress bars + drag and drop)**:
-
-- `Job` carries `Arc<JobProgress>` (atomic counters, read by the UI each frame); `qzsbox seal/open --progress=jsonl` emits one JSON line per chunk and the GUI parses it into a progress bar — `10.9 → 33.2 → 100 MiB / 190.7 MiB` visibly measured. KDF still has no intermediate points, so such jobs only show elapsed time.
-- Drag and drop: `.qzsbox`/`.bin` fill both "open" and "inspect", `.pub` fills the recipient, and anything else is treated as a private key or plaintext per "① is it empty"; the routing is a pure function `classify_drop()` with 3 unit tests. **Window-level real drag and drop is unverified** (a synthetic XDND source could not get winit to return `XdndStatus`), left for manual testing.
-- A test race in the GUI's control tests was fixed (two tests colliding on the same temp directory within one second).
-
-G2 is fully done (2026-12-07, split into two slices): G2a passphrase channel cross-platform (anonymous pipe + `--passphrase-fd=0`, so the design's `--passphrase-handle` is void), G2b control channel named pipe (`qzsfs_control::session` shared by both backends; on Windows `status`/`cancel`/`unmount`/GUI mount sessions all work). Still not done: G3's MSI/NSIS (Windows side) and window-level real drag and drop (H2 was added the same day, see §6.1). So G1's acceptance ("create → mount → write 1 GiB → unmount") has been completed in two places: Linux real kernel in a QEMU guest (`scripts/qemu-smoke.sh`), and Windows with a real WinFsp mount (including 1 GiB, see `docs/WINFSP.md` §5). See [Control Channel v1](CONTROL-CHANNEL-V1.md) and [WINFSP](WINFSP.md) §5.
+**Not done**: MSI/NSIS packaging (G3, the Windows side) and window-level real drag and drop (winit does not return `XdndStatus` to a synthetic XDND source; manual test only).
 
 ---
 

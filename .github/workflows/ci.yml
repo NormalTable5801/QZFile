@@ -98,7 +98,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       # GUI 是 feature：`--workspace` 编的是不带窗口的桩，窗口那半边代码
-      # 不进这条命令。2026-12-10 有 9 个编译错误就是这样躺在 dev 分支上的。
+      # 不进这条命令，所以要单独跑一遍。
       # eframe 的 x11 / wayland 后端是纯 Rust 绑定（运行时 dlopen），
       # 不需要额外装系统头文件；无显示器也能 check / 跑非窗口用例。
       - name: clippy（GUI feature）

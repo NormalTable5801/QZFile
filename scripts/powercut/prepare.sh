@@ -4,8 +4,7 @@
 #   KERNEL=/boot/vmlinuz-$(uname -r) sh scripts/powercut/prepare.sh
 #
 # 依赖：qemu-system-x86_64、cpio、gzip、busybox、mkfs.ext4，以及一台能跑 QEMU 的 Linux。
-# 本机（云沙箱）没有 CAP_SYS_ADMIN，所以 qemu/busybox 来自 10T 盘上的私有 sysroot，
-# 由外面的 env.sh 带进 PATH；仓库里不假定这些路径。
+# 这些工具从哪来由调用方决定，仓库不假定路径。
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)

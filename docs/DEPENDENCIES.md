@@ -115,9 +115,9 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 | `egui_kittest` | GUI snapshot regression (dev) | MIT OR Apache-2.0 | |
 
 **`deny.toml` already encodes the allowed license set from this table**; adding a license requires a review.
-**Review record for the GUI's first real eframe introduction (2026-12-06)**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, were introduced with `cargo deny check licenses` reporting `licenses ok` — no new license category, so the allowlist is unchanged. It also confirmed: without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client was pulled in (`eframe`'s `links` and `image` features are off). Two historical warnings remain, unrelated to the GUI: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
+**Why the GUI pulls in eframe**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, were introduced with `cargo deny check licenses` reporting `licenses ok` — no new license category, so the allowlist is unchanged. It also confirmed: without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client was pulled in (`eframe`'s `links` and `image` features are off). Two historical warnings remain, unrelated to the GUI: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
 
-**Review record for H4 (2026-12-07)**:
+**Why H4 adds these dependencies**:
 - **New crate `qzsfs-unlock`**: a workspace-internal crate (`publish = false`), not a new external dependency. It depends only on `eframe` (same trimmed configuration as `qzsfs-gui`), `qzsfs-format`, and `zeroize` — **deliberately not linking** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`, so that "the little passphrase window" contains no line of code that can touch the volume format.
 - **`zeroize` moved from "crypto only" to a direct dependency of `qzsfs-cli` and `qzsfs-fuse`**: a passphrase read from an fd is wrapped in `Zeroizing`, and the three sources on the fuse side (environment variable / file / fd) are unified as `Option<Zeroizing<Vec<u8>>>`. Already allowlisted; no new license.
 - **Two new licenses: `OFL-1.1`, `Ubuntu-font-1.0`**. They come from fonts, not code: `eframe`/`egui`'s `default_fonts` feature compiles `epaint_default_fonts` into the binary, whose SPDX is `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0`. Fonts are "data carried along with the artifact", create no source-code infection, and do not affect a future GPL-3.0 open-source path; `deny.toml` has a comment saying so.
@@ -201,13 +201,13 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 - [ ] `cargo generate-lockfile` and commit `Cargo.lock` (first day of M0/M1)
 - [ ] `cargo deny check` / `cargo audit` in the first CI pipeline
 
-**Review record for the G0 control channel (2026-12-07)**:
+**Why the control channel adds `serde`**:
 - **New internal crate `qzsfs-control`** (`publish = false`): protocol and file layout only; touches neither the volume format nor keys; depends only on `serde` + `serde_json` + (unix) `std::os::unix::net`.
 - **New external dependencies `serde` / `serde_json`**: both `MIT OR Apache-2.0`, covered by the existing `deny.toml` set; one new allowlist row. Chosen over hand-written JSON because protocol fields will grow, and a hand-written parser that falls out of sync silently drops fields — more dangerous than one more audited crate.
 - `qzsfs-gui` depends directly on `serde_json` to render `qzsbox inspect --json` as a field table (same reason, no new license category).
 - `cargo deny check licenses` still reports `licenses ok`; the two historical warnings (`winfsp` deprecated identifier, `MPL-2.0` unmatched) are unchanged.
 
-**Review record for the QZSBOX workbench (2026-12-07)**:
+**What the QZSBOX workbench adds**:
 - `qzsbox-cli` gained **`qzsfs-format`** (a workspace-internal crate, `publish = false`) and **`zeroize`** (`Apache-2.0 OR MIT`, already in the dependency set).
   - Why `qzsfs-format`: the passphrase frame `[u32 LE len][bytes]` must share **one implementation** with the `qzsfs` side — copying it into QZSBOX would plant a "format drift between the two" landmine.
   - Why `zeroize`: the read frame is wrapped in `Zeroizing`, consistent with the `qzsfs` side; no new license category.

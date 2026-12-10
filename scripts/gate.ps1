@@ -15,7 +15,6 @@
 #
 # 本脚本会临时把 TMP / TEMP / QZ_SCRATCH_DIR 指到 <仓库>\target\scratch，
 # 跑完恢复原值并清掉 6 小时前的残骸（-KeepScratch 可跳过清理）。
-# 测试镜像曾经全落在 %TEMP%，一跑就是几十 GB，所以统一改到仓储内。
 
 [CmdletBinding()]
 param(
@@ -37,10 +36,10 @@ Set-Location (Resolve-Path -LiteralPath $Root).Path
 # ---------------------------------------------------------------------------
 # 测试残骸的落脚点
 #
-# 以前所有测试镜像都建在 %TEMP%，一次全量门禁就是几十 GB。
+# 全量门禁的测试镜像有几十 GB，落在 %TEMP% 会堆在系统盘上。
 # 这里做三件事：
 #   1. 把 QZ_SCRATCH_DIR 指到仓库内的 target\scratch —— 跟着 cargo clean 一起消失；
-#   2. 把 TMP / TEMP 也指过去 —— 兜住不归我们管的第三方 crate（tempfile 之类），
+#   2. 把 TMP / TEMP 也指过去 —— 兜住不归本仓库管的第三方 crate（tempfile 之类），
 #      它们不会读 QZ_SCRATCH_DIR，只会读 TMP；
 #   3. 跑完恢复原值并清掉旧残骸，除非 -KeepScratch。
 # ---------------------------------------------------------------------------
@@ -122,8 +121,7 @@ Invoke-Gate @('cargo', 'fmt', '--all', '--check')
 Invoke-Gate @('cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
 
 # 3b) GUI（feature）也要过 clippy
-#     `--workspace` 编的是不带窗口的桩，窗口那半边代码从来没进过门禁：
-#     2026-12-10 就是这样让 9 个编译错误躺在 dev 分支上（ui 拆分搬了代码没接线）。
+#     `--workspace` 编的是不带窗口的桩，窗口那半边代码不进这条，所以单独跑。
 #     从零约 100 秒，有缓存后秒级。
 Invoke-Gate @('cargo', 'clippy', '-p', 'qzsfs-gui', '--features', 'gui', '--all-targets', '--', '-D', 'warnings')
 

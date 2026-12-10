@@ -29,9 +29,8 @@ const PRUNE_AGE: Duration = Duration::from_secs(6 * 60 * 60);
 /// 临时目录的根。取值顺序：`QZ_SCRATCH_DIR` > `CARGO_TARGET_DIR/scratch` >
 /// 仓库自己的 `target/scratch`。
 ///
-/// 默认不放系统临时目录：`%TEMP%` 在 C 盘，而 `target/` 本来就在构建盘上，
-/// 且已被 `.gitignore` 忽略。把测试产物和构建产物放在同一块盘，
-/// 至少不会在系统盘上悄悄长到几十 G。
+/// 默认不放系统临时目录：全量门禁的测试镜像有几十 GB。放在 `target/` 下与构建
+/// 产物同处一块盘，且已被 `.gitignore` 忽略。
 #[must_use]
 pub fn scratch_root() -> PathBuf {
     if let Some(dir) = std::env::var_os("QZ_SCRATCH_DIR") {
@@ -50,7 +49,7 @@ pub fn scratch_root() -> PathBuf {
 /// 但 `FSCTL_SET_SPARSE` 能把它变成稀疏，所以在 Windows 上恒返回 `true`
 /// ——意思是"可以试"，不是"已经是"。
 ///
-/// 用途：把"宿主不给洞"和"我们没设稀疏"分开。前者在本机无从验证，
+/// 用途：把"宿主不给洞"和"实现没设稀疏"分开。前者在本机无从验证，
 /// 后者是真缺陷。混在一起会让一堆用例在网盘 / SMB 上红得毫无信息量。
 ///
 /// 探针只用标准库，不依赖 `qzsfs-device`：那个 crate 反过来 dev-depend 本 crate。

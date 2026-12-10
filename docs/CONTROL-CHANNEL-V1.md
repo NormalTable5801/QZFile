@@ -186,7 +186,7 @@ qzsfs unmount <mountpoint>
 | Fine-grained byte progress | KDF and `mount2` are both indivisible; faking it would deceive (see §2.2) |
 | Remote (TCP) | No. Cross-machine access wants an SSH tunnel, not exposing this to the network |
 
-> **Windows named pipes: done (G2b, 2026-12-07)**. `qzsfs-control` hosts both transports: AF_UNIX on
+> **Windows named pipes**. `qzsfs-control` hosts both transports: AF_UNIX on
 > Unix (directory 0700 / socket 0600, pinned by `security-check`), named pipes on Windows
 > (`interprocess`, name `\\.\pipe\qzsfs-<session>`). The session logic above (`Shared`/`Session`/`serve`)
 > exists once, in `qzsfs_control::session`, shared by both backends (`qzsfs-fuse` / `qzsfs-winfsp`).

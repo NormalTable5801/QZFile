@@ -21,7 +21,7 @@ pub const MAX_PASSPHRASE_LEN: usize = 1024;
 pub enum FrameError {
     /// 读到一半对端关了：`sshfs` 式的"用户取消输入"落在这里。
     Eof,
-    /// 长度前缀超过 [`MAX_PASSPHRASE_LEN`]：要么对端不是我们的 helper，要么被喂了垃圾。
+    /// 长度前缀超过 [`MAX_PASSPHRASE_LEN`]：要么对端不是配套的 helper，要么被喂了垃圾。
     TooLong(u32),
     /// 长度说 8 字节，实际只来 3 字节。
     Truncated { want: usize, got: usize },

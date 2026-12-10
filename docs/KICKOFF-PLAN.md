@@ -63,7 +63,7 @@ Total **≈64.5 working days** (about ten and a half weeks) to M7+G0, with the G
 
 **Cost**: M2's "demoable read-only volume in week 3" slips to week 5.
 
-**Counter-argument (if you would rather see a mount sooner)**: move phase 3 as a whole to after phase 5 and before phase 6. **Not recommended to move it to the end** — that means rewriting the test skeleton inside the large codebase, and all the benefit of criterion B drops to zero.
+**Alternative**: move phase 3 as a whole to after phase 5 and before phase 6. Not to the end: that means rewriting the test skeleton inside the large codebase, and criterion B's benefit drops to zero.
 
 ### 2.2 journal moved from M4 to week one of M3
 
@@ -190,11 +190,11 @@ commands below assume.
 |---|---|---|
 | rustc / cargo | available | 1.98.0-msvc, `rustup show` reports active (overridden by `rust-toolchain.toml`) |
 | Default triple | must be msvc (`winfsp-sys` panics under gnu) | **both steps needed**: `rustup set default-host x86_64-pc-windows-msvc` (affects future installs) + `rustup default 1.98.0` (affects the current default toolchain). With only the first, `rustc -vV` still says gnu, because the default toolchain is `stable-x86_64-pc-windows-gnu`; inside the repository `rust-toolchain.toml` masks it, outside it blows up |
-| VS 2022 Build Tools | required | 14.44.35207, `D:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` |
+| VS 2022 Build Tools | required | C++ workload; any current 14.4x toolset |
 | Windows SDK | required | 10.0.26100 |
 | libclang | required (bindgen for `winfsp-sys`) | when missing, install LLVM 23.1.7 to `C:\Program Files\LLVM\bin` and set `LIBCLANG_PATH` as a user environment variable (3.0 GB, only for bindgen) |
 | cargo tools | required | cargo-deny 0.22.3, cargo-audit 0.23.0, cargo-nextest 0.9.x |
-| WinFsp | 2.x + Developer component | installed at **`D:\Program Files (x86)\WinFsp\`** (not on C:); from the 2026 release the layout is SxS, `InstallDir` and `SxsDir` are two registry values, and the `WinFsp.Launcher` service must be Running; `inc\winfsp\winfsp.h` and `lib\winfsp-x64.lib` must be present |
+| WinFsp | 2.x + Developer component | installed at **`C:\Program Files (x86)\WinFsp\`** (the MSI default); from the 2026 release the layout is SxS, `InstallDir` and `SxsDir` are two registry values, and the `WinFsp.Launcher` service must be Running; `inc\winfsp\winfsp.h` and `lib\winfsp-x64.lib` must be present |
 | Developer Mode | not required (see §7.1) | kept off: `AllowDevelopmentWithoutDevLicense = 0`. With it off, both ways of creating NTFS symlinks return 1314 and none lands; neither product nor tests depend on it |
 | Privileges | non-admin is enough | installing WinFsp needs one UAC prompt |
 | Disk | enough for an 8 GiB sparse image + 1 GiB data | tens of GB free on a data drive; **do not put images or crash tests on the system drive** |

@@ -107,8 +107,8 @@ fn find_in_path(prog: &str) -> Option<PathBuf> {
 /// 挂载前三项检查：挂载点、`/dev/fuse`、`fusermount3`。
 ///
 /// 顺序有意义：先看挂载点（最常见、最容易修），再看 `/dev/fuse`（容器里没有），
-/// 最后看 fusermount3（没装 fuse3）。**三项全过才起控制会话**：原来的顺序是
-/// 先打"控制通道：…（会话 …）"再挂载，挂载一失败，那句日志看起来就像"已经成功了"。
+/// 最后看 fusermount3（没装 fuse3）。**三项全过才起控制会话**，否则"会话已起"
+/// 那句日志会和随后的挂载失败并列出现，读起来像已经挂上了。
 ///
 /// 返回"这个挂载点目录是不是本次建的"。
 #[cfg(unix)]
@@ -590,8 +590,8 @@ fn run() -> ExitCode {
 
 /// 挂载前检查（F14）：三项全过才往下走。返回"挂载点是不是这次新建的"。
 ///
-/// 放在开卷之前、`Session::start` 之前。两个理由：环境不对时不该先向用户要口令；
-/// 而"会话先起、挂载后失败"正是把协作者带偏的那条日志。
+/// 放在开卷之前、`Session::start` 之前：环境不对时不该先向用户要口令，
+/// 也不该先报"会话已起"再报挂载失败。
 /// `--control-only` 不挂内核，不该被这三项卡住。
 #[cfg(unix)]
 fn preflight_or_exit(opts: &Opts, mountpoint: &Path) -> Result<bool, ExitCode> {
@@ -622,7 +622,7 @@ fn detach(mountpoint: &str) {
         return;
     };
     // SAFETY: `path` 是有效的 NUL 结尾 C 字符串，且在本调用期间存活；
-    // `umount2` 只读它，不保留指针。失败返回 -1，我们不看 errno（失败了也无事可做）。
+    // `umount2` 只读它，不保留指针。失败返回 -1；此时也无事可做，errno 不看。
     unsafe {
         libc::umount2(path.as_ptr(), MNT_DETACH);
     }

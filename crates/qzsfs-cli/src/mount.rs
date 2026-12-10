@@ -11,20 +11,14 @@
 //! 和内核/系统那半边（Linux 的 `/proc/self/mountinfo`；Windows 没有挂载表，
 //! 盘符是否还在由会话的 `mounted` 表达）。队列深度、缓存命中这类一概不编。
 //!
-//! **挂载点由产品负责**（F14）。原来第二个位置参数
-//! 是必填、且路径原样转发，于是"Linux 挂载点必须是已存在的空目录"这条内核约束
-//! 落在使用者头上；`/mnt/d` 那次事故就是被它绊住的（`No such file or directory`
-//! 被当成 `/dev/fuse` 缺失）。现在的规则：
+//! **挂载点由产品负责**（F14）。"Linux 挂载点必须是已存在的空目录"这条内核约束
+//! 不落在使用者头上。规则：
 //!
 //! - 不写挂载点：`$XDG_RUNTIME_DIR/qzsfs/mnt/<卷名>-<6 位指纹>` → `$TMPDIR/qzsfs-<uid>/mnt/…`
 //!   → `~/.local/share/qzsfs/mnt/…`，第一个建得出来的就用（登出自清、不用 sudo、按 uid 隔离）；
 //! - 写了挂载点：不存在就 `create_dir_all`，建不出来说"父目录不可写"而不是抛 `os error 2`；
 //! - 同一个卷已经在挂着：直接拒绝（两份写回缓存互相覆盖是必须拦的）；
 //! - 卸载后：目录是本进程建的且为空，就删掉。
-//!
-//! 指纹只哈希**卷的绝对路径**。时间、时区、地点、桌面环境一律不进哈希：
-//! 唯一性已经由「uid + 卷 + 同卷不许挂两次」给足，那几项不增加区分度，
-//! 却会把地点永久写进 `ps` / `/proc/mounts` / 日志 / 截图。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,8 +50,6 @@ fn sibling(name: &str) -> PathBuf {
 }
 
 /// 卷的 6 位指纹：`blake3(卷绝对路径)` 前 6 个十六进制字符。
-///
-/// **只哈希卷**。时间、时区、地点、桌面环境都不进来，理由见文件头。
 #[cfg(unix)]
 fn volume_fingerprint(volume: &Path) -> String {
     let abs = canonical(volume);

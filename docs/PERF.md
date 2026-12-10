@@ -64,8 +64,6 @@ On the same machine, **before the fix** this cell ran 25 minutes without finishi
    260k calls × 1024 leaf nodes. Changed to **read the tree once** and flatten it in extent order;
    `map_block` also switched from a linear scan to a `partition_point` binary search. This item accounts for most of the 19 s.
 
-Incidentally: `put` now prints a progress line to stderr every 256 MiB (the CLI prints it in Chinese, e.g. `已写 512 MiB / 1024 MiB`), so a 1 GiB run is no longer "a black screen for minutes".
-
 > Note: 19 s is the **CLI write path**. The mounted path adds kernel round trips and the write-back cache through FUSE, so numbers will differ.
 > A mounted 1 GiB cell needs a real machine with `/dev/fuse`; it is tracked as outstanding work in `TEST-PLAN.md` §13,
 > not published here as an empty table.

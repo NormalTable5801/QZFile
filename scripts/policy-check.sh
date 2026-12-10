@@ -38,7 +38,7 @@ sec1=0
 for c in reqwest hyper ureq curl isahc attourl self_update rfd webbrowser tinyfiledialogs; do
     if tree_has "$GUI_TREE" "$c"; then bad "qzsfs-gui 依赖树里有 $c"; sec1=1; fi
 done
-# `image` 是 eframe 的默认依赖（加载内嵌图标/纹理），不是我们直接拉的：
+# `image` 是 eframe 的默认依赖（加载内嵌图标/纹理），不是直接依赖：
 # 允许存在，但**必须**只被 eframe 拉进来——否则就是有人拿它去解用户图片了。
 if tree_has "$GUI_TREE" image; then
     parent=$(cargo tree -p qzsfs-gui --features gui -e normal -i image --prefix none 2>/dev/null \
@@ -78,7 +78,7 @@ echo "== 4 URL 字面量：想联网就得先有个地址"
 # 判据分两层。第一版只查 strings，结果 debug 构建里 egui 的**文档注释**
 # （issue 地址、shadertoy 链接）被 debuginfo 一起带进来，红得莫名其妙。
 #
-# 第一层（主判据）：我们自己的源码里有没有 URL 字符串字面量。
+# 第一层（主判据）：本仓库的源码里有没有 URL 字符串字面量。
 # 要联网必须有个地址，注释里的 http:// 不算——所以只匹配引号开头的。
 url_src=$(grep -Rn --include='*.rs' -E '"https?://' \
     crates/qzsfs-gui/src crates/qzsfs-unlock/src crates/qzsfs-cli/src \

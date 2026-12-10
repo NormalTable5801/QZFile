@@ -195,23 +195,13 @@ lazy unmount → remount → `cancel` → final `fsck` → print `== PASS`.
 
 **Why not a cloud image**: that needs a 600 MB download + cloud-init + SSH + image resizing, a dozen failure points in one pipeline,
 and `qemu-img` cannot get a write lock on an overlay file system (the image must first be moved to `/tmp`).
-The initramfs version goes from zero to a conclusion in about 4 minutes, and the guest has **no `fusermount` at all** — which caught a bug on the spot (see below).
+The initramfs version goes from zero to a conclusion in about 4 minutes, and the guest has **no `fusermount` at all**.
 
-**Four real problems this pipeline caught** (all invisible in the host sandbox):
+**Three rules this pipeline settled**:
 
-1. `status` recognized only `fuse.qzsfs`. When root calls `mount(2)` directly (initramfs / containers / CI),
-   `/proc/self/mountinfo` says `fuse qzsfs`, so **a genuinely mounted volume showed as "not mounted" in `status`**.
-   Both forms are recognized now, and the scanning logic moved down into `qzsfs_control::kernel_mounts()`, shared by the CLI and the backend.
-2. `mounted` never flipped true: it used to be set after `mount2` returned, and `mount2` returns only on unmount.
-   Now `kernel_mounts()` reconciles every 100 ms — "the kernel decides", not "I called mount so it must be mounted".
-3. Unmount "returned bye too early": the backend replied `bye` as soon as it received `Unmount`, the CLI reported success, and `/proc/mounts` still held a dead mount.
-   Now the server waits for the kernel to detach (at most 2 s); if it cannot, it replies `error{code:9}` and stays alive;
-   the CLI side now also **treats kernel state as authoritative** (success if the entry is gone from `/proc/mounts` within 5 s) and no longer treats `bye` as the sole criterion.
-4. `qzsfs status | head -3` panicked: Rust ignores `SIGPIPE` by default, and `println!` hitting EPIPE aborts.
-   Having a command-line tool's pipe closed is normal, so `main` restores `SIGPIPE` to `SIG_DFL` at startup.
-
-It also confirmed: the unmount fallback cannot rely on `fusermount3` alone. The guest does not have it, and the backend falls back to `umount2(MNT_DETACH)`
-(root only) — that fallback now lives in `qzsfs-fuse`'s unmount thread.
+- `status` recognizes both spellings in `/proc/self/mountinfo` (`fuse.qzsfs` and `fuse qzsfs`). A guest that calls `mount(2)` directly (initramfs, containers, CI) produces the latter, and a mounted volume must never read as "not mounted". The scan lives in `qzsfs_control::kernel_mounts()`, shared by the CLI and the backend, and reconciles every 100 ms: the kernel decides, not "mount returned".
+- `bye` is not proof of unmount. The server waits for the kernel to detach (at most 2 s), otherwise replies `error{code:9}` and stays alive; the CLI treats kernel state as authoritative (gone from `/proc/mounts` within 5 s).
+- The unmount fallback cannot rely on `fusermount3`: a guest without it falls back to `umount2(MNT_DETACH)` (root only), in `qzsfs-fuse`'s unmount thread.
 
 **Ctrl-C semantics are now identical on both ends** (`docs/TEST-PLAN.md` §13.1 F14):
 
@@ -231,7 +221,7 @@ then `~/.local/share/qzsfs/mnt/`), and an explicit path gets `mkdir -p` for the 
 **The performance reality of TCG**: under `-cpu max`, a 32 MiB write takes about 31 s (≈1 MB/s), versus about 7 MB/s natively on the host.
 So the script does not run 1 GiB: that belongs on a real machine or one with KVM, and under TCG it would stretch a 4-minute smoke into 40 minutes.
 
-### 8.2 Cross-distribution consistency (Arch, already run)
+### 8.2 Cross-distribution consistency (Arch)
 
 What must be proven is not "it compiles on Arch" but **that the image bytes are unchanged after swapping glibc / compiler / kernel**. The approach is an Arch rootfs + chroot, without a separate VM:
 

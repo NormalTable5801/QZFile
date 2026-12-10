@@ -136,7 +136,7 @@ Criteria:
 | 3 | `/vault.bin` length is 4 KiB aligned and never exceeds the source; content = pattern prefix + trailing zero hole, with the hole starting on a block boundary and no non-zero bytes after it ("decrypts but content is wrong" also counts as red) | ✅ 200/200 |
 | 4 | Torn sector (a half-written 4 KiB) | ⬜ outstanding debt, see below |
 
-**Result (2026-12-09, Linux/TCG, 2 cores)**: 200/200 rounds passed, zero failures; every round replayed the journal and scanned with `fsck`, and the 20 extra "replay again" rounds also passed. The whole run took about 2.8 h of machine time and the sandbox was reset 3 times along the way; `run.py 200 auto` resumed from "the last fully verified round + 1", so rounds 1–200 are continuous with no gaps. Per-round logs: `scripts/powercut/work/logs/NNN-{write,verify}.log`.
+**Result (Linux/TCG, 2 cores)**: 200/200 rounds passed, zero failures; every round replayed the journal and scanned with `fsck`, and the 20 extra "replay again" rounds also passed. The whole run took about 2.8 h of machine time; rounds 1–200 are continuous, with no gaps.
 
 **One observed phenomenon (now part of the criteria)**: when the crash happens mid-write, the file length runs ahead of the data —
 `write_file_at` first `truncate`s the length to the end of this call, then writes data by transaction;
@@ -151,7 +151,7 @@ whether the device truly persisted after `fsync` returned cannot be measured her
 neither is wired into the scripts yet and both are registered as debt. So this tier's conclusion boundary is "the guest + block-device stack is not corrupted when interrupted at any moment",
 not "`fsync` semantics still hold when hardware lies".
 
-**Another one already finished**: `scripts/crash-200.sh` (process `kill -9`) **passed 200/200** on Linux/release on 2026-12-09; the transaction granularity in its criteria is computed on the fly as `journal_frames − 16` (240 blocks = 960 KiB on a 64 MiB volume), no longer the old "multiple of 512 KiB" wording that mistook an upper-bound constant for the granularity.
+**`scripts/crash-200.sh`** (process `kill -9`): 200/200 passed, Linux/release, 2026-12-09. Its criterion takes the transaction size from `journal_frames − 16` at runtime (240 blocks = 960 KiB on a 64 MiB volume).
 
 ## 6. Tamper matrix
 

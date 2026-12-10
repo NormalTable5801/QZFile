@@ -3,7 +3,7 @@
 
 //! 设备层 + 运行时加固。
 //!
-//! 这里现在只放 H3：**不让别人把我们的内存 dump 走**。口令窗口、挂载后端都调用它。
+//! 这里只放 H3：**不让其他进程把本进程的内存 dump 走**。口令窗口、挂载后端都调用它。
 //!
 //! - Linux：`prctl(PR_SET_DUMPABLE, 0)`：之后 `/proc/<pid>/mem`、`gcore`、
 //!   `ptrace` 都被内核挡掉，core dump 也不再落盘。
@@ -173,7 +173,7 @@ pub mod harden {
         //
         // `PROTECTED_DACL_SECURITY_INFORMATION` 不能省：只传 `DACL_SECURITY_INFORMATION`
         // 时 SDDL 里的 `P`（protected）被丢掉：`SetSecurityInfo` 只接管 ACL 本体，
-        // 保护位得单独要求。少了它，回读出来的 SDDL 是 `D:(A;;…)`，我们等于
+        // 保护位得单独要求。少了它，回读出来的 SDDL 是 `D:(A;;…)`：等于
         // "按自己写的 DACL 设了，但允许以后被继承覆盖"。
         #[allow(unsafe_code)]
         let rc = unsafe {

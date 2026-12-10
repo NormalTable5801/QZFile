@@ -5,14 +5,13 @@
 //!
 //! 对应 `docs/QZSFS-DESIGN.md` §M0 "Capacity and sparseness" 的第二条。
 //! 这两条用例**不带任何环境变量开关**：跑完是秒级，必须默认执行。
-//! 注释和文档都证明过自己靠不住，只有跑起来才算数。
 //!
 //! 三件事按顺序说清楚：
 //!
 //! 1. **先探针，再建卷**。宿主不保留空洞时（hpvs_fs、部分 SMB、exFAT），
 //!    建一个 8 GiB 卷会真的写进去 8.20 GiB。探针不通就根本不建。
 //! 2. **判据是实测**（`ImageReport::effective_sparse`），不是
-//!    "我们调了 `mark_sparse` 且它没报错"。Linux 上 `mark_sparse` 什么都不做，
+//!    "调了 `mark_sparse` 且它没报错"。Linux 上 `mark_sparse` 什么都不做，
 //!    它返回 `Applied` 只代表"这平台不需要动作"，不代表洞留住了。
 //! 3. **Windows 上不探针**。NTFS 的默认行为就是"加长即全分配"，
 //!    探针在 Windows 上恒为 false，会把这条验收变成永远跳过。那边只有建完之后

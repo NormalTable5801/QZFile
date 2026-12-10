@@ -25,7 +25,7 @@ of data goes down in a single transaction.
 Dependencies: `winfsp 0.13` (GPL-3.0, see §6) + `winfsp-sys 0.12` (only for the
 `FILE_ACCESS_RIGHTS` / `FILE_FLAGS_AND_ATTRIBUTES` newtypes).
 The build script calls `winfsp_link_delayload()`, so **WinFsp is not required at compile time and the DLL is resolved at runtime**;
-machines with WinFsp installed usually have `bin` on PATH already; if not, run `set PATH=%PATH%;D:\Program Files (x86)\WinFsp\bin` manually.
+machines with WinFsp installed usually have `bin` on PATH already; if not, run `set PATH=%PATH%;C:\Program Files (x86)\WinFsp\bin` manually.
 
 ---
 
@@ -109,11 +109,11 @@ Exit codes worth knowing: **2** means the backend was terminated by a signal or 
 panel shows the same number), and **0xC06D007E** means `winfsp-x64.dll` was not found — the process dies
 before a line of Rust output.
 
-Prerequisite: WinFsp 2.x installed. The paths below assume its default location, `D:\Program Files (x86)\WinFsp`; the MSI also accepts `C:`, and `WINFSP_ROOT` is what the commands read.
+Prerequisite: WinFsp 2.x installed. The paths below assume the MSI default, `C:\Program Files (x86)\WinFsp`; `WINFSP_ROOT` is what the commands read.
 
 ```powershell
 # 1. let winfsp-sys find headers and libraries
-$env:WINFSP_ROOT = 'D:\Program Files (x86)\WinFsp'
+$env:WINFSP_ROOT = 'C:\Program Files (x86)\WinFsp'
 
 # 2. build (debug is enough; release is just faster)
 cargo build -p qzsfs-winfsp
@@ -154,12 +154,12 @@ GUI one last time before handing it to a human**; the size of `qzsfs-gui.exe` te
 
 ## 5. Acceptance checklist (L3)
 
-Per the rules in `QA.md`, **a skip is not a pass**. The automated part is in
+**A skip is not a pass.** The automated part is in
 `crates/qzsfs-winfsp/tests/mount_smoke.rs` (`#[ignore]`, triggered manually):
 
 ```text
-set WINFSP_ROOT=D:\Program Files (x86)\WinFsp
-set PATH=%PATH%;D:\Program Files (x86)\WinFsp\bin
+set WINFSP_ROOT=C:\Program Files (x86)\WinFsp
+set PATH=%PATH%;C:\Program Files (x86)\WinFsp\bin
 cargo test --release -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 ```
 
@@ -189,8 +189,8 @@ Use a volume of **≥512 MiB** (the walkthrough below uses 1 GiB) and release bi
 Terminal 1 (the mount, held open; press `Ctrl-C` at the end — it finishes via the `unmount` path before exiting):
 
 ```powershell
-$env:WINFSP_ROOT = "D:\Program Files (x86)\WinFsp"
-$env:PATH += ";D:\Program Files (x86)\WinFsp\bin"   # optional: the backend finds it via the registry; this is just insurance
+$env:WINFSP_ROOT = "C:\Program Files (x86)\WinFsp"
+$env:PATH += ";C:\Program Files (x86)\WinFsp\bin"   # optional: the backend finds it via the registry; this is just insurance
 cargo build --release -p qzsfs-cli -p qzsfs-winfsp
 
 New-Item -ItemType Directory -Force D:\qzsfs-demo | Out-Null

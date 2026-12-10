@@ -134,7 +134,7 @@ pub(crate) struct Image {
     pub(crate) data_start: u64,
     /// 打开文件时拿到的稀疏语义；随 `ImageReport` 交回调用方。
     pub(crate) sparse: Sparse,
-    /// 稀疏**是否真的生效**（实测，不是"我们调用了"）。
+    /// 稀疏**是否真的生效**（实测，不是"调用过"）。
     ///
     /// `Sparse::Applied` 只说明平台调用没报错：Linux 上根本不调用任何东西
     /// （`ftruncate` 理应有洞），Windows 上只是置了个标志位。真正留没留住洞，

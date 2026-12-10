@@ -19,7 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # G2b：控制通道在 Windows 上走命名管道。interprocess 把 LocalSocketStream 在
-# Windows 映射成 `\\.\pipe\...`、在 Unix 映射成 Unix domain socket——我们**只用
+# Windows 映射成 `\\.\pipe\...`、在 Unix 映射成 Unix domain socket，这里**只用
 # Windows 那一侧**（Unix 继续用 std 的 UnixStream，已验证的路径一行不改）。
 # 它只做本机 IPC，不带任何网络能力（GUI 的"不联网"红线不受影响）。
 [target.'cfg(windows)'.dependencies]

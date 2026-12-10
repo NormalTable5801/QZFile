@@ -141,10 +141,9 @@ mod imp {
 
     /// 只解析开关，**未知的 `-` / `--` 一律拒绝**。
     ///
-    /// 这条不是洁癖：`--passphrase-file` 曾经没被识别，落进位置参数，
-    /// 后端拿"文件路径"当口令去开卷，报出来是 `STATUS_ACCESS_DENIED`：
-    /// 看着像权限问题，其实是口令错了。宁可在这里报错，
-    /// 也不要把命令行拼错翻译成认证失败。
+    /// 一个拼错的开关落进位置参数，会被后端当成口令去开卷，报出来是
+    /// `STATUS_ACCESS_DENIED`：看着像权限问题，其实是口令错了。
+    /// 宁可在这里报错，也不要把命令行拼错翻译成认证失败。
     fn parse_args(argv: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
         let mut args = Args::default();
         let mut it = argv.into_iter();
@@ -557,7 +556,7 @@ mod imp {
             assert_eq!(a.positional, argv(&["v.qzs", "Q:"]));
         }
 
-        /// 拼错的开关必须报错，不能被当成第三个位置参数（否则又是"口令错"冒充"权限错"）。
+        /// 拼错的开关必须报错，不能被当成第三个位置参数。
         #[test]
         fn unknown_flag_is_refused_instead_of_becoming_the_passphrase() {
             let e = parse_args(argv(&["v.qzs", "Q:", "--passwrod-file", "p.txt"]))

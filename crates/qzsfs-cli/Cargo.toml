@@ -37,8 +37,7 @@ qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
 # `doctor` 报 H3 的**平台能力**（applied / mitigated / unsupported），不是猜的。
 qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
 serde_json.workspace = true
-# F14：默认挂载点里的 6 位卷指纹。哈希对象只有卷的绝对路径，
-# 不含时间/时区/地点/桌面环境（docs/CROSS-PLATFORM-REMEDIATION.md §2 F14）。
+# F14：默认挂载点里的 6 位卷指纹（blake3(卷绝对路径) 前 6 位）。
 blake3.workspace = true
 
 # F14：父进程要忽略 Ctrl-C，把收尾唯一地交给后端。
