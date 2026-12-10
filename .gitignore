@@ -7,7 +7,7 @@
 *.pdb
 *.ilk
 
-# 本机运行时状态（QZSFS §5.4 回滚记录、§6.5 会话目录），绝不入库
+# 本机运行时状态（QZSFS §5.4 回滚记录、§6.5 会话目录）
 .qzsfs/
 qzsfs-state/
 *.sock
@@ -26,5 +26,6 @@ qzsfs-state/
 .vscode/
 *.log
 
-# agent 工作目录：给 agent 读的指令、上下文与草稿，不属于项目内容。
+# agent 工作相关
 /agent_read/
+AGENTS.md
