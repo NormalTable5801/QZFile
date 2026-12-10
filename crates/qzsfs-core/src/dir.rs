@@ -42,7 +42,7 @@ pub(crate) fn parse_dir_block(
 ) -> Result<(u32, Vec<DirEntry>), MountError> {
     if plain[0] != 0 {
         return Err(MountError::Format(
-            "目录块 level 非 0（多级目录 B+tree 尚未实现）",
+            "directory block level is not 0 (multi-level directory B+tree is not implemented)",
         ));
     }
     let count = u32::from_le_bytes([plain[4], plain[5], plain[6], plain[7]]);
@@ -53,13 +53,17 @@ pub(crate) fn parse_dir_block(
     let generation = u32::from_le_bytes([plain[20], plain[21], plain[22], plain[23]]);
 
     if parent != expect_parent {
-        return Err(MountError::Format("目录块 parent_inode 与请求不一致"));
+        return Err(MountError::Format(
+            "directory block parent_inode does not match the request",
+        ));
     }
     if used < 24 || used as usize > BLOCK_SIZE as usize {
-        return Err(MountError::Format("目录块 used 越界"));
+        return Err(MountError::Format("directory block used out of range"));
     }
     if u64::from(count) > (used as u64 - 24) / ENTRY_HEADER as u64 {
-        return Err(MountError::Format("目录块 count 与 used 不自洽"));
+        return Err(MountError::Format(
+            "directory block count disagrees with used",
+        ));
     }
 
     let aad = dir_aad(parent, generation);
@@ -67,7 +71,7 @@ pub(crate) fn parse_dir_block(
     let mut cursor = 24usize;
     for _ in 0..count {
         if cursor + ENTRY_HEADER > used as usize {
-            return Err(MountError::Format("目录项越界"));
+            return Err(MountError::Format("directory entry out of range"));
         }
         let mut key = [0u8; 16];
         key.copy_from_slice(&plain[cursor..cursor + 16]);
@@ -83,13 +87,13 @@ pub(crate) fn parse_dir_block(
         ]);
         let name_len = plain[cursor + 24] as usize;
         if name_len == 0 || name_len > 255 {
-            return Err(MountError::Format("目录项 name_len 越界"));
+            return Err(MountError::Format("directory entry name_len out of range"));
         }
         let ct_len = name_len.max(16) + 16;
         let padded = ct_len.div_ceil(16) * 16;
         let start = cursor + ENTRY_HEADER;
         if start + padded > used as usize {
-            return Err(MountError::Format("目录项名字越界"));
+            return Err(MountError::Format("directory entry name out of range"));
         }
         let name = open_name(k_name, &aad, &plain[start..start + ct_len], name_len)?;
         out.push(DirEntry { key, inode, name });

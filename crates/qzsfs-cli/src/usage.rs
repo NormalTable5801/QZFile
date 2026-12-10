@@ -6,41 +6,41 @@
 
 pub(crate) fn print() {
     println!(
-        "用法：
-  qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件 | --passphrase-fd N]
-      建空卷；--size 64M–16T（1024 进制、4 KiB 对齐），已存在要 --force
-  qzsfs passwd <镜像> [--passphrase-file 旧] [--new-passphrase-file 新]
-      改密：只换命中的那个槽，卷内数据不重新加密（同一把 DEK）
-      也可两段都走一个 fd：--passphrase-fd 3 --new-passphrase-fd 3
-      （同一 fd 上按先旧帧、后新帧的顺序读，GUI 的 helper 就是这么写的）
-  qzsfs destroy <镜像> --yes [--passphrase-file 文件]
-      清空全部密钥槽，数据不可恢复
-  qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件]
-      前台挂载（转交 qzsfs-fuse / qzsfs-winfsp）；不写挂载点就挂到临时目录
-      Ctrl-C 由后端收尾（等同 unmount），父进程只等它退出
-  qzsfs unmount <挂载点>
+        "Usage:
+  qzsfs create <image> [--size 8G] [--label NAME] [--force] [--passphrase-file FILE | --passphrase-fd N]
+      Create an empty volume; --size 64M-16T (base 1024, 4 KiB aligned); add --force if it exists
+  qzsfs passwd <image> [--passphrase-file OLD] [--new-passphrase-file NEW]
+      Change the passphrase: only the matching slot changes, volume data is not re-encrypted (same DEK)
+      Both frames can share one fd: --passphrase-fd 3 --new-passphrase-fd 3
+      (old frame first, then new frame, on the same fd; the GUI helper works this way)
+  qzsfs destroy <image> --yes [--passphrase-file FILE]
+      Zero every key slot; the data cannot be recovered
+  qzsfs mount <image> [mount-point] [--rw] [--passphrase-file FILE]
+      Foreground mount (hands off to qzsfs-fuse / qzsfs-winfsp); without a mount point it uses a temp directory
+      Ctrl-C is cleaned up by the backend (same as unmount); the parent only waits for it to exit
+  qzsfs unmount <mount-point>
   qzsfs status
-      报内核里挂着的 QZSFS 卷（无控制通道，只报挂载点/源/读写）
-  qzsfs doctor <镜像> [--passphrase-file 文件]
-      只读体检：明文头 / 布局 / 槽 / journal / fsck，有阻断项退出码 6
-  qzsfs bench [--size 256M] [--file 32M] [--ops 200] [--dir 目录]
-      在自己的临时卷上跑三组基准（跑完删卷，不碰你的数据）
-  qzsfs info <镜像> [--passphrase-file 文件]
-  qzsfs ls   <镜像> [路径] [-l] [--passphrase-file 文件]
-  qzsfs cat  <镜像> <路径> [--passphrase-file 文件]
-  qzsfs stat <镜像> <路径> [--passphrase-file 文件]
-  qzsfs recover <镜像> [--passphrase-file 文件]  重放 journal（脏卷先跑这个）
-  qzsfs fsck <镜像> [--passphrase-file 文件]     只读扫描，有问题退出码 6
-  qzsfs put  <镜像> <卷内路径> <本地文件> [--passphrase-file 文件]   建新文件（不覆盖）
-  qzsfs mkdir    <镜像> <路径> [--passphrase-file 文件]
-  qzsfs rm       <镜像> <路径> [--passphrase-file 文件]             删文件
-  qzsfs rmdir    <镜像> <路径> [--passphrase-file 文件]             删空目录
-  qzsfs mv       <镜像> <源> <目标> [--passphrase-file 文件]         改名/移动文件
-  qzsfs truncate <镜像> <路径> <字节数> [--passphrase-file 文件]
+      List QZSFS volumes mounted in the kernel (no control channel; mount point / source / rw only)
+  qzsfs doctor <image> [--passphrase-file FILE]
+      Read-only health check: plain header / layout / slots / journal / fsck; exit code 6 on blockers
+  qzsfs bench [--size 256M] [--file 32M] [--ops 200] [--dir DIR]
+      Run three benchmark groups on its own temporary volume (deleted afterwards; your data is untouched)
+  qzsfs info <image> [--passphrase-file FILE]
+  qzsfs ls   <image> [path] [-l] [--passphrase-file FILE]
+  qzsfs cat  <image> <path> [--passphrase-file FILE]
+  qzsfs stat <image> <path> [--passphrase-file FILE]
+  qzsfs recover <image> [--passphrase-file FILE]  replay the journal (run this on a dirty volume first)
+  qzsfs fsck <image> [--passphrase-file FILE]     read-only scan; exit code 6 if problems are found
+  qzsfs put  <image> <path-in-volume> <local-file> [--passphrase-file FILE]   create a new file (never overwrites)
+  qzsfs mkdir    <image> <path> [--passphrase-file FILE]
+  qzsfs rm       <image> <path> [--passphrase-file FILE]             delete a file
+  qzsfs rmdir    <image> <path> [--passphrase-file FILE]             delete an empty directory
+  qzsfs mv       <image> <from> <to> [--passphrase-file FILE]        rename / move a file
+  qzsfs truncate <image> <path> <bytes> [--passphrase-file FILE]
   qzsfs version | help
 
-口令也可以放环境变量 QZSFS_PASSPHRASE（不设口令参数，免得进 ps 与历史）。
+The passphrase can also come from QZSFS_PASSPHRASE (no --passphrase argument, so it stays out of ps and shell history).
 
-未实现、会明确拒绝（不假装）：rekey / lease break / fsck -y / cancel"
+Not implemented, refused explicitly: rekey / lease break / fsck -y / cancel"
     );
 }

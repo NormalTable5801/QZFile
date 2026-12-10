@@ -74,7 +74,7 @@ fn any_single_byte_change_fails_authentication() {
     assert!(
         matches!(
             Frame::decode(&bad, &k),
-            Err(JournalError::Format("帧尾补齐非 0"))
+            Err(JournalError::Format("frame trailing padding is non-zero"))
         ),
         "pad 被改之后应报结构错"
     );
@@ -107,21 +107,23 @@ fn type_and_length_must_agree() {
     let bytes = f.encode(&k);
     assert_eq!(
         Frame::decode(&bytes, &k),
-        Err(JournalError::Format("commit 的 len 必须是 0"))
+        Err(JournalError::Format("commit len must be 0"))
     );
 
     let mut f = Frame::data(4, 10, [0u8; 12], &[9u8; PAYLOAD_LEN]);
     f.len = 100;
     assert_eq!(
         Frame::decode(&f.encode(&k), &k),
-        Err(JournalError::Format("data 的 len 必须是 4124"))
+        Err(JournalError::Format("data len must be 4124"))
     );
 
     let mut f = Frame::desc(5, &[1, 2]).unwrap();
     f.len = 9;
     assert_eq!(
         Frame::decode(&f.encode(&k), &k),
-        Err(JournalError::Format("desc 的 len 不是 8 的倍数或越界"))
+        Err(JournalError::Format(
+            "desc len is not a multiple of 8, or out of range"
+        ))
     );
 }
 

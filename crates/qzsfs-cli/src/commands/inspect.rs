@@ -25,7 +25,7 @@ pub(crate) fn ls_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn cat_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let Some(path) = a.positional.first() else {
-        eprintln!("qzsfs cat 需要路径");
+        eprintln!("qzsfs cat needs a path");
         return Err(1);
     };
     cat(&a.image, pass::require_pass(a.pass)?, path)
@@ -35,7 +35,7 @@ pub(crate) fn cat_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn stat_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let Some(path) = a.positional.first() else {
-        eprintln!("qzsfs stat 需要路径");
+        eprintln!("qzsfs stat needs a path");
         return Err(1);
     };
     stat(&a.image, pass::require_pass(a.pass)?, path)
@@ -46,7 +46,7 @@ fn ls(image: &Path, pass: Vec<u8>, path: &str, long: bool) -> Result<(), u8> {
     let ino = vol.resolve(path).map_err(crate::exit_of)?;
     let node = vol.read_inode(ino).map_err(crate::exit_of)?;
     if !node.is_dir() {
-        eprintln!("{path} 不是目录");
+        eprintln!("{path} is not a directory");
         return Err(1);
     }
     for e in vol.read_dir(ino).map_err(crate::exit_of)? {
@@ -80,7 +80,7 @@ fn cat(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
     let data = vol.read_file(ino).map_err(crate::exit_of)?;
     let mut out = std::io::stdout().lock();
     out.write_all(&data).map_err(|e| {
-        eprintln!("写标准输出失败：{e}");
+        eprintln!("writing to stdout failed: {e}");
         2
     })?;
     out.flush().ok();

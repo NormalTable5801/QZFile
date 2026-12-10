@@ -65,7 +65,7 @@ impl Key {
 
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Key(<已隐藏>)")
+        f.write_str("Key(<redacted>)")
     }
 }
 
@@ -230,6 +230,6 @@ mod tests {
     #[test]
     fn debug_does_not_leak_bytes() {
         let shown = format!("{FILE_KEY:?}");
-        assert_eq!(shown, "Key(<已隐藏>)");
+        assert_eq!(shown, "Key(<redacted>)");
     }
 }

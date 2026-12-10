@@ -32,15 +32,21 @@ pub enum FrameError {
 impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Eof => write!(f, "管道在对端写入前就关了（用户取消或 helper 异常退出）"),
+            Self::Eof => write!(
+                f,
+                "the pipe closed before the peer wrote anything (user cancelled, or the helper died)"
+            ),
             Self::TooLong(n) => write!(
                 f,
-                "口令帧长度 {n} B 超过上限 {MAX_PASSPHRASE_LEN} B：对端可能不是 qzsfs-unlock"
+                "passphrase frame is {n} B, over the {MAX_PASSPHRASE_LEN} B limit: the peer is probably not qzsfs-unlock"
             ),
             Self::Truncated { want, got } => {
-                write!(f, "口令帧被截断：应有 {want} B，只读到 {got} B")
+                write!(
+                    f,
+                    "passphrase frame truncated: expected {want} B, read {got} B"
+                )
             }
-            Self::Io(e) => write!(f, "读管道失败：{e}"),
+            Self::Io(e) => write!(f, "reading the pipe failed: {e}"),
         }
     }
 }

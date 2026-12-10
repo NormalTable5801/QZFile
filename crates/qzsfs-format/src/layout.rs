@@ -70,10 +70,10 @@ pub enum LayoutError {
 impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooSmall => write!(f, "容量小于 64 MiB"),
-            Self::TooLarge => write!(f, "容量大于 16 TiB（2^32 块）"),
-            Self::NotAligned => write!(f, "容量必须按 4096 字节对齐"),
-            Self::Overflow => write!(f, "布局算术溢出"),
+            Self::TooSmall => write!(f, "capacity is below 64 MiB"),
+            Self::TooLarge => write!(f, "capacity exceeds 16 TiB (2^32 blocks)"),
+            Self::NotAligned => write!(f, "capacity must be 4096-byte aligned"),
+            Self::Overflow => write!(f, "layout arithmetic overflowed"),
         }
     }
 }

@@ -80,7 +80,10 @@ fn inspect_reports_golden_without_any_key() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(text.contains("匿名投递：无法验证来源"), "{text}");
+    assert!(
+        text.contains("anonymous delivery: origin cannot be verified"),
+        "{text}"
+    );
     assert!(text.contains("192 B"), "{text}");
 
     let json = qzsbox()

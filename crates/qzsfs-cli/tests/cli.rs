@@ -69,9 +69,9 @@ fn info_without_passphrase_reads_header_only() {
     let (code, out, _) = fx.run(&["info", fx.image.to_str().unwrap()]);
     assert_eq!(code, 0);
     let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("标称容量       16384 块"));
-    assert!(out.contains("密钥槽         已用 1 / 8"));
-    assert!(!out.contains("卷标"), "不给口令不该显示体里的字段");
+    assert!(out.contains("nominal        16384 blocks"));
+    assert!(out.contains("key slots      used 1 / 8"));
+    assert!(!out.contains("\nlabel"), "不给口令不该显示体里的字段");
 }
 
 #[test]
@@ -88,8 +88,8 @@ fn info_with_passphrase_shows_body() {
     );
     assert_eq!(code, 0);
     let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("卷标           qzsfs-empty-8gib"));
-    assert!(out.contains("超级块 seq     1"));
+    assert!(out.contains("label          qzsfs-empty-8gib"));
+    assert!(out.contains("superblock seq 1"));
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn wrong_passphrase_exits_five() {
         Some("not-the-password"),
     );
     assert_eq!(code, 5, "stderr: {err}");
-    assert!(err.contains("解锁失败"));
+    assert!(err.contains("unlock failed"));
 }
 
 #[test]
@@ -169,8 +169,8 @@ fn fsck_on_fresh_volume_exits_zero() {
     let (code, out, err) = fx.run_env(&["fsck", fx.image.to_str().unwrap()], Some("qzsfs-test"));
     assert_eq!(code, 0, "stderr: {err}");
     let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("干净：0 项问题"));
-    assert!(out.contains("inode 3 个（目录 1 / 文件 2 / 符号链接 0）"));
+    assert!(out.contains("clean: 0 problems"));
+    assert!(out.contains("inodes 3 (dirs 1 / files 2 / symlinks 0)"));
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn fsck_requires_passphrase() {
     let fx = Fixture::new("fsck-nopass");
     let (code, _, err) = fx.run(&["fsck", fx.image.to_str().unwrap()]);
     assert_eq!(code, 1);
-    assert!(err.contains("要解锁"));
+    assert!(err.contains("needs the passphrase"));
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn mkdir_put_mv_rm_rmdir_and_fsck_stay_clean() {
 
     let (code, out, err) = fx.run_env(&["fsck", img], env);
     assert_eq!(code, 0, "fsck 应零问题：{err}");
-    assert!(String::from_utf8_lossy(&out).contains("问题"));
+    assert!(String::from_utf8_lossy(&out).contains("problems"));
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn create_builds_a_volume_that_fsck_accepts() {
     ]);
     assert_eq!(code, 0, "建卷失败：{err}");
     assert!(
-        String::from_utf8_lossy(&out).contains("已建卷"),
+        String::from_utf8_lossy(&out).contains("image created"),
         "缺少建卷摘要：{out:?}"
     );
 
@@ -377,7 +377,7 @@ fn create_builds_a_volume_that_fsck_accepts() {
 
     let (code, _, err) = run_bin(&["create", i, "--passphrase-file", p]);
     assert_eq!(code, 7, "{err}");
-    assert!(err.contains("目标已存在"), "{err}");
+    assert!(err.contains("target exists"), "{err}");
 
     // --force 才覆盖
     let (code, _, err) = run_bin(&[
@@ -437,12 +437,12 @@ fn doctor_reports_healthy_and_refuses_garbage() {
     let (code, out, err) = fx.run_env(&["doctor", img, "--passphrase-file", pf], None);
     assert_eq!(code, 0, "健康卷不该有阻断：{err}");
     let out = String::from_utf8_lossy(&out);
-    assert!(out.contains("结论：健康"), "{out}");
+    assert!(out.contains("verdict: healthy"), "{out}");
     assert!(out.contains("fsck"), "{out}");
 
     let (code, out, _) = fx.run(&["doctor", img]);
     assert_eq!(code, 0);
-    assert!(String::from_utf8_lossy(&out).contains("跳过：需要口令"));
+    assert!(String::from_utf8_lossy(&out).contains("skipped: passphrase required"));
 
     let junk = fx.dir.join("junk.bin");
     std::fs::write(&junk, vec![0u8; 8192]).unwrap();
@@ -511,10 +511,7 @@ fn status_never_lies_about_mounts() {
     let (code, out, err) = run_bin(&["status"]);
     assert_eq!(code, 0, "{err}");
     let out = String::from_utf8_lossy(&out);
-    assert!(
-        out.contains("没有挂载中") || out.contains("挂载中"),
-        "{out}"
-    );
+    assert!(out.contains("no QZSFS volume is mounted"), "{out}");
 }
 
 // ── porcelain：给 GUI / 脚本的机器可读面 ────────────────────────────────

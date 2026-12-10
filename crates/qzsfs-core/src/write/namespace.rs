@@ -11,11 +11,11 @@ impl Volume {
         self.require_rw()?;
         let bytes = name.as_bytes();
         if bytes.is_empty() || bytes.len() > 255 {
-            return Err(MountError::Format("名字长度不合法"));
+            return Err(MountError::Format("invalid name length"));
         }
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
-            return Err(MountError::Format("父路径不是目录"));
+            return Err(MountError::Format("parent path is not a directory"));
         }
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
@@ -78,14 +78,14 @@ impl Volume {
         self.require_rw()?;
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
-            return Err(MountError::Format("父路径不是目录"));
+            return Err(MountError::Format("parent path is not a directory"));
         }
         let ino = self
             .lookup(parent, name.as_bytes())?
             .ok_or(MountError::NotFound)?;
         let node = self.read_inode(ino)?;
         if node.is_dir() {
-            return Err(MountError::Format("是目录，用 rmdir"));
+            return Err(MountError::Format("is a directory; use rmdir"));
         }
         let generation = self.dir_gen(parent, &pnode)?;
         let mut pending = Vec::new();
@@ -117,14 +117,14 @@ impl Volume {
         self.require_rw()?;
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
-            return Err(MountError::Format("父路径不是目录"));
+            return Err(MountError::Format("parent path is not a directory"));
         }
         let ino = self
             .lookup(parent, name.as_bytes())?
             .ok_or(MountError::NotFound)?;
         let child = self.read_inode(ino)?;
         if !child.is_dir() {
-            return Err(MountError::Format("不是目录"));
+            return Err(MountError::Format("not a directory"));
         }
         let entries = self.read_dir(ino)?;
         let real: Vec<_> = entries
@@ -169,13 +169,13 @@ impl Volume {
                 .into_iter()
                 .find(|e| e.name == b"..")
                 .map(|e| e.inode)
-                .ok_or(MountError::Format("目录缺少 .. 项"))?;
+                .ok_or(MountError::Format("directory is missing the `..` entry"))?;
             if parent == at {
                 return Ok(false);
             }
             at = parent;
         }
-        Err(MountError::Format("目录 .. 链成环"))
+        Err(MountError::Format("the `..` chain forms a cycle"))
     }
 
     /// 改名 / 移动（同卷；文件与目录）。目标已存在 → 退出码 7。
@@ -194,14 +194,14 @@ impl Volume {
             .ok_or(MountError::NotFound)?;
         let node = self.read_inode(ino)?;
         if new_name.is_empty() || new_name.len() > 255 {
-            return Err(MountError::Format("名字长度不合法"));
+            return Err(MountError::Format("invalid name length"));
         }
         if parent == new_parent && name == new_name {
             return Ok(());
         }
         let qnode = self.read_inode(new_parent)?;
         if !qnode.is_dir() {
-            return Err(MountError::Format("目标父路径不是目录"));
+            return Err(MountError::Format("target parent path is not a directory"));
         }
         if self.lookup(new_parent, new_name.as_bytes())?.is_some() {
             return Err(MountError::Exists);
@@ -217,7 +217,9 @@ impl Volume {
                 self.apply_dir(parent, &pnode, gen_a, rows, &mut pending, &mut pages)?;
             } else {
                 if self.is_under(ino, new_parent)? {
-                    return Err(MountError::Format("不能把目录移到它自己的子树里"));
+                    return Err(MountError::Format(
+                        "cannot move a directory into its own subtree",
+                    ));
                 }
                 let gen_b = self.dir_gen(new_parent, &qnode)?;
                 let mut pnm = pnode.clone();

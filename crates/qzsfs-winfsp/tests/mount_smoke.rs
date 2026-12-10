@@ -6,8 +6,8 @@
 //! 跑法：
 //!
 //! ```text
-//! set WINFSP_ROOT=D:\Program Files (x86)\WinFsp
-//! set PATH=%PATH%;D:\Program Files (x86)\WinFsp\bin
+//! set WINFSP_ROOT=C:\Program Files (x86)\WinFsp
+//! set PATH=%PATH%;C:\Program Files (x86)\WinFsp\bin
 //! cargo test -p qzsfs-winfsp --test mount_smoke -- --ignored --nocapture
 //! ```
 //!

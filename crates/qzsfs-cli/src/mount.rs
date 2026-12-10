@@ -11,7 +11,7 @@
 //! 和内核/系统那半边（Linux 的 `/proc/self/mountinfo`；Windows 没有挂载表，
 //! 盘符是否还在由会话的 `mounted` 表达）。队列深度、缓存命中这类一概不编。
 //!
-//! **挂载点由产品负责**（F14，`docs/CROSS-PLATFORM-REMEDIATION.md` §2）。原来第二个位置参数
+//! **挂载点由产品负责**（F14）。原来第二个位置参数
 //! 是必填、且路径原样转发，于是"Linux 挂载点必须是已存在的空目录"这条内核约束
 //! 落在使用者头上；`/mnt/d` 那次事故就是被它绊住的（`No such file or directory`
 //! 被当成 `/dev/fuse` 缺失）。现在的规则：
@@ -112,13 +112,13 @@ fn reject_duplicate(image: &Path) -> Result<(), u8> {
     for s in qzsfs_control::list_sessions(&dir) {
         if canonical(Path::new(&s.image)) == me {
             eprintln!(
-                "{} 已经挂在 {}（会话 {}）",
+                "{} is already mounted at {} (session {})",
                 image.display(),
                 s.mountpoint,
                 s.session
             );
             eprintln!(
-                "  同一个卷不许挂两次：两份写回缓存会互相覆盖。先 `qzsfs unmount {}`",
+                "  the same volume must not be mounted twice: two write-back caches would overwrite each other. Run `qzsfs unmount {}` first",
                 s.mountpoint
             );
             return Err(7);
@@ -126,8 +126,11 @@ fn reject_duplicate(image: &Path) -> Result<(), u8> {
     }
     for (mnt, src, _) in qzsfs_control::kernel_mounts() {
         if canonical(Path::new(&src)) == me {
-            eprintln!("{} 已经挂在 {mnt}（内核挂载表里看得见）", image.display());
-            eprintln!("  先 `qzsfs unmount {mnt}`");
+            eprintln!(
+                "{} is already mounted at {mnt} (visible in the kernel mount table)",
+                image.display()
+            );
+            eprintln!("  run `qzsfs unmount {mnt}` first");
             return Err(7);
         }
     }
@@ -163,15 +166,15 @@ fn ensure_dir(dir: &Path) -> Result<bool, DirError> {
 /// `ENOENT`；原样抛给用户只会让人去查 `/dev/fuse`，这是 F14 的教训。
 #[cfg(unix)]
 fn report_dir_problem(path: &Path, err: &DirError) {
-    eprintln!("挂载点不能用：{}", path.display());
+    eprintln!("mount point unusable: {}", path.display());
     match err {
-        DirError::NotADir => eprintln!("  这个路径已经存在，但不是目录"),
+        DirError::NotADir => eprintln!("  the path exists but is not a directory"),
         DirError::Io(e) => match qzsfs_control::explain_dir_creation(e) {
             Some(why) => eprintln!("  {why}"),
-            None => eprintln!("  建不出来：{e}"),
+            None => eprintln!("  could not create it: {e}"),
         },
     }
-    eprintln!("  换一个可写的：qzsfs mount <卷> ~/mnt/<名字>，或加 sudo");
+    eprintln!("  pick a writable one: qzsfs mount <volume> ~/mnt/<name>, or use sudo");
 }
 
 /// 默认挂载点候选目录，顺序就是"越短命越好"：登录期的运行目录 → 临时目录 → 家目录。
@@ -243,7 +246,7 @@ fn prepare_dir(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, 
         },
         None => {
             let name = default_mount_name(image);
-            let mut last = String::from("没有候选目录");
+            let mut last = String::from("no candidate directory");
             let mut picked = None;
             for root in default_roots() {
                 let cand = root.join(&name);
@@ -253,7 +256,7 @@ fn prepare_dir(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, 
                         break;
                     }
                     Err(DirError::NotADir) => {
-                        last = format!("{} 存在，但不是目录", cand.display());
+                        last = format!("{} exists but is not a directory", cand.display());
                     }
                     Err(DirError::Io(e)) => {
                         let why = qzsfs_control::explain_dir_creation(&e)
@@ -265,9 +268,9 @@ fn prepare_dir(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, 
             match picked {
                 Some(x) => x,
                 None => {
-                    eprintln!("挑不出可用的默认挂载点：{last}");
+                    eprintln!("could not pick a usable default mount point: {last}");
                     eprintln!(
-                        "  指定一个：qzsfs mount {} ~/mnt/{}",
+                        "  name one explicitly: qzsfs mount {} ~/mnt/{}",
                         image.display(),
                         default_mount_name(image)
                     );
@@ -279,13 +282,13 @@ fn prepare_dir(image: &Path, requested: Option<&Path>) -> Result<PreparedMount, 
 
     if !dir_is_empty(&path) {
         eprintln!(
-            "提示：{} 不是空目录，挂上之后里面的东西会被盖住（卸载后回来）",
+            "note: {} is not empty; its contents will be hidden while mounted (they return after unmount)",
             path.display()
         );
     }
     if !writable(&path) {
-        eprintln!("挂载点不可写：{}", path.display());
-        eprintln!("  FUSE 要往这个目录上挂，目录本身必须可写");
+        eprintln!("mount point is not writable: {}", path.display());
+        eprintln!("  FUSE mounts onto this directory, so the directory itself must be writable");
         return Err(2);
     }
     Ok(PreparedMount { path, created })
@@ -300,7 +303,9 @@ fn prepare_drive(requested: Option<&Path>) -> Result<PreparedMount, u8> {
             match normalize_drive(&text) {
                 Some(drive) => {
                     if Path::new(&format!("{drive}\\")).exists() {
-                        eprintln!("{drive} 已被占用：换一个空闲盘符，或不写挂载点让产品自己挑");
+                        eprintln!(
+                            "{drive} is taken: pick a free drive letter, or omit the mount point and let QZFile choose"
+                        );
                         return Err(7);
                     }
                     PathBuf::from(drive)
@@ -366,9 +371,15 @@ fn cleanup_mountpoint(prepared: &PreparedMount) {
         return;
     }
     match std::fs::remove_dir(&prepared.path) {
-        Ok(()) => println!("  已删掉临时挂载点 {}", prepared.path.display()),
+        Ok(()) => println!(
+            "  removed the temporary mount point {}",
+            prepared.path.display()
+        ),
         Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
-        Err(e) => eprintln!("  挂载点 {} 没删掉：{e}", prepared.path.display()),
+        Err(e) => eprintln!(
+            "  could not remove mount point {}: {e}",
+            prepared.path.display()
+        ),
     }
 }
 
@@ -445,17 +456,20 @@ pub(crate) fn mount(
     }
 
     println!(
-        "挂载 {} → {}（{}）",
+        "mounted {} → {} ({})",
         image.display(),
         prepared.path.display(),
-        if rw { "读写" } else { "只读" }
+        if rw { "read-write" } else { "read-only" }
     );
-    println!("  后端 {}", bin.display());
+    println!("  backend {}", bin.display());
     if prepared.created {
-        println!("  挂载点由 qzsfs 创建，卸载后为空会删掉");
+        println!("  the mount point is created by qzsfs and removed on unmount if empty");
     }
     if control.is_some() {
-        println!("  控制通道 {}", qzsfs_control::session_dir().display());
+        println!(
+            "  control channel {}",
+            qzsfs_control::session_dir().display()
+        );
     }
 
     ignore_interrupts();
@@ -463,8 +477,8 @@ pub(crate) fn mount(
     let status = match cmd.status() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("起不来 {}：{e}", bin.display());
-            eprintln!("  先 `cargo build --workspace`，或确认它在 PATH 里");
+            eprintln!("could not start {}: {e}", bin.display());
+            eprintln!("  run `cargo build --workspace`, or make sure it is on PATH");
             cleanup_mountpoint(&prepared);
             return Err(2);
         }
@@ -474,7 +488,7 @@ pub(crate) fn mount(
         Some(0) => Ok(()),
         Some(c) if (0..=255).contains(&c) => Err(c as u8),
         _ => {
-            eprintln!("后端被信号终止");
+            eprintln!("the backend was killed by a signal");
             #[cfg(windows)]
             eprintln!(
                 "（Windows：若后端是 winfsp 的，多半是找不到 winfsp-x64.dll：\
@@ -499,7 +513,7 @@ pub(crate) fn status(json: bool) -> Result<(), u8> {
     let dir = session_dir();
     let stale = prune_stale(&dir);
     if stale > 0 && !json {
-        println!("（清掉 {stale} 个进程已退出的会话文件）");
+        println!("(removed {stale} session files of exited processes)");
     }
     let sessions = list_sessions(&dir);
     let kernel = qzsfs_control::kernel_mounts();
@@ -536,34 +550,34 @@ pub(crate) fn status(json: bool) -> Result<(), u8> {
     }
 
     if sessions.is_empty() && kernel.is_empty() {
-        println!("没有挂载中的 QZSFS 卷，也没有控制会话");
+        println!("no QZSFS volume is mounted, and there are no control sessions");
         return Ok(());
     }
     if !sessions.is_empty() {
-        println!("控制会话 {} 个（{}）：", sessions.len(), dir.display());
+        println!("{} control sessions ({}):", sessions.len(), dir.display());
         for s in &sessions {
             let mark = match fetch_stat(s, std::time::Duration::from_millis(400)) {
-                Ok(st) if st.mounted => "挂载中",
-                Ok(_) => "未挂载",
-                Err(_) => "连不上（进程可能刚退）",
+                Ok(st) if st.mounted => "mounted",
+                Ok(_) => "not mounted",
+                Err(_) => "unreachable (the process may have just exited)",
             };
             println!(
                 "  {:<18} {:<12} {}  {} → {}",
                 s.session,
                 mark,
-                if s.rw { "读写" } else { "只读" },
+                if s.rw { "read-write" } else { "read-only" },
                 s.image,
                 s.mountpoint
             );
         }
     }
     if !kernel.is_empty() {
-        println!("内核里 {} 个 fuse.qzsfs：", kernel.len());
+        println!("{} fuse.qzsfs mounts in the kernel:", kernel.len());
         for (mnt, src, rw) in &kernel {
             println!(
                 "  {:<28} {}  {}",
                 mnt,
-                if *rw { "读写" } else { "只读" },
+                if *rw { "read-write" } else { "read-only" },
                 src
             );
         }
@@ -588,7 +602,10 @@ pub(crate) fn cancel(target: Option<&str>) -> Result<(), u8> {
             .collect()
     };
     if picked.is_empty() {
-        eprintln!("没找到会话：{}", target.unwrap_or("（会话目录是空的）"));
+        eprintln!(
+            "no session found: {}",
+            target.unwrap_or("(the session directory is empty)")
+        );
         return Err(2);
     }
     let mut failed = false;
@@ -601,15 +618,15 @@ pub(crate) fn cancel(target: Option<&str>) -> Result<(), u8> {
                 loop {
                     match conn.recv_event() {
                         Ok(Some(Event::Bye { code })) => {
-                            println!("会话 {} 已收尾（退出码 {code}）", s.session);
+                            println!("session {} finished (exit code {code})", s.session);
                             break;
                         }
                         Ok(Some(Event::Error { code, msg })) => {
-                            println!("会话 {}：取消已受理（{code} {msg}）", s.session);
+                            println!("session {}: cancel accepted ({code} {msg})", s.session);
                         }
                         Ok(Some(Event::Stat { stat })) => {
                             println!(
-                                "会话 {}：cancel_requested={}",
+                                "session {}: cancel_requested={}",
                                 stat.session, stat.cancel_requested
                             );
                             break;
@@ -620,7 +637,7 @@ pub(crate) fn cancel(target: Option<&str>) -> Result<(), u8> {
                 }
             }
             Err(e) => {
-                eprintln!("会话 {} 连不上：{e}", s.session);
+                eprintln!("cannot reach session {}: {e}", s.session);
                 failed = true;
             }
         }
@@ -643,13 +660,13 @@ pub(crate) fn unmount(mountpoint: &Path) -> Result<(), u8> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
             if !qzsfs_control::is_mounted(&mnt) {
-                println!("会话 {} 已收尾，{} 已摘掉", info.session, mnt);
+                println!("session {} finished; {} is unmounted", info.session, mnt);
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         eprintln!(
-            "会话 {} 5 s 内没把 {} 摘下来，改用系统兜底",
+            "session {} did not unmount {} within 5 s; falling back to the system",
             info.session, mnt
         );
     }
@@ -666,18 +683,21 @@ fn unmount_fallback(mountpoint: &Path) -> Result<(), u8> {
     ] {
         match Command::new(prog).args(&args).status() {
             Ok(s) if s.success() => {
-                println!("已卸载 {}", mountpoint.display());
+                println!("unmounted {}", mountpoint.display());
                 return Ok(());
             }
             Ok(s) => {
-                eprintln!("  {prog} 失败：退出码 {:?}", s.code());
+                eprintln!("  {prog} failed: exit code {:?}", s.code());
             }
             Err(e) => {
-                eprintln!("  {prog} 不可用：{e}");
+                eprintln!("  {prog} unavailable: {e}");
             }
         }
     }
-    eprintln!("卸载失败：{} 可能本来就没挂载", mountpoint.display());
+    eprintln!(
+        "unmount failed: {} may not have been mounted",
+        mountpoint.display()
+    );
     Err(2)
 }
 
@@ -691,15 +711,15 @@ fn unmount_fallback(mountpoint: &Path) -> Result<(), u8> {
         .status()
     {
         Ok(s) if s.success() => {
-            println!("已断开 {drive}");
+            println!("disconnected {drive}");
             Ok(())
         }
         Ok(s) => {
-            eprintln!("net use {drive} /delete 失败：退出码 {:?}", s.code());
+            eprintln!("net use {drive} /delete failed: exit code {:?}", s.code());
             Err(2)
         }
         Err(e) => {
-            eprintln!("net 不可用：{e}");
+            eprintln!("net is unavailable: {e}");
             Err(2)
         }
     }
@@ -719,9 +739,9 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.starts_with("vault-"), "{a}");
 
-        let (stem, tail) = a.rsplit_once('-').expect("应当有分隔符");
+        let (stem, tail) = a.rsplit_once('-').expect("expected a separator");
         assert_eq!(stem, "vault");
-        assert_eq!(tail.len(), 6, "指纹是 6 个十六进制字符：{a}");
+        assert_eq!(tail.len(), 6, "the fingerprint is 6 hex characters: {a}");
         assert!(tail.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
     }
 

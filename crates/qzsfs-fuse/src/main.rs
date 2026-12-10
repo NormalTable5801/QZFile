@@ -15,7 +15,7 @@
 //! `--control-only` 只起会话不挂内核（沙箱与 CI 的协议联调用）。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
+compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
 
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
@@ -115,16 +115,21 @@ fn find_in_path(prog: &str) -> Option<PathBuf> {
 fn preflight(mountpoint: &Path) -> Result<bool, String> {
     let created = match std::fs::metadata(mountpoint) {
         Ok(m) if m.is_dir() => false,
-        Ok(_) => return Err(format!("挂载点 {} 存在，但不是目录", mountpoint.display())),
+        Ok(_) => {
+            return Err(format!(
+                "mount point {} exists but is not a directory",
+                mountpoint.display()
+            ));
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(mountpoint).map_err(|e| {
                 let why = qzsfs_control::explain_dir_creation(&e)
                     .map_or_else(|| e.to_string(), str::to_string);
-                format!("建不了挂载点 {}：{why}", mountpoint.display())
+                format!("cannot create mount point {}: {why}", mountpoint.display())
             })?;
             true
         }
-        Err(e) => return Err(format!("挂载点 {}：{e}", mountpoint.display())),
+        Err(e) => return Err(format!("mount point {}: {e}", mountpoint.display())),
     };
 
     match std::fs::OpenOptions::new()
@@ -134,19 +139,21 @@ fn preflight(mountpoint: &Path) -> Result<bool, String> {
     {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err("/dev/fuse 不存在：这个环境没有 FUSE（容器要 --device /dev/fuse）".into());
+            return Err("/dev/fuse is missing: this environment has no FUSE (in a container, pass --device /dev/fuse)".into());
         }
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             return Err(
-                "/dev/fuse 打不开（PermissionDenied）：容器要 --device /dev/fuse，并给 SYS_ADMIN"
+                "cannot open /dev/fuse (PermissionDenied): in a container, pass --device /dev/fuse and grant SYS_ADMIN"
                     .into(),
             );
         }
-        Err(e) => return Err(format!("/dev/fuse 打不开：{e}")),
+        Err(e) => return Err(format!("cannot open /dev/fuse: {e}")),
     }
 
     if find_in_path("fusermount3").is_none() && find_in_path("fusermount").is_none() && !is_root() {
-        return Err("找不到 fusermount3：装 fuse3（apt install fuse3 / pacman -S fuse3）".into());
+        return Err(
+            "fusermount3 not found: install fuse3 (apt install fuse3 / pacman -S fuse3)".into(),
+        );
     }
     Ok(created)
 }
@@ -156,23 +163,26 @@ fn preflight(mountpoint: &Path) -> Result<bool, String> {
 #[cfg(unix)]
 fn mount_error_hint(e: &std::io::Error, mountpoint: &Path) -> String {
     if !mountpoint.is_dir() {
-        return format!("挂载点 {} 不存在或不是目录", mountpoint.display());
+        return format!(
+            "mount point {} does not exist or is not a directory",
+            mountpoint.display()
+        );
     }
     match e.raw_os_error() {
         Some(libc::ENOENT) => {
-            "/dev/fuse 或 fusermount3 缺失（apt install fuse3，并确认 /dev/fuse 在）".to_string()
+            "/dev/fuse or fusermount3 is missing (apt install fuse3, and make sure /dev/fuse exists)".to_string()
         }
         Some(libc::EPERM | libc::EACCES) => {
-            "权限不足：容器没把 /dev/fuse 交给本进程，或这个挂载点不属于你".to_string()
+            "permission denied: the container did not hand /dev/fuse to this process, or the mount point is not yours".to_string()
         }
-        Some(libc::EBUSY) => "这个目录已经挂着东西，先卸掉原来那个".to_string(),
-        Some(libc::EEXIST) => "该目录已经有同名挂载，先 unmount".to_string(),
+        Some(libc::EBUSY) => "something is already mounted here; unmount it first".to_string(),
+        Some(libc::EEXIST) => "this directory already has a mount of that name; unmount it first".to_string(),
         _ => match e.kind() {
             std::io::ErrorKind::PermissionDenied => {
-                "权限不足：/dev/fuse 或挂载点不可用".to_string()
+                "permission denied: /dev/fuse or the mount point is unusable".to_string()
             }
-            std::io::ErrorKind::NotFound => "/dev/fuse 或 fusermount3 缺失".to_string(),
-            std::io::ErrorKind::AlreadyExists => "该目录已挂着东西".to_string(),
+            std::io::ErrorKind::NotFound => "/dev/fuse or fusermount3 is missing".to_string(),
+            std::io::ErrorKind::AlreadyExists => "something is already mounted here".to_string(),
             _ => format!("{e}"),
         },
     }
@@ -210,13 +220,13 @@ fn cleanup_mountpoint(path: &Path, created: bool) {
     match std::fs::remove_dir(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
-        Err(e) => eprintln!("挂载点 {} 没删掉：{e}", path.display()),
+        Err(e) => eprintln!("could not remove mount point {}: {e}", path.display()),
     }
 }
 
 #[cfg(windows)]
 fn main() {
-    eprintln!("qzsfs-fuse 需要 FUSE（Linux）；Windows 侧用 qzsfs-winfsp。");
+    eprintln!("qzsfs-fuse needs FUSE (Linux); on Windows use qzsfs-winfsp.");
     std::process::exit(2);
 }
 
@@ -270,7 +280,7 @@ impl Opts {
     fn take_pass_fd(&mut self, flag: &str) -> Result<(), ExitCode> {
         let raw = &flag["--passphrase-fd=".len()..];
         let Ok(n) = raw.parse::<i32>() else {
-            eprintln!("--passphrase-fd 要一个整数，而不是 {raw:?}");
+            eprintln!("--passphrase-fd expects an integer, not {raw:?}");
             return Err(ExitCode::from(1));
         };
         let frame = if n == 0 {
@@ -280,7 +290,7 @@ impl Opts {
             match std::fs::File::open(&path) {
                 Ok(mut f) => qzsfs_format::pass_frame::read_frame(&mut f),
                 Err(e) => {
-                    eprintln!("--passphrase-fd={n} 打不开（{path}）：{e}");
+                    eprintln!("cannot open --passphrase-fd={n} ({path}): {e}");
                     return Err(ExitCode::from(1));
                 }
             }
@@ -291,7 +301,7 @@ impl Opts {
                 Ok(())
             }
             Err(e) => {
-                eprintln!("读口令失败：{e}");
+                eprintln!("reading the passphrase failed: {e}");
                 Err(ExitCode::from(5))
             }
         }
@@ -300,7 +310,7 @@ impl Opts {
     /// `--passphrase-file 文件`：顺带吃掉后面那个值，返回下一次的下标。
     fn take_pass_file(&mut self, args: &[String], i: usize) -> Result<usize, ExitCode> {
         let Some(f) = args.get(i + 1) else {
-            eprintln!("--passphrase-file 缺值");
+            eprintln!("--passphrase-file needs a value");
             return Err(ExitCode::from(1));
         };
         match std::fs::read(f) {
@@ -312,7 +322,7 @@ impl Opts {
                 Ok(i + 2)
             }
             Err(e) => {
-                eprintln!("读口令文件失败：{e}");
+                eprintln!("reading the passphrase file failed: {e}");
                 Err(ExitCode::from(2))
             }
         }
@@ -359,7 +369,7 @@ fn parse_args(args: &[String]) -> Result<Opts, ExitCode> {
                 i + 1
             }
             other if other.starts_with("--") => {
-                eprintln!("未知参数 {other}");
+                eprintln!("unknown argument {other}");
                 return Err(ExitCode::from(1));
             }
             other => {
@@ -410,14 +420,14 @@ fn start_session(
                 );
             } else {
                 eprintln!(
-                    "控制通道：{}（会话 {}）",
+                    "control channel: {} (session {})",
                     s.shared.info.socket, s.shared.info.session
                 );
             }
             Ok(Some(s))
         }
         Err(e) => {
-            eprintln!("控制通道起不来：{e}");
+            eprintln!("control channel did not start: {e}");
             cleanup_mountpoint(mountpoint, created_mountpoint);
             Err(ExitCode::from(2))
         }
@@ -428,7 +438,7 @@ fn start_session(
 #[cfg(unix)]
 fn run_control_only(session: Option<&Session>, mountpoint: &Path) -> ExitCode {
     println!(
-        "control-only：{} 未挂载，会话 {}",
+        "control-only: {} not mounted, session {}",
         mountpoint.display(),
         session.map_or_else(|| "-".to_string(), |s| s.shared.info.session.clone())
     );
@@ -522,7 +532,9 @@ fn run() -> ExitCode {
         return ExitCode::from(1);
     };
     let Some(pass) = opts.pass.as_ref() else {
-        eprintln!("要解锁：给 --passphrase-file / --passphrase-fd=N，或设 QZSFS_PASSPHRASE");
+        eprintln!(
+            "this needs the passphrase: pass --passphrase-file / --passphrase-fd=N, or set QZSFS_PASSPHRASE"
+        );
         return ExitCode::from(1);
     };
 
@@ -540,7 +552,7 @@ fn run() -> ExitCode {
     } {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("开卷失败：{e}");
+            eprintln!("opening the volume failed: {e}");
             cleanup_mountpoint(mountpoint, created_mountpoint);
             return ExitCode::from(e.exit_code());
         }
@@ -568,7 +580,7 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("挂载失败：{e}");
+            eprintln!("mount failed: {e}");
             eprintln!("  {}", mount_error_hint(&e, mountpoint));
             cleanup_mountpoint(mountpoint, created_mountpoint);
             ExitCode::from(2)
@@ -589,7 +601,7 @@ fn preflight_or_exit(opts: &Opts, mountpoint: &Path) -> Result<bool, ExitCode> {
     match preflight(mountpoint) {
         Ok(created) => Ok(created),
         Err(msg) => {
-            eprintln!("挂载前检查没通过：{msg}");
+            eprintln!("pre-mount checks failed: {msg}");
             Err(ExitCode::from(2))
         }
     }

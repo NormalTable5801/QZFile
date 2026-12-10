@@ -31,12 +31,13 @@ impl Volume {
     pub fn change_passphrase(&mut self, new_pass: &[u8]) -> Result<(), MountError> {
         self.require_writable_slots()?;
         if new_pass.is_empty() {
-            return Err(MountError::Format("新口令不能为空"));
+            return Err(MountError::Format("new passphrase must not be empty"));
         }
 
         let params = self.current_slot_params()?;
         let mut salt = [0u8; SALT_LEN];
-        getrandom::getrandom(&mut salt).map_err(|_| MountError::Format("系统随机数不可用"))?;
+        getrandom::getrandom(&mut salt)
+            .map_err(|_| MountError::Format("system randomness is unavailable"))?;
         let slot = seal_slot(&self.dek, new_pass, &salt, params)?;
         let index = self.slot_index;
 
@@ -71,14 +72,14 @@ impl Volume {
     /// 读"命中那个槽"的 KDF 参数。改密沿用它，不悄悄降档。
     fn current_slot_params(&self) -> Result<qzsfs_crypto::SlotParams, MountError> {
         let header = PlainHeader::parse(&self.sb_raw)
-            .map_err(|_| MountError::Format("超级块明文头不合法"))?;
+            .map_err(|_| MountError::Format("superblock plain header is invalid"))?;
         let slot = header
             .slot(self.slot_index)
-            .ok_or(MountError::Format("槽下标越界"))?;
+            .ok_or(MountError::Format("slot index out of range"))?;
         let arr: &[u8; SLOT_LEN] = slot
             .try_into()
-            .map_err(|_| MountError::Format("槽长度不是 128 B"))?;
-        slot_params(arr).map_err(|_| MountError::Format("槽的 KDF 参数读不出来"))
+            .map_err(|_| MountError::Format("slot length is not 128 B"))?;
+        slot_params(arr).map_err(|_| MountError::Format("slot KDF parameters are unreadable"))
     }
 
     /// 对 A、B 两份超级块各自做一次"改头 + 重封 + 写回"。
@@ -123,7 +124,9 @@ impl Volume {
                 self.sb_raw = bytes;
                 Ok(())
             }
-            None => Err(MountError::Format("胜出的超级块没能重封，已放弃")),
+            None => Err(MountError::Format(
+                "the winning superblock could not be re-sealed; giving up",
+            )),
         }
     }
 }

@@ -19,7 +19,8 @@ pub(crate) fn bit_set(buf: &mut [u8], i: u64) {
 
 pub(crate) fn random_nonce() -> Result<[u8; 12], MountError> {
     let mut n = [0u8; 12];
-    getrandom::getrandom(&mut n).map_err(|_| MountError::Format("系统随机数不可用"))?;
+    getrandom::getrandom(&mut n)
+        .map_err(|_| MountError::Format("system randomness is unavailable"))?;
     Ok(n)
 }
 
@@ -112,7 +113,7 @@ impl Volume {
         }
         self.blk_bits
             .as_mut()
-            .ok_or(MountError::Format("块位图缺失"))
+            .ok_or(MountError::Format("block bitmap missing"))
     }
 
     pub(crate) fn ino_bits(&mut self) -> Result<&mut Vec<u8>, MountError> {
@@ -126,7 +127,7 @@ impl Volume {
         }
         self.ino_bits
             .as_mut()
-            .ok_or(MountError::Format("inode 位图缺失"))
+            .ok_or(MountError::Format("inode bitmap missing"))
     }
 
     /// 把工作副本整片重封到 `pending`。**同一页只能有一份待写**：

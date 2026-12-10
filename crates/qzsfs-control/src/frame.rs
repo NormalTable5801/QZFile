@@ -59,9 +59,9 @@ impl Conn {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 if n as u64 >= MAX_LINE {
-                    "控制通道的一行超过 64 KiB"
+                    "control-channel line exceeds 64 KiB"
                 } else {
-                    "控制通道的帧没有换行就结束了"
+                    "control-channel frame ended without a newline"
                 },
             ));
         }
@@ -131,7 +131,7 @@ impl Listener {
                 Ok(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::AddrInUse,
-                        format!("{} 已经有后端在监听", path.display()),
+                        format!("{} already has a backend listening", path.display()),
                     ));
                 }
                 Err(_) => {
@@ -192,7 +192,7 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
     }
     Err(io::Error::new(
         io::ErrorKind::UnexpectedEof,
-        "后端没有给出快照",
+        "backend did not provide a snapshot",
     ))
 }
 
@@ -276,9 +276,9 @@ impl Conn {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 if n as u64 >= MAX_LINE {
-                    "控制通道的一行超过 64 KiB"
+                    "control-channel line exceeds 64 KiB"
                 } else {
-                    "控制通道的帧没有换行就结束了"
+                    "control-channel frame ended without a newline"
                 },
             ));
         }
@@ -415,7 +415,7 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
         Ok(r) => r,
         Err(_) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            "后端没有在超时内回应",
+            "backend did not answer before the timeout",
         )),
     }
 }
@@ -433,6 +433,6 @@ fn fetch_stat_blocking(info: &SessionInfo) -> io::Result<Stat> {
     }
     Err(io::Error::new(
         io::ErrorKind::UnexpectedEof,
-        "后端没有给出快照",
+        "backend did not provide a snapshot",
     ))
 }

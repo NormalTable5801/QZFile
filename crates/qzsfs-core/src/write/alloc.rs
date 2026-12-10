@@ -102,7 +102,7 @@ impl Volume {
         }
         let plain = pages
             .get_mut(&page)
-            .ok_or(MountError::Format("inode 页缺失"))?;
+            .ok_or(MountError::Format("inode page missing"))?;
         plain[slot * 256..slot * 256 + 256].copy_from_slice(&node.encode());
         Ok(())
     }

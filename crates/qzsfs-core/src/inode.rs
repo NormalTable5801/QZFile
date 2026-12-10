@@ -72,7 +72,7 @@ impl Inode {
     /// 从 256 B 解出。
     pub fn parse(raw: &[u8]) -> Result<Self, MountError> {
         if raw.len() != 256 {
-            return Err(MountError::Format("inode 长度不是 256 B"));
+            return Err(MountError::Format("inode length is not 256 B"));
         }
         let u16_at = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
         let u32_at =
@@ -84,10 +84,10 @@ impl Inode {
         };
 
         if u32_at(60) != 0 {
-            return Err(MountError::Format("inode flags 非 0"));
+            return Err(MountError::Format("inode flags are non-zero"));
         }
         if raw[124..132].iter().any(|b| *b != 0) || raw[192..256].iter().any(|b| *b != 0) {
-            return Err(MountError::Format("inode 保留区非 0"));
+            return Err(MountError::Format("inode reserved area is non-zero"));
         }
 
         let mut inline_extents = Vec::new();

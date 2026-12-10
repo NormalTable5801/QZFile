@@ -64,16 +64,19 @@ impl fmt::Display for BoxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Format(e) => write!(f, "{e}"),
-            Self::Io(e) => write!(f, "I/O 错误：{e}"),
-            Self::Auth => write!(f, "认证失败：内容不完整或已损坏"),
-            Self::RecipientMismatch => write!(f, "这个胶囊不是给这把钥匙的"),
-            Self::BadPassphrase => write!(f, "无法解锁私钥：口令错误或参数被改"),
-            Self::TargetExists => write!(f, "目标已存在（用 --force 覆盖）"),
-            Self::Usage(msg) => write!(f, "用法错误：{msg}"),
-            Self::SourceChanged => write!(f, "源文件在读取过程中变长"),
-            Self::BadMeta => write!(f, "元数据不是规范形式"),
-            Self::BadKeyFile => write!(f, "私钥文件结构不对"),
-            Self::BadPublicKey => write!(f, "公钥不是合法的 bech32 串"),
+            Self::Io(e) => write!(f, "I/O error: {e}"),
+            Self::Auth => write!(f, "authentication failed: content is incomplete or damaged"),
+            Self::RecipientMismatch => write!(f, "this capsule is not for this key"),
+            Self::BadPassphrase => write!(
+                f,
+                "cannot unlock the private key: wrong passphrase or changed parameters"
+            ),
+            Self::TargetExists => write!(f, "target exists (use --force to overwrite)"),
+            Self::Usage(msg) => write!(f, "usage error: {msg}"),
+            Self::SourceChanged => write!(f, "source file grew while it was being read"),
+            Self::BadMeta => write!(f, "metadata is not in canonical form"),
+            Self::BadKeyFile => write!(f, "private key file has the wrong structure"),
+            Self::BadPublicKey => write!(f, "public key is not a valid bech32 string"),
         }
     }
 }

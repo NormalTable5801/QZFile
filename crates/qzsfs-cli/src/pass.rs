@@ -16,7 +16,7 @@ pub(crate) fn read_pass_file(f: &str) -> Result<Vec<u8>, u8> {
             Ok(raw)
         }
         Err(e) => {
-            eprintln!("读口令文件失败：{e}");
+            eprintln!("reading the passphrase file failed: {e}");
             Err(2)
         }
     }
@@ -37,7 +37,7 @@ pub(crate) fn read_pass_file(f: &str) -> Result<Vec<u8>, u8> {
 /// Windows 没有 `/proc/self/fd`，所以 v1 只认 0；需要更多编号时再走 handle 传递。
 pub(crate) fn open_pass_fd(fd: i32) -> Result<Box<dyn std::io::Read>, u8> {
     if fd < 0 {
-        eprintln!("--passphrase-fd 不能是负数：{fd}");
+        eprintln!("--passphrase-fd must not be negative: {fd}");
         return Err(1);
     }
     if fd == 0 {
@@ -49,14 +49,16 @@ pub(crate) fn open_pass_fd(fd: i32) -> Result<Box<dyn std::io::Read>, u8> {
         match std::fs::File::open(&path) {
             Ok(f) => Ok(Box::new(f)),
             Err(e) => {
-                eprintln!("--passphrase-fd={fd} 打不开（{path}）：{e}");
+                eprintln!("cannot open --passphrase-fd={fd} ({path}): {e}");
                 Err(2)
             }
         }
     }
     #[cfg(windows)]
     {
-        eprintln!("--passphrase-fd={fd}：Windows 上只支持 0（stdin），即 GUI 递过来的那根管道");
+        eprintln!(
+            "--passphrase-fd={fd}: only 0 (stdin) is supported on Windows, which is the pipe the GUI passes in"
+        );
         Err(2)
     }
 }
@@ -68,7 +70,7 @@ pub(crate) fn read_one_frame(fd: i32, r: &mut dyn std::io::Read) -> Result<Vec<u
             Ok(kept.to_vec())
         }
         Err(e) => {
-            eprintln!("从 fd {fd} 读口令失败：{e}");
+            eprintln!("reading the passphrase from fd {fd} failed: {e}");
             Err(2)
         }
     }
@@ -90,7 +92,9 @@ pub(crate) fn read_two_frames(fd: i32) -> Result<(Vec<u8>, Vec<u8>), u8> {
 /// 这条命令必须解锁：没有口令就报同一条消息（`tests/cli.rs` 断言"要解锁"）。
 pub(crate) fn require_pass(pass: Option<Vec<u8>>) -> Result<Vec<u8>, u8> {
     pass.ok_or_else(|| {
-        eprintln!("这条命令要解锁：给 --passphrase-file 或设 QZSFS_PASSPHRASE");
+        eprintln!(
+            "this command needs the passphrase: pass --passphrase-file or set QZSFS_PASSPHRASE"
+        );
         1
     })
 }

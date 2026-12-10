@@ -20,7 +20,7 @@
 //! 参数是常量或本进程句柄，不涉及外部指针的生命周期。每处 `unsafe` 都附 SAFETY。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
+compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
 
 /// 宿主文件能力：稀疏标记与"实际占了多少磁盘"。
 ///
@@ -50,9 +50,9 @@ impl Harden {
     #[must_use]
     pub fn describe(self) -> &'static str {
         match self {
-            Self::Applied => "已生效",
-            Self::Mitigated => "已缓解（管理员 / SeDebugPrivilege 仍可 dump）",
-            Self::Unsupported => "未生效（平台无等价物）",
+            Self::Applied => "active",
+            Self::Mitigated => "mitigated (an administrator or SeDebugPrivilege can still dump)",
+            Self::Unsupported => "not available (no equivalent on this platform)",
             Self::Failed(why) => why,
         }
     }
@@ -84,8 +84,8 @@ pub mod harden {
             if rc == 0 {
                 Harden::Applied
             } else {
-                eprintln!("H3：关 dumpable 失败（prctl 返回 {rc}），继续运行");
-                Harden::Failed("prctl 失败")
+                eprintln!("H3: could not clear dumpable (prctl returned {rc}); continuing");
+                Harden::Failed("prctl failed")
             }
         }
         #[cfg(windows)]
@@ -150,7 +150,7 @@ pub mod harden {
             )
         };
         if ok == 0 || sd.is_null() {
-            return Harden::Failed("SDDL 解析失败");
+            return Harden::Failed("could not parse the SDDL");
         }
 
         let mut present = 0i32;
@@ -165,7 +165,7 @@ pub mod harden {
             unsafe {
                 LocalFree(sd);
             }
-            return Harden::Failed("取不到 DACL");
+            return Harden::Failed("could not read the DACL");
         }
 
         // SAFETY: 句柄是本进程的伪句柄（不需要关闭）；`dacl` 指向 `sd` 内部的 ACL，
@@ -196,8 +196,8 @@ pub mod harden {
         if rc == 0 {
             Harden::Mitigated
         } else {
-            eprintln!("H3：SetSecurityInfo 失败（Win32 错误码 {rc}），继续运行");
-            Harden::Failed("SetSecurityInfo 失败")
+            eprintln!("H3: SetSecurityInfo failed (Win32 error {rc}); continuing");
+            Harden::Failed("SetSecurityInfo failed")
         }
     }
 } // mod harden

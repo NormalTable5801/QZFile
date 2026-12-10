@@ -18,7 +18,7 @@
 //! - `1` 参数错误
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
+compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
 
 use std::io::{Read, Write};
 
@@ -92,7 +92,7 @@ fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .open(&path)
-            .map_err(|e| format!("打不开 {path}：{e}"))?;
+            .map_err(|e| format!("cannot open {path}: {e}"))?;
         qzsfs_format::pass_frame::write_frame(&mut f, pass).map_err(|e| e.to_string())?;
         f.flush().map_err(|e| e.to_string())
     }
@@ -100,7 +100,7 @@ fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
     {
         let _ = pass;
         Err(format!(
-            "--fd={fd}：Windows 上只支持 1（stdout）：GUI 递过来的写端就是 stdout"
+            "--fd={fd}: only 1 (stdout) is supported on Windows, which is the write end the GUI passes in"
         ))
     }
 }
@@ -119,15 +119,15 @@ struct Cli {
 fn value_of(args: &[String], i: usize, flag: &str) -> Result<String, String> {
     args.get(i + 1)
         .cloned()
-        .ok_or_else(|| format!("{flag} 缺值"))
+        .ok_or_else(|| format!("{flag} needs a value"))
 }
 
 fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut fd: Option<i32> = None;
     let mut from_stdin = false;
-    let mut title = "解锁".to_string();
-    let mut prompt = "口令（ASCII）".to_string();
-    let mut action = "解锁".to_string();
+    let mut title = "Unlock".to_string();
+    let mut prompt = "Passphrase (ASCII)".to_string();
+    let mut action = "Unlock".to_string();
     let mut frames = 1usize;
 
     let mut i = 0;
@@ -136,7 +136,11 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
         if let Some(rest) = a.strip_prefix("--fd=") {
             fd = Some(match rest.parse::<i32>() {
                 Ok(n) if n >= 0 => n,
-                _ => return Err(format!("--fd=<n> 要一个非负整数 fd，而不是 {rest:?}")),
+                _ => {
+                    return Err(format!(
+                        "--fd=<n> expects a non-negative integer fd, not {rest:?}"
+                    ));
+                }
             });
             i += 1;
             continue;
@@ -149,7 +153,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
             "--frames" => {
                 frames = match args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
                     Some(n @ (1 | 2)) => n,
-                    _ => return Err("--frames 只接受 1 或 2".to_string()),
+                    _ => return Err("--frames accepts only 1 or 2".to_string()),
                 };
                 i += 2;
             }
@@ -167,7 +171,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
             }
             _ => {
                 return Err(format!(
-                    "未知参数 {a}\n用法：qzsfs-unlock --fd=<n> [--title 标题] [--prompt 提示语] [--action 动词] [--frames 1|2]\n      qzsfs-unlock --fd=<n> --from-stdin    （脚本/CI：口令读 stdin）"
+                    "unknown argument {a}\nusage: qzsfs-unlock --fd=<n> [--title TITLE] [--prompt PROMPT] [--action VERB] [--frames 1|2]\n      qzsfs-unlock --fd=<n> --from-stdin    (scripts/CI: read the passphrase from stdin)"
                 ));
             }
         }
@@ -175,7 +179,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
 
     let Some(fd) = fd else {
         return Err(
-            "要 --fd=<n>：这个二进制只会把口令写到继承来的管道里，不会打印、不会落盘".to_string(),
+            "--fd=<n> is required: this binary only writes the passphrase into an inherited pipe; it never prints or stores it".to_string(),
         );
     };
     Ok(Cli {
@@ -192,7 +196,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
 fn run_stdin(fd: i32) -> ExitCode {
     let mut raw = Zeroizing::new(String::new());
     if let Err(e) = std::io::stdin().read_to_string(&mut raw) {
-        eprintln!("读 stdin 失败：{e}");
+        eprintln!("reading stdin failed: {e}");
         return ExitCode::from(3);
     }
     let pass = Zeroizing::new(only_printable_ascii(raw.trim_end_matches(['\r', '\n'])));
@@ -202,7 +206,7 @@ fn run_stdin(fd: i32) -> ExitCode {
     match write_to_fd(fd, pass.as_bytes()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("写口令管道失败：{e}");
+            eprintln!("writing to the passphrase pipe failed: {e}");
             ExitCode::from(4)
         }
     }
@@ -268,22 +272,22 @@ impl UnlockApp {
 
     fn submit(&mut self) {
         if self.secret.is_empty() {
-            self.error = Some("口令不能为空".to_string());
+            self.error = Some("passphrase must not be empty".to_string());
             return;
         }
         if self.frames == 2 && self.secret2.is_empty() {
-            self.error = Some("新口令不能为空".to_string());
+            self.error = Some("new passphrase must not be empty".to_string());
             return;
         }
         if let Err(e) = write_to_fd(self.fd, self.secret.as_bytes()) {
-            self.error = Some(format!("写管道失败：{e}"));
+            self.error = Some(format!("writing to the pipe failed: {e}"));
             self.outcome = Some(Outcome::WriteFailed);
             return;
         }
         self.secret.clear();
         if self.frames == 2 {
             if let Err(e) = write_to_fd(self.fd, self.secret2.as_bytes()) {
-                self.error = Some(format!("写新口令失败：{e}"));
+                self.error = Some(format!("writing the new passphrase failed: {e}"));
                 self.outcome = Some(Outcome::WriteFailed);
                 return;
             }
@@ -354,7 +358,10 @@ fn password_field(
         egui::StrokeKind::Inside,
     );
     let (shown, color) = if secret.is_empty() {
-        ("• 输入口令".to_string(), ui.visuals().weak_text_color())
+        (
+            "• Enter passphrase".to_string(),
+            ui.visuals().weak_text_color(),
+        )
     } else {
         ("•".repeat(secret.len()), ui.visuals().text_color())
     };
@@ -389,14 +396,16 @@ fn deny_capture(frame: &eframe::Frame) {
     let hwnd = match frame.window_handle().map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(w)) => w.hwnd.get() as *mut std::ffi::c_void,
         _ => {
-            eprintln!("H2：拿不到窗口句柄，跳过防截屏");
+            eprintln!("H2: no window handle; skipping screenshot protection");
             return;
         }
     };
     #[allow(unsafe_code)]
     let ok = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
     if ok == 0 {
-        eprintln!("H2：SetWindowDisplayAffinity 失败（旧系统或缺权限？），窗口仍可被截屏");
+        eprintln!(
+            "H2: SetWindowDisplayAffinity failed (old system, or missing rights?); the window can still be captured"
+        );
     }
 }
 
@@ -413,7 +422,7 @@ impl eframe::App for UnlockApp {
         ui.add_space(6.0);
         ui.heading(&self.title);
         ui.label(
-            egui::RichText::new("这个口令只写给干活的进程，本窗口不保存、不打印、不落盘").weak(),
+            egui::RichText::new("the passphrase goes only to the process doing the work; this window does not keep, print, or store it").weak(),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -425,7 +434,7 @@ impl eframe::App for UnlockApp {
         });
         if self.frames == 2 {
             ui.horizontal(|ui| {
-                ui.label("新口令");
+                ui.label("New passphrase");
                 let mut no_focus = false;
                 password_field(ui, &mut self.secret2, "unlock-pass2", &mut no_focus);
             });
@@ -445,7 +454,7 @@ impl eframe::App for UnlockApp {
             {
                 self.submit();
             }
-            if ui.button("取消").clicked() {
+            if ui.button("Cancel").clicked() {
                 self.outcome = Some(Outcome::Cancelled);
             }
         });
@@ -491,7 +500,9 @@ fn install_cjk_font(ctx: &egui::Context) {
             return;
         }
     }
-    eprintln!("没找到 CJK 字体，中文会显示为方块（不影响 ASCII 口令）");
+    eprintln!(
+        "no CJK font found; Chinese text renders as boxes (ASCII passphrases are unaffected)"
+    );
 }
 
 fn gui(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> ExitCode {
@@ -530,8 +541,8 @@ fn gui(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> ExitC
             }
         }
         Err(e) => {
-            eprintln!("窗口起不来：{e}");
-            eprintln!("  无显示器时用 --from-stdin（脚本/CI 路径）");
+            eprintln!("the window did not start: {e}");
+            eprintln!("  without a display, use --from-stdin (scripts/CI)");
             ExitCode::from(3)
         }
     }

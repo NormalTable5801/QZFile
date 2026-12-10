@@ -35,6 +35,6 @@ pub fn hkdf32(ikm: &[u8], salt: &[u8], info: &[u8]) -> Key {
     #[allow(clippy::expect_used)]
     Hkdf::<Sha256>::new(Some(salt), ikm)
         .expand(info, &mut out)
-        .expect("32 B 远小于 HKDF 上限");
+        .expect("32 B is far below the HKDF limit");
     Key::from_bytes(out)
 }

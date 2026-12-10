@@ -55,21 +55,21 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
             "--size" => {
                 let v = take_value(args, &mut i, arg)?;
                 plan.volume_bytes = qzsfs_format::parse_size(v).map_err(|e| {
-                    eprintln!("--size 解析不了：{v}（{e}）");
+                    eprintln!("cannot parse --size: {v} ({e})");
                     1
                 })?;
             }
             "--file" => {
                 let v = take_value(args, &mut i, arg)?;
                 plan.file_bytes = qzsfs_format::parse_size(v).map_err(|e| {
-                    eprintln!("--file 解析不了：{v}（{e}）");
+                    eprintln!("cannot parse --file: {v} ({e})");
                     1
                 })?;
             }
             "--ops" => {
                 let v = take_value(args, &mut i, arg)?;
                 plan.random_ops = v.parse().map_err(|_| {
-                    eprintln!("--ops 要整数：{v}");
+                    eprintln!("--ops expects an integer: {v}");
                     1
                 })?;
                 plan.meta_ops = plan.random_ops;
@@ -78,7 +78,7 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
                 dir = std::path::PathBuf::from(take_value(args, &mut i, arg)?);
             }
             other => {
-                eprintln!("未知参数 {other}");
+                eprintln!("unknown argument {other}");
                 return Err(1);
             }
         }
@@ -105,13 +105,13 @@ pub(crate) fn run(plan: &Plan, dir: &Path) -> Result<(), u8> {
 
     println!("qzsfs bench");
     println!(
-        "  卷 {} / 顺序文件 {} / 随机 4K × {} / 元数据 × {}",
+        "  volume {} / sequential file {} / random 4K × {} / metadata × {}",
         human(plan.volume_bytes),
         human(plan.file_bytes),
         plan.random_ops,
         plan.meta_ops
     );
-    println!("  临时卷 {}", image.display());
+    println!("  scratch image {}", image.display());
 
     let total = Instant::now();
 
@@ -125,17 +125,17 @@ pub(crate) fn run(plan: &Plan, dir: &Path) -> Result<(), u8> {
         },
     )
     .map_err(|e| {
-        eprintln!("建卷失败：{e}");
+        eprintln!("creating the image failed: {e}");
         2
     })?;
     let mkfs = t.elapsed();
 
     let mut vol = Volume::open_rw(&image, &pass).map_err(|e| {
-        eprintln!("开卷失败：{e}");
+        eprintln!("opening the volume failed: {e}");
         e.exit_code()
     })?;
     let root = vol.resolve("/").map_err(|e| {
-        eprintln!("解析根目录失败：{e}");
+        eprintln!("resolving the root directory failed: {e}");
         1
     })?;
 
@@ -171,7 +171,7 @@ fn write_seq(vol: &mut Volume, root: u64, bytes: u64) -> Result<(u64, Duration),
     let payload = vec![0xa5u8; bytes as usize];
     let t = Instant::now();
     let ino = vol.put_file(root, "bench.bin", &payload).map_err(|e| {
-        eprintln!("顺序写失败：{e}");
+        eprintln!("sequential write failed: {e}");
         e.exit_code()
     })?;
     Ok((ino, t.elapsed()))
@@ -185,7 +185,7 @@ fn read_seq(vol: &mut Volume, ino: u64, bytes: u64) -> Result<Duration, u8> {
     while off < bytes {
         let want = (bytes - off).min(128 << 10);
         let chunk = vol.read_file_range(ino, off, want as usize).map_err(|e| {
-            eprintln!("顺序读失败：{e}");
+            eprintln!("sequential read failed: {e}");
             e.exit_code()
         })?;
         sum += chunk.len() as u64;
@@ -207,7 +207,7 @@ fn write_random(vol: &mut Volume, ino: u64, bytes: u64, ops: u64) -> Result<Dura
         let blk = seed % blocks.max(1);
         vol.write_file_at(ino, blk * 4096, &[0x3cu8; 4096])
             .map_err(|e| {
-                eprintln!("随机写失败：{e}");
+                eprintln!("random write failed: {e}");
                 e.exit_code()
             })?;
     }
@@ -220,14 +220,14 @@ fn churn_meta(vol: &mut Volume, root: u64, ops: u64) -> Result<Duration, u8> {
     for i in 0..ops {
         let name = format!("m{i:05}.bin");
         vol.put_file(root, &name, &[0x11u8; 4096]).map_err(|e| {
-            eprintln!("元数据建文件失败：{e}");
+            eprintln!("metadata create failed: {e}");
             e.exit_code()
         })?;
     }
     for i in 0..ops {
         let name = format!("m{i:05}.bin");
         vol.unlink(root, &name).map_err(|e| {
-            eprintln!("元数据删文件失败：{e}");
+            eprintln!("metadata unlink failed: {e}");
             e.exit_code()
         })?;
     }
@@ -237,29 +237,29 @@ fn churn_meta(vol: &mut Volume, root: u64, ops: u64) -> Result<Duration, u8> {
 fn print_report(plan: &Plan, m: &Measured, total: Duration) {
     println!();
     println!(
-        "  mkfs     {}   {}（落盘 {} 块）",
+        "  mkfs      {}   {} ({} blocks written)",
         dur(m.mkfs),
         human(plan.volume_bytes),
         m.blocks_written
     );
     println!(
-        "  顺序写   {}   {}/s",
+        "  seq write {}   {}/s",
         dur(m.seq_write),
         mib_s(plan.file_bytes, m.seq_write)
     );
     println!(
-        "  顺序读   {}   {}/s（128 KiB 段）",
+        "  seq read  {}   {}/s (128 KiB runs)",
         dur(m.seq_read),
         mib_s(plan.file_bytes, m.seq_read)
     );
     println!(
-        "  随机 4K  {} 次  {}   {} 次/s",
+        "  rand 4K   {} ops  {}   {} ops/s",
         plan.random_ops,
         dur(m.rand_write),
         per_s(plan.random_ops, m.rand_write)
     );
     println!(
-        "  元数据   {} 建 + {} 删  {}   {} 次/s",
+        "  metadata  {} create + {} unlink  {}   {} ops/s",
         plan.meta_ops,
         plan.meta_ops,
         dur(m.meta),
@@ -268,12 +268,12 @@ fn print_report(plan: &Plan, m: &Measured, total: Duration) {
     println!(
         "  fsck     {}  {}",
         dur(m.fsck),
-        if m.clean { "干净" } else { "有问题" }
+        if m.clean { "clean" } else { "problems" }
     );
-    println!("  总计     {}", dur(total));
+    println!("  total     {}", dur(total));
 
     if m.blocks_written > 0 {
-        println!("  write_ops {}（建卷时）", m.write_ops);
+        println!("  write_ops {} (when the image was created)", m.write_ops);
     }
 }
 

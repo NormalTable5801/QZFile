@@ -21,7 +21,7 @@ impl Volume {
         let mut row = vec![0u8; DIR_ENTRY_HEADER + padded];
         row[..16].copy_from_slice(&key);
         row[16..24].copy_from_slice(&ino.to_le_bytes());
-        row[24] = u8::try_from(name.len()).map_err(|_| MountError::Format("名字过长"))?;
+        row[24] = u8::try_from(name.len()).map_err(|_| MountError::Format("name too long"))?;
         row[DIR_ENTRY_HEADER..DIR_ENTRY_HEADER + ct_len].copy_from_slice(&ct);
         Ok((key, row))
     }
@@ -46,7 +46,9 @@ impl Volume {
                 count = 0;
             }
             if 24 + row.len() > BS {
-                return Err(MountError::Format("单条目录项装不进一块"));
+                return Err(MountError::Format(
+                    "a single directory entry does not fit in one block",
+                ));
             }
             cur[cursor..cursor + row.len()].copy_from_slice(&row);
             cursor += row.len();
@@ -74,7 +76,7 @@ impl Volume {
     pub(crate) fn dir_gen(&mut self, _parent: u64, node: &Inode) -> Result<u32, MountError> {
         let phys = self
             .map_block(node, 0)?
-            .ok_or(MountError::Format("目录首块是空洞"))?;
+            .ok_or(MountError::Format("the first directory block is a hole"))?;
         let first = self.read_data_block(phys)?;
         Ok(u32::from_le_bytes([
             first[20], first[21], first[22], first[23],
@@ -104,7 +106,10 @@ impl Volume {
                 continue;
             }
             let (key, row) = self.dir_row(parent, generation, &entry.name, entry.inode)?;
-            debug_assert_eq!(key, entry.key, "重新 SIV 必须与盘上 key 一致");
+            debug_assert_eq!(
+                key, entry.key,
+                "the recomputed SIV must match the key on disk"
+            );
             rows.push((key, row));
         }
         Ok(rows)
@@ -130,14 +135,14 @@ impl Volume {
         let need_leaf = n > 4;
         if n > 255 {
             return Err(MountError::Format(
-                "目录超过 255 块，一个 extent 叶节点装不下",
+                "directory exceeds 255 blocks; one extent leaf cannot hold it",
             ));
         }
         let mut old_phys = Vec::with_capacity(old_blocks as usize);
         for logic in 0..old_blocks {
             old_phys.push(
                 self.map_block(node, logic)?
-                    .ok_or(MountError::Format("目录有空洞"))?,
+                    .ok_or(MountError::Format("directory has a hole"))?,
             );
         }
         let keep = old_blocks.min(n);
@@ -189,7 +194,7 @@ impl Volume {
             }
             leaf[2..4].copy_from_slice(
                 &u16::try_from(entries.len())
-                    .map_err(|_| MountError::Format("目录 extent 条目过多"))?
+                    .map_err(|_| MountError::Format("too many directory extent entries"))?
                     .to_le_bytes(),
             );
             for (k, (logic, p, len)) in entries.iter().enumerate() {

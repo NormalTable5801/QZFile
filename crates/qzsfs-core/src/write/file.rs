@@ -25,11 +25,11 @@ impl Volume {
         self.require_rw()?;
         let bytes = name.as_bytes();
         if bytes.is_empty() || bytes.len() > 255 {
-            return Err(MountError::Format("名字长度不合法"));
+            return Err(MountError::Format("invalid name length"));
         }
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
-            return Err(MountError::Format("父路径不是目录"));
+            return Err(MountError::Format("parent path is not a directory"));
         }
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
@@ -38,7 +38,7 @@ impl Volume {
             return self.put_large_file(parent, name, data);
         }
         if pnode.data_blocks() == 0 {
-            return Err(MountError::Format("父目录没有块"));
+            return Err(MountError::Format("parent directory has no blocks"));
         }
         let generation = self.dir_generation(&pnode)?;
 
@@ -98,7 +98,7 @@ impl Volume {
     pub(crate) fn dir_generation(&mut self, pnode: &Inode) -> Result<u32, MountError> {
         let first_phys = self
             .map_block(pnode, 0)?
-            .ok_or(MountError::Format("目录首块是空洞"))?;
+            .ok_or(MountError::Format("the first directory block is a hole"))?;
         let first = self.read_data_block(first_phys)?;
         Ok(u32::from_le_bytes([
             first[20], first[21], first[22], first[23],

@@ -62,14 +62,14 @@ pub enum SbError {
 impl fmt::Display for SbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Truncated => write!(f, "缓冲区不足一个块"),
-            Self::BadMagic => write!(f, "magic 不匹配，不是 QZSFS 镜像"),
-            Self::UnsupportedVersion => write!(f, "未知格式版本"),
-            Self::BadBlockSize => write!(f, "块长不是 4096"),
-            Self::BadHeaderLen => write!(f, "明文头长度字段不是 1096"),
-            Self::NonZeroReserved => write!(f, "保留字段非 0"),
-            Self::UndefinedFeature => write!(f, "出现未定义的 feature 位"),
-            Self::CapacityMismatch => write!(f, "容量与布局不一致"),
+            Self::Truncated => write!(f, "buffer is smaller than one block"),
+            Self::BadMagic => write!(f, "magic mismatch: not a QZSFS image"),
+            Self::UnsupportedVersion => write!(f, "unknown format version"),
+            Self::BadBlockSize => write!(f, "block size is not 4096"),
+            Self::BadHeaderLen => write!(f, "plain-header length field is not 1096"),
+            Self::NonZeroReserved => write!(f, "reserved field is non-zero"),
+            Self::UndefinedFeature => write!(f, "undefined feature bits are set"),
+            Self::CapacityMismatch => write!(f, "capacity and layout disagree"),
         }
     }
 }

@@ -139,7 +139,7 @@ impl<'a> Scan<'a> {
             self.report.push(
                 "inode-bitmap-count",
                 format!(
-                    "inode 位图置位 {} 个，body 记 {} 个",
+                    "inode bitmap has {} bits set, body records {}",
                     self.report.bitmap_inodes_set, want_inodes
                 ),
             );
@@ -149,7 +149,7 @@ impl<'a> Scan<'a> {
             self.report.push(
                 "block-bitmap-count",
                 format!(
-                    "块位图置位 {} 个，body 记 {} 个",
+                    "block bitmap has {} bits set, body records {}",
                     self.report.bitmap_blocks_set, want_blocks
                 ),
             );
@@ -195,7 +195,7 @@ impl<'a> Scan<'a> {
                 Err(e) => {
                     self.report.push(
                         "inode-page-unreadable",
-                        format!("inode 表页 {page_no} 读不出：{e}"),
+                        format!("inode table page {page_no} unreadable: {e}"),
                     );
                     return None;
                 }
@@ -208,8 +208,10 @@ impl<'a> Scan<'a> {
             Ok(Some(n)) => Some(n),
             Ok(None) => None,
             Err(e) => {
-                self.report
-                    .push("inode-unreadable", format!("inode {ino} 解不出：{e}"));
+                self.report.push(
+                    "inode-unreadable",
+                    format!("inode {ino} cannot be decoded: {e}"),
+                );
                 None
             }
         }
@@ -227,21 +229,25 @@ impl<'a> Scan<'a> {
                 for n in nodes {
                     self.report.data_blocks_owned += 1;
                     if !bit_set(&self.block_bits, n) {
-                        self.report
-                            .push("node-not-in-bitmap", format!("extent 节点块 {n} 未置位"));
+                        self.report.push(
+                            "node-not-in-bitmap",
+                            format!("extent node block {n} is not marked in the bitmap"),
+                        );
                     }
                     let abs = self.vol.body.data_start + n;
                     if let Some(prev) = self.owners.insert(abs, ino) {
                         self.report.push(
                             "block-double-owned",
-                            format!("extent 节点块 {n} 同时被 inode {prev} 与 {ino} 占用"),
+                            format!(
+                                "extent node block {n} is claimed by both inode {prev} and {ino}"
+                            ),
                         );
                     }
                 }
             }
             Err(e) => self.report.push(
                 "extent-node-unreadable",
-                format!("inode {ino} 的 extent 节点读不出：{e}"),
+                format!("inode {ino}: extent node unreadable: {e}"),
             ),
         }
     }
@@ -258,7 +264,7 @@ impl<'a> Scan<'a> {
                 self.report.push(
                     "size-blocks-mismatch",
                     format!(
-                        "inode {ino} 的 size {} 与块数 {blocks} 对不上（应落在 ({lo}, {hi}]）",
+                        "inode {ino}: size {} does not match {blocks} blocks (expected within ({lo}, {hi}])",
                         node.size
                     ),
                 );
@@ -267,8 +273,10 @@ impl<'a> Scan<'a> {
         let extents = match self.vol.collect_extents(node) {
             Ok(e) => e,
             Err(e) => {
-                self.report
-                    .push("extent-walk", format!("inode {ino} 的 extent 走不动：{e}"));
+                self.report.push(
+                    "extent-walk",
+                    format!("inode {ino}: extent walk stopped: {e}"),
+                );
                 return;
             }
         };
@@ -290,20 +298,22 @@ impl<'a> Scan<'a> {
                 if idx >= self.data_blocks {
                     self.report.push(
                         "extent-out-of-range",
-                        format!("inode {ino} 的数据区序号 {idx} 越界"),
+                        format!("inode {ino}: data block index {idx} out of range"),
                     );
                     continue;
                 }
                 if !bit_set(&self.block_bits, idx) {
                     self.report.push(
                         "extent-not-in-bitmap",
-                        format!("inode {ino} 用块 {phys}，块位图说它空闲"),
+                        format!(
+                            "inode {ino} uses block {phys}, but the block bitmap says it is free"
+                        ),
                     );
                 }
                 if let Some(prev) = self.owners.insert(phys, ino) {
                     self.report.push(
                         "block-double-owned",
-                        format!("块 {phys} 同时被 inode {prev} 与 {ino} 占用"),
+                        format!("block {phys} is claimed by both inode {prev} and {ino}"),
                     );
                 }
             }
@@ -322,8 +332,10 @@ impl<'a> Scan<'a> {
             let entries = match self.vol.read_dir(d) {
                 Ok(e) => e,
                 Err(e) => {
-                    self.report
-                        .push("dir-unreadable", format!("目录 inode {d} 读不出：{e}"));
+                    self.report.push(
+                        "dir-unreadable",
+                        format!("directory inode {d} unreadable: {e}"),
+                    );
                     continue;
                 }
             };
@@ -334,19 +346,26 @@ impl<'a> Scan<'a> {
                 if !self.inodes.contains_key(&e.inode) {
                     self.report.push(
                         "dir-entry-dangling",
-                        format!("目录 {d} 的 {name:?} 指向不存在的 inode {}", e.inode),
+                        format!(
+                            "directory {d}: {name:?} points to inode {}, which does not exist",
+                            e.inode
+                        ),
                     );
                 }
                 if !seen.insert(e.name.clone()) {
-                    self.report
-                        .push("dir-duplicate-name", format!("目录 {d} 里有两个 {name:?}"));
+                    self.report.push(
+                        "dir-duplicate-name",
+                        format!("directory {d} has two entries named {name:?}"),
+                    );
                 }
                 match name.as_str() {
                     "." => {
                         has_dot = true;
                         if e.inode != d {
-                            self.report
-                                .push("dot-wrong", format!("目录 {d} 的 `.` 指向 {}", e.inode));
+                            self.report.push(
+                                "dot-wrong",
+                                format!("directory {d}: `.` points to {}", e.inode),
+                            );
                         }
                     }
                     ".." => {
@@ -354,7 +373,7 @@ impl<'a> Scan<'a> {
                         if !self.inodes.get(&e.inode).is_some_and(Inode::is_dir) {
                             self.report.push(
                                 "dotdot-wrong",
-                                format!("目录 {d} 的 `..` 指向非目录 inode {}", e.inode),
+                                format!("directory {d}: `..` points to inode {}, which is not a directory", e.inode),
                             );
                         }
                     }
@@ -367,7 +386,10 @@ impl<'a> Scan<'a> {
                             {
                                 self.report.push(
                                     "dir-multi-parent",
-                                    format!("目录 inode {} 同时挂在 {prev} 与 {d} 下", e.inode),
+                                    format!(
+                                        "directory inode {} is linked under both {prev} and {d}",
+                                        e.inode
+                                    ),
                                 );
                             }
                         }
@@ -376,7 +398,7 @@ impl<'a> Scan<'a> {
             }
             if !has_dot {
                 self.report
-                    .push("dot-missing", format!("目录 {d} 没有 `.`"));
+                    .push("dot-missing", format!("directory {d} has no `.`"));
             }
         }
     }
@@ -416,14 +438,16 @@ impl<'a> Scan<'a> {
                 self.report.push(
                     "nlink-mismatch",
                     format!(
-                        "inode {ino} 的 nlink 是 {}，按目录项算应为 {want}",
+                        "inode {ino}: nlink is {}, but directory entries imply {want}",
                         node.nlink
                     ),
                 );
             }
             if *ino != root && !node.is_dir() && self.refs.get(ino).copied().unwrap_or(0) == 0 {
-                self.report
-                    .push("inode-orphan", format!("inode {ino} 没有任何目录项引用"));
+                self.report.push(
+                    "inode-orphan",
+                    format!("inode {ino} is not referenced by any directory entry"),
+                );
             }
         }
     }
@@ -435,7 +459,10 @@ impl<'a> Scan<'a> {
             if bit_set(&self.block_bits, b) && !self.owners.contains_key(&(data_start + b)) {
                 self.report.push(
                     "block-leak",
-                    format!("块 {} 在块位图里被占，但没有 inode 用它", data_start + b),
+                    format!(
+                        "block {} is marked used, but no inode references it",
+                        data_start + b
+                    ),
                 );
             }
         }
@@ -455,17 +482,21 @@ fn parent_link_issue(
 ) -> Option<String> {
     if dir == root {
         return match dotdot {
-            Some(p) if p != root => Some(format!("根目录 {dir} 的 `..` 指向 {p}，应指向自己")),
+            Some(p) if p != root => Some(format!(
+                "root {dir}: `..` points to {p}, but should point to itself"
+            )),
             _ => None,
         };
     }
     let Some(parent) = parent else {
-        return Some(format!("目录 {dir} 没有被任何目录项引用（孤儿目录）"));
+        return Some(format!(
+            "directory {dir} is not referenced by any entry (orphan)"
+        ));
     };
     match dotdot {
-        None => Some(format!("目录 {dir} 没有 `..`")),
+        None => Some(format!("directory {dir} has no `..`")),
         Some(p) if p != parent => Some(format!(
-            "目录 {dir} 的 `..` 指向 {p}，但真正含它的是 {parent}"
+            "directory {dir}: `..` points to {p}, but the entry that holds it lives under {parent}"
         )),
         Some(_) => None,
     }
@@ -477,29 +508,29 @@ fn coverage_issue(ino: u64, extents: &[crate::inode::Extent], blocks: u64) -> Op
     let mut cursor = 0u64;
     for e in extents {
         if u64::from(e.len) == 0 {
-            return Some(format!("inode {ino} 有一条长度为 0 的 extent"));
+            return Some(format!("inode {ino} has a zero-length extent"));
         }
         if u64::from(e.logic) != cursor {
             let what = if u64::from(e.logic) < cursor {
-                "重叠"
+                "overlap"
             } else {
-                "有洞"
+                "hole"
             };
             return Some(format!(
-                "inode {ino} 的 extent 在逻辑块 {cursor} 处{what}（下一条从 {} 开始）",
+                "inode {ino}: extent {what} at logical block {cursor} (next one starts at {})",
                 e.logic
             ));
         }
         cursor += u64::from(e.len);
         if cursor > blocks {
             return Some(format!(
-                "inode {ino} 的 extent 越过文件尾（{cursor} > {blocks}）"
+                "inode {ino}: extent runs past end of file ({cursor} > {blocks})"
             ));
         }
     }
     if cursor != blocks {
         return Some(format!(
-            "inode {ino} 的 extent 只覆盖到 {cursor} 块，inode 说它有 {blocks} 块"
+            "inode {ino}: extents cover only {cursor} blocks, but the inode says {blocks}"
         ));
     }
     None
@@ -512,7 +543,7 @@ fn collect_nodes(
     out: &mut Vec<u64>,
 ) -> Result<(), MountError> {
     if depth > 8 {
-        return Err(MountError::Format("extent 树过深"));
+        return Err(MountError::Format("extent tree is too deep"));
     }
     out.push(phys);
     let block = vol.read_data_block(phys)?;
@@ -521,14 +552,14 @@ fn collect_nodes(
     }
     let count = u16::from_le_bytes([block[2], block[3]]) as usize;
     if count > 255 {
-        return Err(MountError::Format("extent 节点 count 越界"));
+        return Err(MountError::Format("extent node count out of range"));
     }
     for i in 0..count {
         let at = 16 + i * 16;
         let child = u64::from_le_bytes(
             block[at + 4..at + 12]
                 .try_into()
-                .map_err(|_| MountError::Format("extent 节点条目截断"))?,
+                .map_err(|_| MountError::Format("extent node entries are truncated"))?,
         );
         collect_nodes(vol, child, depth + 1, out)?;
     }
@@ -584,7 +615,10 @@ mod tests {
         assert!(parent_link_issue(0, Some(3), None, 0).is_some());
         assert!(parent_link_issue(9, None, Some(7), 0).is_some());
         let why = parent_link_issue(9, Some(3), Some(7), 0).unwrap();
-        assert!(why.contains("真正含它的是 7"), "{why}");
+        assert!(
+            why.contains("the entry that holds it lives under 7"),
+            "{why}"
+        );
         assert!(parent_link_issue(9, Some(9), None, 0).is_some());
     }
 
@@ -598,19 +632,27 @@ mod tests {
     #[test]
     fn extent_coverage_catches_hole_overlap_and_overrun() {
         let hole = vec![e(0, 4), e(5, 1)];
-        assert!(coverage_issue(9, &hole, 6).unwrap().contains("有洞"));
+        assert!(coverage_issue(9, &hole, 6).unwrap().contains("hole"));
         let overlap = vec![e(0, 4), e(3, 2)];
-        assert!(coverage_issue(9, &overlap, 5).unwrap().contains("重叠"));
+        assert!(coverage_issue(9, &overlap, 5).unwrap().contains("overlap"));
         let over = vec![e(0, 6)];
-        assert!(coverage_issue(9, &over, 5).unwrap().contains("越过文件尾"));
+        assert!(
+            coverage_issue(9, &over, 5)
+                .unwrap()
+                .contains("runs past end of file")
+        );
         let short = vec![e(0, 2)];
         assert!(
             coverage_issue(9, &short, 5)
                 .unwrap()
-                .contains("只覆盖到 2 块")
+                .contains("extents cover only 2 blocks")
         );
         let zero = vec![e(0, 2), e(2, 0), e(2, 3)];
-        assert!(coverage_issue(9, &zero, 5).unwrap().contains("长度为 0"));
+        assert!(
+            coverage_issue(9, &zero, 5)
+                .unwrap()
+                .contains("zero-length extent")
+        );
         assert!(coverage_issue(9, &[e(0, 1)], 0).is_some());
     }
 }

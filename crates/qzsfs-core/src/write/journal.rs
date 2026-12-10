@@ -14,14 +14,17 @@ impl Volume {
         }
         let frames = pending.len() as u64 + 2;
         if frames > self.body.journal_frames {
-            return Err(MountError::Format("journal 帧数不够装一个事务"));
+            return Err(MountError::Format(
+                "journal has too few frames for one transaction",
+            ));
         }
 
         let base = self.body.last_seq + 1;
         let targets: Vec<u64> = pending.iter().map(|p| p.target).collect();
         let mut seq = base;
         let mut buf = Vec::with_capacity(frames as usize * FRAME_LEN);
-        let desc = Frame::desc(seq, &targets).map_err(|_| MountError::Format("desc 装不下"))?;
+        let desc =
+            Frame::desc(seq, &targets).map_err(|_| MountError::Format("desc does not fit"))?;
         buf.extend_from_slice(&desc.encode(&self.keys.k_mac));
         seq += 1;
         for p in &pending {
@@ -68,13 +71,16 @@ impl Volume {
     pub(crate) fn journal_only(&mut self, pending: Vec<Pending>) -> Result<(), MountError> {
         let frames = pending.len() as u64 + 2;
         if frames > self.body.journal_frames {
-            return Err(MountError::Format("journal 帧数不够装一个事务"));
+            return Err(MountError::Format(
+                "journal has too few frames for one transaction",
+            ));
         }
         let base = self.body.last_seq + 1;
         let targets: Vec<u64> = pending.iter().map(|p| p.target).collect();
         let mut seq = base;
         let mut buf = Vec::with_capacity(frames as usize * FRAME_LEN);
-        let desc = Frame::desc(seq, &targets).map_err(|_| MountError::Format("desc 装不下"))?;
+        let desc =
+            Frame::desc(seq, &targets).map_err(|_| MountError::Format("desc does not fit"))?;
         buf.extend_from_slice(&desc.encode(&self.keys.k_mac));
         seq += 1;
         for p in &pending {

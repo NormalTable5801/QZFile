@@ -17,7 +17,9 @@ pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let old = pass::require_pass(a.pass)?;
     let Some(new) = a.new_pass else {
-        eprintln!("改密要新口令：--new-passphrase-file 或 QZSFS_NEW_PASSPHRASE");
+        eprintln!(
+            "changing the passphrase needs the new one: --new-passphrase-file or QZSFS_NEW_PASSPHRASE"
+        );
         return Err(1);
     };
     passwd(&a.image, old, new)
@@ -27,7 +29,9 @@ pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
     let (yes, rest) = take_switch(args, "--yes");
     if !yes {
-        eprintln!("destroy 会清空全部密钥槽，数据不可恢复；确认后加 --yes 重跑");
+        eprintln!(
+            "destroy wipes every key slot and the data cannot be recovered; add --yes and run it again to confirm"
+        );
         return Err(1);
     }
     let a = args::parse_common(&rest)?;
@@ -37,14 +41,18 @@ pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
 /// 改密。旧口令已经在本进程里完成解锁，新口令只用来重封槽。
 fn passwd(image: &Path, old: Vec<u8>, new: Vec<u8>) -> Result<(), u8> {
     if new.is_empty() {
-        eprintln!("新口令不能为空");
+        eprintln!("new passphrase must not be empty");
         return Err(1);
     }
     let mut vol = Volume::open_rw(image, &old).map_err(crate::exit_of)?;
     vol.change_passphrase(&new).map_err(crate::exit_of)?;
-    println!("已改密 {}", image.display());
-    println!("  只有命中的那个槽换成了新口令，其它槽保持原样");
-    println!("  卷内数据没有重新加密：同一把 DEK，换的是包住它的口令");
+    println!("passphrase changed: {}", image.display());
+    println!(
+        "  only the matching slot now holds the new passphrase; the other slots are untouched"
+    );
+    println!(
+        "  volume data was not re-encrypted: same DEK, only the passphrase wrapping it changed"
+    );
     Ok(())
 }
 
@@ -53,8 +61,8 @@ fn destroy(image: &Path, pass: Vec<u8>) -> Result<(), u8> {
     let mut vol = Volume::open_rw(image, &pass).map_err(crate::exit_of)?;
     let blocks = vol.body.total_blocks;
     vol.destroy_keys().map_err(crate::exit_of)?;
-    println!("已销毁 {}", image.display());
-    println!("  全部密钥槽已清零，DEK 不再存在于镜像中");
-    println!("  数据区仍在（{blocks} 块），但没有任何口令能解锁");
+    println!("destroyed: {}", image.display());
+    println!("  every key slot is zeroed; the DEK no longer exists in the image");
+    println!("  the data area remains ({blocks} blocks), but no passphrase can unlock it");
     Ok(())
 }

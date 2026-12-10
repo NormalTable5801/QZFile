@@ -112,7 +112,7 @@ impl Tree {
     /// FUSE inode → QZSFS inode。
     fn qz_ino(ino: u64) -> Result<u64, MountError> {
         ino.checked_sub(1)
-            .ok_or(MountError::Format("FUSE 根之前没有 inode"))
+            .ok_or(MountError::Format("no inode before the FUSE root"))
     }
 
     /// 把一个 inode 攒着的脏数据落盘（没有就什么都不做）。
@@ -157,7 +157,7 @@ impl Tree {
         let ino = Self::qz_ino(fuse_ino)?;
         let node = self.vol.read_inode(ino)?;
         if !node.is_dir() {
-            return Err(MountError::Format("不是目录"));
+            return Err(MountError::Format("not a directory"));
         }
         let mut out = Vec::new();
         for (i, e) in self.vol.read_dir(ino)?.into_iter().enumerate() {
@@ -224,7 +224,7 @@ impl Tree {
     pub fn write(&mut self, fuse_ino: u64, offset: u64, data: &[u8]) -> Result<u32, MountError> {
         let ino = Self::qz_ino(fuse_ino)?;
         self.cache.buffer_write(&mut self.vol, ino, offset, data)?;
-        u32::try_from(data.len()).map_err(|_| MountError::Format("单次写入过长"))
+        u32::try_from(data.len()).map_err(|_| MountError::Format("single write too long"))
     }
 
     /// `setattr` 里的 size 分支 → truncate。
@@ -403,7 +403,7 @@ impl Filesystem for Tree {
 
     fn destroy(&mut self) {
         if let Err(e) = self.flush_all() {
-            eprintln!("卸载时把写回缓存落盘失败：{e}");
+            eprintln!("flushing the write-back cache on unmount failed: {e}");
         }
     }
 

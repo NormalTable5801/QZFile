@@ -18,7 +18,7 @@ use crate::pass;
 pub(crate) fn mkdir_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let Some(path) = a.positional.first() else {
-        eprintln!("qzsfs mkdir 需要路径");
+        eprintln!("qzsfs mkdir needs a path");
         return Err(1);
     };
     mkdir(&a.image, pass::require_pass(a.pass)?, path)
@@ -28,7 +28,7 @@ pub(crate) fn mkdir_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn rm_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let Some(path) = a.positional.first() else {
-        eprintln!("qzsfs rm 需要路径");
+        eprintln!("qzsfs rm needs a path");
         return Err(1);
     };
     remove(&a.image, pass::require_pass(a.pass)?, path, false)
@@ -38,7 +38,7 @@ pub(crate) fn rm_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn rmdir_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let Some(path) = a.positional.first() else {
-        eprintln!("qzsfs rmdir 需要路径");
+        eprintln!("qzsfs rmdir needs a path");
         return Err(1);
     };
     remove(&a.image, pass::require_pass(a.pass)?, path, true)
@@ -48,7 +48,7 @@ pub(crate) fn rmdir_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn mv_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let (Some(from), Some(to)) = (a.positional.first(), a.positional.get(1)) else {
-        eprintln!("qzsfs mv 需要 <源> <目标>");
+        eprintln!("qzsfs mv needs <source> <target>");
         return Err(1);
     };
     rename(&a.image, pass::require_pass(a.pass)?, from, to)
@@ -58,11 +58,11 @@ pub(crate) fn mv_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn truncate_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let (Some(path), Some(size)) = (a.positional.first(), a.positional.get(1)) else {
-        eprintln!("qzsfs truncate 需要 <路径> <字节数>");
+        eprintln!("qzsfs truncate needs <path> <bytes>");
         return Err(1);
     };
     let Ok(size) = size.parse::<u64>() else {
-        eprintln!("字节数不合法：{size}");
+        eprintln!("invalid byte count: {size}");
         return Err(1);
     };
     truncate(&a.image, pass::require_pass(a.pass)?, path, size)
@@ -72,7 +72,7 @@ pub(crate) fn truncate_cmd(args: &[String]) -> Result<(), u8> {
 pub(crate) fn put_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
     let (Some(path), Some(local)) = (a.positional.first(), a.positional.get(1)) else {
-        eprintln!("qzsfs put 需要 <卷内路径> <本地文件>");
+        eprintln!("qzsfs put needs <path-in-volume> <local-file>");
         return Err(1);
     };
     put(
@@ -95,12 +95,12 @@ fn mkdir(image: &Path, pass: Vec<u8>, path: &str) -> Result<(), u8> {
     let mut vol = Volume::open_rw(image, &pass).map_err(crate::exit_of)?;
     let (parent_path, name) = split_path(path);
     if name.is_empty() {
-        eprintln!("卷内路径缺少目录名");
+        eprintln!("path in volume is missing the directory name");
         return Err(1);
     }
     let parent = vol.resolve(parent_path).map_err(crate::exit_of)?;
     let ino = vol.mkdir(parent, name).map_err(crate::exit_of)?;
-    println!("已建目录 {path}（inode {ino}）");
+    println!("created directory {path} (inode {ino})");
     Ok(())
 }
 
@@ -108,16 +108,16 @@ fn remove(image: &Path, pass: Vec<u8>, path: &str, dir: bool) -> Result<(), u8> 
     let mut vol = Volume::open_rw(image, &pass).map_err(crate::exit_of)?;
     let (parent_path, name) = split_path(path);
     if name.is_empty() {
-        eprintln!("不能删除根目录");
+        eprintln!("cannot remove the root directory");
         return Err(1);
     }
     let parent = vol.resolve(parent_path).map_err(crate::exit_of)?;
     if dir {
         vol.rmdir(parent, name).map_err(crate::exit_of)?;
-        println!("已删目录 {path}");
+        println!("removed directory {path}");
     } else {
         vol.unlink(parent, name).map_err(crate::exit_of)?;
-        println!("已删文件 {path}");
+        println!("removed file {path}");
     }
     Ok(())
 }
@@ -127,14 +127,14 @@ fn rename(image: &Path, pass: Vec<u8>, from: &str, to: &str) -> Result<(), u8> {
     let (from_dir, from_name) = split_path(from);
     let (to_dir, to_name) = split_path(to);
     if from_name.is_empty() || to_name.is_empty() {
-        eprintln!("源或目标缺少名字");
+        eprintln!("source or target is missing a name");
         return Err(1);
     }
     let a = vol.resolve(from_dir).map_err(crate::exit_of)?;
     let b = vol.resolve(to_dir).map_err(crate::exit_of)?;
     vol.rename(a, from_name, b, to_name)
         .map_err(crate::exit_of)?;
-    println!("已移动 {from} → {to}");
+    println!("moved {from} → {to}");
     Ok(())
 }
 
@@ -142,7 +142,7 @@ fn truncate(image: &Path, pass: Vec<u8>, path: &str, size: u64) -> Result<(), u8
     let mut vol = Volume::open_rw(image, &pass).map_err(crate::exit_of)?;
     let ino = vol.resolve(path).map_err(crate::exit_of)?;
     vol.truncate(ino, size).map_err(crate::exit_of)?;
-    println!("已把 {path} 设为 {size} 字节");
+    println!("set {path} to {size} bytes");
     Ok(())
 }
 
@@ -156,18 +156,18 @@ fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> 
     const STEP: usize = 4 * 1024 * 1024;
 
     let mut file = File::open(local).map_err(|e| {
-        eprintln!("读本地文件失败：{e}");
+        eprintln!("reading the local file failed: {e}");
         2
     })?;
     let declared = file.metadata().map(|m| m.len()).map_err(|e| {
-        eprintln!("读本地文件失败：{e}");
+        eprintln!("reading the local file failed: {e}");
         2
     })?;
 
     let mut vol = Volume::open_rw(image, &pass).map_err(crate::exit_of)?;
     let (parent_path, name) = split_path(path);
     if name.is_empty() {
-        eprintln!("卷内路径缺少文件名");
+        eprintln!("path in volume is missing the file name");
         return Err(1);
     }
     let parent = vol.resolve(parent_path).map_err(crate::exit_of)?;
@@ -183,7 +183,7 @@ fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> 
     let mut next_report = 256u64 << 20;
     loop {
         let n = read_full(&mut file, &mut buf).map_err(|e| {
-            eprintln!("读本地文件失败：{e}");
+            eprintln!("reading the local file failed: {e}");
             2
         })?;
         if n == 0 {
@@ -197,18 +197,20 @@ fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> 
         }
         off += n as u64;
         if off >= next_report {
-            eprintln!("  已写 {} MiB / {} MiB", off >> 20, declared >> 20);
+            eprintln!("  wrote {} MiB / {} MiB", off >> 20, declared >> 20);
             next_report += 256 << 20;
         }
     }
 
     if off != declared {
         let _ = vol.unlink(parent, name);
-        eprintln!("源文件在写入过程中变了（声明 {declared} B，实读 {off} B）");
+        eprintln!(
+            "the source file changed while it was being written (declared {declared} B, read {off} B)"
+        );
         return Err(7);
     }
 
-    println!("已写入 {path}（inode {ino}，{off} 字节）");
+    println!("wrote {path} (inode {ino}, {off} bytes)");
     Ok(())
 }
 

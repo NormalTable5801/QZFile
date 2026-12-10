@@ -113,7 +113,7 @@ fn physical_usage_is_orders_of_magnitude_below_nominal() {
     let file = std::fs::File::open(&path).unwrap();
     let logical = file.metadata().unwrap().len();
     let Alloc::Known(alloc) = allocated_bytes(&file) else {
-        panic!("本平台读不到分配量");
+        panic!("allocation is unreadable on this platform");
     };
 
     assert_eq!(logical, report.image_bytes);

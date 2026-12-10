@@ -52,7 +52,7 @@ impl FrameKind {
             1 => Ok(Self::Desc),
             2 => Ok(Self::Data),
             3 => Ok(Self::Commit),
-            _ => Err(JournalError::Format("未知帧类型")),
+            _ => Err(JournalError::Format("unknown frame type")),
         }
     }
 }
@@ -86,8 +86,8 @@ pub enum JournalError {
 impl fmt::Display for JournalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Auth => write!(f, "journal 帧认证失败"),
-            Self::Format(m) => write!(f, "journal 帧结构不合法：{m}"),
+            Self::Auth => write!(f, "journal frame failed authentication"),
+            Self::Format(m) => write!(f, "journal frame structure is invalid: {m}"),
         }
     }
 }
@@ -98,7 +98,7 @@ impl Frame {
     /// desc 帧：`targets` 是要写的块，按升序写进去。
     pub fn desc(seq: u64, targets: &[u64]) -> Result<Self, JournalError> {
         if targets.len() > MAX_DESC_TARGETS {
-            return Err(JournalError::Format("desc 目标过多"));
+            return Err(JournalError::Format("desc has too many targets"));
         }
         let mut payload = [0u8; PAYLOAD_LEN];
         for (i, t) in targets.iter().enumerate() {
@@ -108,7 +108,8 @@ impl Frame {
             seq,
             kind: FrameKind::Desc,
             target: 0,
-            len: u32::try_from(targets.len() * 8).map_err(|_| JournalError::Format("desc 过长"))?,
+            len: u32::try_from(targets.len() * 8)
+                .map_err(|_| JournalError::Format("desc is too long"))?,
             nonce: [0u8; 12],
             payload,
         })
@@ -164,10 +165,10 @@ impl Frame {
         if buf[OFF_RESERVED..OFF_RESERVED + 3] != [0, 0, 0]
             || buf[OFF_RESERVED2..OFF_RESERVED2 + 4] != [0, 0, 0, 0]
         {
-            return Err(JournalError::Format("保留字段非 0"));
+            return Err(JournalError::Format("reserved field is non-zero"));
         }
         if buf[OFF_PAD..].iter().any(|b| *b != 0) {
-            return Err(JournalError::Format("帧尾补齐非 0"));
+            return Err(JournalError::Format("frame trailing padding is non-zero"));
         }
         let kind = FrameKind::from_u8(buf[OFF_TYPE])?;
         let len = u32::from_le_bytes([
@@ -176,21 +177,23 @@ impl Frame {
             buf[OFF_LEN + 2],
             buf[OFF_LEN + 3],
         ]);
-        let len = usize::try_from(len).map_err(|_| JournalError::Format("len 越界"))?;
+        let len = usize::try_from(len).map_err(|_| JournalError::Format("len out of range"))?;
         match kind {
             FrameKind::Desc => {
                 if len % 8 != 0 || len > PAYLOAD_LEN {
-                    return Err(JournalError::Format("desc 的 len 不是 8 的倍数或越界"));
+                    return Err(JournalError::Format(
+                        "desc len is not a multiple of 8, or out of range",
+                    ));
                 }
             }
             FrameKind::Data => {
                 if len != PAYLOAD_LEN {
-                    return Err(JournalError::Format("data 的 len 必须是 4124"));
+                    return Err(JournalError::Format("data len must be 4124"));
                 }
             }
             FrameKind::Commit => {
                 if len != 0 {
-                    return Err(JournalError::Format("commit 的 len 必须是 0"));
+                    return Err(JournalError::Format("commit len must be 0"));
                 }
             }
         }
@@ -206,7 +209,7 @@ impl Frame {
             seq: u64::from_le_bytes(seq),
             kind,
             target: u64::from_le_bytes(target),
-            len: u32::try_from(len).map_err(|_| JournalError::Format("len 越界"))?,
+            len: u32::try_from(len).map_err(|_| JournalError::Format("len out of range"))?,
             nonce,
             payload,
         })

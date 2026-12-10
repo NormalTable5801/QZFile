@@ -7,13 +7,19 @@
 //! 只打印"没实现"和"现在能做什么"，退出码 9（docs/ERRORS.md 的"未实现"）。
 
 pub(crate) fn rekey() -> Result<(), u8> {
-    eprintln!("rekey 要重写全部数据块（只在 write_ops 逼近 2^32 时才需要），本版本未实现");
-    eprintln!("  能做的：doctor 看 write_ops；接近上限时另建新卷再拷数据");
+    eprintln!(
+        "rekey rewrites every data block (needed only when write_ops approaches 2^32); not implemented in this version"
+    );
+    eprintln!(
+        "  what you can do: check write_ops with doctor; near the limit, create a new volume and copy the data"
+    );
     Err(9)
 }
 
 pub(crate) fn lease() -> Result<(), u8> {
-    eprintln!("lease 子系统未实现：布局里预留了租约块，但没有 holder / 心跳 / 接管");
-    eprintln!("  能做的：不要在两台机器上同时写同一个卷");
+    eprintln!(
+        "the lease subsystem is not implemented: the layout reserves lease blocks, but there is no holder, heartbeat, or takeover"
+    );
+    eprintln!("  what you can do: do not write the same volume from two machines at once");
     Err(9)
 }

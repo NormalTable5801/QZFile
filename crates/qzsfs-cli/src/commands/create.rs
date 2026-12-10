@@ -19,22 +19,27 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     let a = parse(args)?;
 
     let layout = Layout::from_size_bytes(a.size).map_err(|e| {
-        eprintln!("容量不合法：{e}");
-        eprintln!("--size 取值 64M–16T，1024 进制（K/M/G/T），必须 4 KiB 对齐");
+        eprintln!("invalid capacity: {e}");
+        eprintln!("--size ranges from 64M to 16T, base 1024 (K/M/G/T), and must be 4 KiB aligned");
         1
     })?;
 
     let Some(pass) = a.pass else {
-        eprintln!("建卷要口令：给 --passphrase-file 或设 QZSFS_PASSPHRASE");
+        eprintln!(
+            "creating an image needs a passphrase: pass --passphrase-file or set QZSFS_PASSPHRASE"
+        );
         return Err(1);
     };
     if pass.is_empty() {
-        eprintln!("口令不能为空");
+        eprintln!("passphrase must not be empty");
         return Err(1);
     }
 
     if a.image.exists() && !a.force {
-        eprintln!("目标已存在：{}（要覆盖加 --force）", a.image.display());
+        eprintln!(
+            "target exists: {} (add --force to overwrite)",
+            a.image.display()
+        );
         return Err(7);
     }
 
@@ -55,9 +60,9 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
         }
     })?;
 
-    println!("已建卷 {}", a.image.display());
+    println!("image created: {}", a.image.display());
     println!(
-        "  标称容量   {}（{} 块 × 4 KiB）",
+        "  nominal    {} ({} blocks × 4 KiB)",
         human(layout.nominal_bytes()),
         layout.total_blocks
     );
@@ -66,7 +71,7 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     });
 
     println!(
-        "  镜像长度   {}（标称 {} + 固定开销 {}）",
+        "  image size {} (nominal {} + fixed overhead {})",
         human(report.image_bytes),
         human(report.layout.nominal_bytes()),
         human(
@@ -77,31 +82,33 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     );
     match alloc {
         qzsfs_device::fs::Alloc::Known(bytes) => println!(
-            "  物理占用   {}（落盘 {} 块）",
+            "  physical   {} ({} blocks on disk)",
             human(bytes),
             report.blocks_written
         ),
         qzsfs_device::fs::Alloc::Unsupported => {
-            println!("  物理占用   读不到（本平台不报已分配量）")
+            println!("  physical   unreadable (this platform does not report allocation)")
         }
     }
     if report.effective_sparse {
-        println!("  稀疏       ✓ 生效（{}）", report.sparse.describe());
+        println!("  sparse     ✓ active ({})", report.sparse.describe());
     } else {
         eprintln!(
-            "  稀疏       ⚠ 没生效：宿主不保留空洞，这个卷会按镜像长度（约 {}）占用磁盘。",
+            "  sparse     ⚠ not active: the host does not keep holes, so this image takes its full size (about {}).",
             human(report.image_bytes)
         );
-        eprintln!("             卷本身可用。想省盘就把镜像放到本地 NTFS / ext4 卷上重建；");
         eprintln!(
-            "             宿主返回的是「{}」。",
+            "             The volume still works. To save disk, put the image on a local NTFS / ext4 volume and create it again;"
+        );
+        eprintln!(
+            "             the host reports \"{}\".",
             report.sparse.describe()
         );
     }
-    println!("  卷标       {}", a.label);
+    println!("  label      {}", a.label);
     println!("  image_uuid {}", hex(&report.image_uuid));
     println!(
-        "  密钥槽     1 / {}（口令槽，Argon2id 256 MiB / 3 轮 / 4 道）",
+        "  key slots  1 / {} (passphrase slot, Argon2id 256 MiB / 3 passes / 4 lanes)",
         qzsfs_format::KEY_SLOTS
     );
     println!("  write_ops  {}", report.write_ops);
@@ -133,7 +140,7 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
             "--size" => {
                 let v = take_value(args, &mut i, arg)?;
                 size = Some(qzsfs_format::parse_size(v).map_err(|e| {
-                    eprintln!("--size 解析不了：{v}（{e}；例：8G / 512M）");
+                    eprintln!("cannot parse --size: {v} ({e}; examples: 8G / 512M)");
                     1
                 })?);
             }
@@ -146,11 +153,16 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
             }
             "--passphrase-fd" => {
                 let raw = take_value(args, &mut i, arg)?;
-                pass_fd = Some(parse_fd(raw, arg, "一个非负整数", true)?);
+                pass_fd = Some(parse_fd(raw, arg, "a non-negative integer", true)?);
             }
             other if other.starts_with("--passphrase-fd=") => {
                 let raw = &other["--passphrase-fd=".len()..];
-                pass_fd = Some(parse_fd(raw, "--passphrase-fd", "一个非负整数", true)?);
+                pass_fd = Some(parse_fd(
+                    raw,
+                    "--passphrase-fd",
+                    "a non-negative integer",
+                    true,
+                )?);
                 i += 1;
             }
             "--passphrase-file" => {
@@ -158,7 +170,7 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
                 pass = Some(pass::read_pass_file(f)?);
             }
             other if other.starts_with("--") => {
-                eprintln!("未知参数 {other}");
+                eprintln!("unknown argument {other}");
                 return Err(1);
             }
             other => {
@@ -179,11 +191,11 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
     }
 
     if positional.len() > 1 {
-        eprintln!("create 只收一个镜像路径，多给了：{}", positional[1]);
+        eprintln!("create takes one image path; got more: {}", positional[1]);
         return Err(1);
     }
     let Some(image) = positional.first().map(PathBuf::from) else {
-        eprintln!("create 需要镜像路径");
+        eprintln!("create needs an image path");
         usage::print();
         return Err(1);
     };

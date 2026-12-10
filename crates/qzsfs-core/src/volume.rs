@@ -82,16 +82,19 @@ impl MountError {
 impl fmt::Display for MountError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(e) => write!(f, "读镜像失败：{e}"),
-            Self::Format(m) => write!(f, "结构不合法：{m}"),
-            Self::Unlock => write!(f, "解锁失败：口令错误或密钥槽被改"),
-            Self::Auth => write!(f, "认证失败：数据被篡改"),
-            Self::Layout(m) => write!(f, "布局不一致：{m}"),
-            Self::NotFound => write!(f, "路径不存在"),
-            Self::NoSpace => write!(f, "容量用尽：卷内可用空间不足"),
-            Self::Exists => write!(f, "目标已存在"),
-            Self::NotEmpty => write!(f, "目录非空"),
-            Self::ReadOnly => write!(f, "只读打开，不能写"),
+            Self::Io(e) => write!(f, "reading the image failed: {e}"),
+            Self::Format(m) => write!(f, "invalid structure: {m}"),
+            Self::Unlock => write!(
+                f,
+                "unlock failed: wrong passphrase, or the key slot was modified"
+            ),
+            Self::Auth => write!(f, "authentication failed: data was tampered with"),
+            Self::Layout(m) => write!(f, "layout mismatch: {m}"),
+            Self::NotFound => write!(f, "path does not exist"),
+            Self::NoSpace => write!(f, "out of space: the volume has no free blocks"),
+            Self::Exists => write!(f, "target already exists"),
+            Self::NotEmpty => write!(f, "directory is not empty"),
+            Self::ReadOnly => write!(f, "opened read-only; cannot write"),
         }
     }
 }
@@ -109,8 +112,8 @@ impl From<qzsfs_crypto::QsError> for MountError {
         match e {
             qzsfs_crypto::QsError::Unlock => Self::Unlock,
             qzsfs_crypto::QsError::Auth => Self::Auth,
-            qzsfs_crypto::QsError::Format => Self::Format("密码层拒绝"),
-            qzsfs_crypto::QsError::Params => Self::Format("KDF 参数不合法"),
+            qzsfs_crypto::QsError::Format => Self::Format("rejected by the crypto layer"),
+            qzsfs_crypto::QsError::Params => Self::Format("KDF parameters are invalid"),
         }
     }
 }
@@ -180,7 +183,9 @@ impl Volume {
         let ha = valid_header(&sb_a);
         let hb = valid_header(&sb_b);
         if ha.is_none() && hb.is_none() {
-            return Err(MountError::Format("两块超级块的明文头都不合法"));
+            return Err(MountError::Format(
+                "neither superblock has a valid plain header",
+            ));
         }
 
         let (uuid, slot_index, dek) =
@@ -189,7 +194,9 @@ impl Volume {
         if let Some(b) = hb.as_ref()
             && b.image_uuid() != uuid
         {
-            return Err(MountError::Layout("A/B 两份超级块的 image_uuid 不一致"));
+            return Err(MountError::Layout(
+                "the two superblocks disagree on image_uuid",
+            ));
         }
 
         let keys = ImageKeys::derive(&dek, &uuid);
@@ -197,7 +204,7 @@ impl Volume {
             pick_superblock(&sb_a, &sb_b, ha.as_ref(), hb.as_ref(), &keys)?;
 
         let layout = Layout::from_total_blocks(header_total_blocks)
-            .map_err(|_| MountError::Layout("total_blocks 无法推出布局"))?;
+            .map_err(|_| MountError::Layout("total_blocks does not imply a layout"))?;
         check_layout(&layout, &body)?;
         check_image_len(&file, &layout)?;
         if !allow_dirty {
@@ -247,7 +254,7 @@ impl Volume {
     /// 读一个数据块（分离区：密文、nonce、tag 三处）。
     pub fn read_data_block(&mut self, index: u64) -> Result<[u8; BLOCK_SIZE as usize], MountError> {
         if index >= self.body.total_blocks {
-            return Err(MountError::Format("数据块序号越界"));
+            return Err(MountError::Format("data block index out of range"));
         }
         let ct = self.read_block(self.body.data_start + index)?;
         let (nb, no) = self.layout.nonce_slot(index);
@@ -273,7 +280,7 @@ impl Volume {
     /// 读 inode。`ino` 必须 < `inode_count`。
     pub fn read_inode(&mut self, ino: u64) -> Result<Inode, MountError> {
         if ino >= self.body.inode_count {
-            return Err(MountError::Format("inode 号越界"));
+            return Err(MountError::Format("inode number out of range"));
         }
         let per_block = 15u64;
         let block = self.body.inode_table_start + ino / per_block;
@@ -286,26 +293,30 @@ impl Volume {
     pub fn read_dir(&mut self, ino: u64) -> Result<Vec<DirEntry>, MountError> {
         let node = self.read_inode(ino)?;
         if !node.is_dir() {
-            return Err(MountError::Format("不是目录"));
+            return Err(MountError::Format("not a directory"));
         }
         let mut out = Vec::new();
         let mut dir_generation: Option<u32> = None;
         for logic in 0..node.data_blocks() {
             let phys = self.map_block(&node, logic)?;
             let Some(phys) = phys else {
-                return Err(MountError::Format("目录有空洞"));
+                return Err(MountError::Format("directory has a hole"));
             };
             let plain = self.read_data_block(phys)?;
             let (generation, entries) = parse_dir_block(&plain, &self.keys.k_name, ino)?;
             match dir_generation {
                 None => dir_generation = Some(generation),
                 Some(g) if g != generation => {
-                    return Err(MountError::Format("目录各块的 dir_generation 不一致"));
+                    return Err(MountError::Format(
+                        "directory blocks disagree on dir_generation",
+                    ));
                 }
                 Some(_) => {}
             }
             if !crate::dir::keys_ascending(&entries) {
-                return Err(MountError::Format("目录块条目未按 key 升序"));
+                return Err(MountError::Format(
+                    "directory block entries are not sorted by key",
+                ));
             }
             out.extend(entries);
         }
@@ -316,11 +327,11 @@ impl Volume {
     pub fn lookup(&mut self, parent: u64, name: &[u8]) -> Result<Option<u64>, MountError> {
         let node = self.read_inode(parent)?;
         if !node.is_dir() {
-            return Err(MountError::Format("不是目录"));
+            return Err(MountError::Format("not a directory"));
         }
         let phys = self
             .map_block(&node, 0)?
-            .ok_or(MountError::Format("目录首块是空洞"))?;
+            .ok_or(MountError::Format("the first directory block is a hole"))?;
         let plain = self.read_data_block(phys)?;
         let (generation, _) = crate::dir::parse_dir_block(&plain, &self.keys.k_name, parent)?;
         let aad = crate::dir::dir_aad(parent, generation);
@@ -382,7 +393,7 @@ impl Volume {
     pub fn read_file(&mut self, ino: u64) -> Result<Vec<u8>, MountError> {
         let node = self.read_inode(ino)?;
         if node.is_dir() {
-            return Err(MountError::Format("是目录，不是文件"));
+            return Err(MountError::Format("is a directory, not a file"));
         }
         if node.is_symlink() && node.size <= 60 {
             return Ok(node.symlink_inline[..node.size as usize].to_vec());
@@ -416,7 +427,7 @@ impl Volume {
     ) -> Result<Vec<u8>, MountError> {
         let node = self.read_inode(ino)?;
         if node.is_dir() {
-            return Err(MountError::Format("是目录，不是文件"));
+            return Err(MountError::Format("is a directory, not a file"));
         }
         if offset >= node.size || len == 0 {
             return Ok(Vec::new());
@@ -471,7 +482,7 @@ impl Volume {
 
     fn read_extent_tree(&mut self, phys: u64, depth: u8) -> Result<Vec<Extent>, MountError> {
         if depth > 8 {
-            return Err(MountError::Format("extent 树过深"));
+            return Err(MountError::Format("extent tree is too deep"));
         }
         let block = self.read_data_block(phys)?;
         let level = block[0];
@@ -479,7 +490,7 @@ impl Volume {
         let mut out = Vec::new();
         if level == 0 {
             if count > 255 || 16 + count * 16 > BLOCK_SIZE as usize {
-                return Err(MountError::Format("extent 叶节点 count 越界"));
+                return Err(MountError::Format("extent leaf count out of range"));
             }
             for i in 0..count {
                 let at = 16 + i * 16;
@@ -487,7 +498,7 @@ impl Volume {
                 let p = u32::from_le_bytes(block[at + 4..at + 8].try_into().unwrap_or([0; 4]));
                 let len = u32::from_le_bytes(block[at + 8..at + 12].try_into().unwrap_or([0; 4]));
                 if len == 0 {
-                    return Err(MountError::Format("extent 长度为 0"));
+                    return Err(MountError::Format("extent length is 0"));
                 }
                 out.push(Extent {
                     logic,
@@ -497,7 +508,9 @@ impl Volume {
             }
         } else {
             if count > 255 || 16 + count * 16 > BLOCK_SIZE as usize {
-                return Err(MountError::Format("extent 内部节点 count 越界"));
+                return Err(MountError::Format(
+                    "extent interior node count out of range",
+                ));
             }
             for i in 0..count {
                 let at = 16 + i * 16;
@@ -567,14 +580,16 @@ fn check_layout(layout: &Layout, body: &SuperblockBody) -> Result<(), MountError
     for (name, want, got) in pairs {
         if want != got {
             let _ = name;
-            return Err(MountError::Layout("体里的区域参数与 §2 的算术不一致"));
+            return Err(MountError::Layout(
+                "the body's region parameters disagree with the arithmetic in §2",
+            ));
         }
     }
     if body.free_blocks > body.total_blocks {
-        return Err(MountError::Layout("free_blocks 超过 total_blocks"));
+        return Err(MountError::Layout("free_blocks exceeds total_blocks"));
     }
     if body.root_inode >= body.inode_count {
-        return Err(MountError::Layout("root_inode 越界"));
+        return Err(MountError::Layout("root_inode out of range"));
     }
     Ok(())
 }
@@ -657,9 +672,13 @@ fn pick_superblock(
         };
         let body = SuperblockBody::parse(&body_plain).map_err(|e| {
             MountError::Format(match e {
-                qzsfs_format::BodyError::NonZeroReserved => "超级块体保留区非 0",
-                qzsfs_format::BodyError::UndefinedStateBit => "超级块体 state 含未定义位",
-                qzsfs_format::BodyError::BadLabel => "超级块体卷标不合法",
+                qzsfs_format::BodyError::NonZeroReserved => {
+                    "superblock body reserved area is non-zero"
+                }
+                qzsfs_format::BodyError::UndefinedStateBit => {
+                    "superblock body state has undefined bits"
+                }
+                qzsfs_format::BodyError::BadLabel => "superblock body volume label is invalid",
             })
         })?;
         candidates.push((seq, body, h.total_blocks(), block));
@@ -676,7 +695,9 @@ fn pick_superblock(
 fn check_image_len(file: &File, layout: &Layout) -> Result<(), MountError> {
     let expected = layout.image_blocks * BLOCK_SIZE;
     if file.metadata()?.len() < expected {
-        return Err(MountError::Format("镜像长度不足，疑似被截断"));
+        return Err(MountError::Format(
+            "image is shorter than expected; it looks truncated",
+        ));
     }
     Ok(())
 }
@@ -685,12 +706,12 @@ fn check_image_len(file: &File, layout: &Layout) -> Result<(), MountError> {
 fn check_clean(body: &SuperblockBody) -> Result<(), MountError> {
     if body.state & qzsfs_format::body::STATE_NEEDS_RECOVERY != 0 {
         return Err(MountError::Layout(
-            "卷标记 needs_recovery，先跑 recover 再挂",
+            "the volume is marked needs_recovery; run recover before mounting",
         ));
     }
     if body.journal_head != body.journal_tail {
         return Err(MountError::Layout(
-            "journal 未清空（head≠tail），先跑 recover",
+            "journal is not empty (head≠tail); run recover first",
         ));
     }
     Ok(())

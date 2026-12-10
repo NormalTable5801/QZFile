@@ -41,12 +41,12 @@ impl Volume {
         }
         let mut node = self.read_inode(ino)?;
         if node.is_dir() {
-            return Err(MountError::Format("是目录，不能写"));
+            return Err(MountError::Format("is a directory; cannot write"));
         }
         let end = usize::try_from(offset)
             .ok()
             .and_then(|o| o.checked_add(data.len()))
-            .ok_or(MountError::Format("偏移过大"))?;
+            .ok_or(MountError::Format("offset too large"))?;
         let end = end as u64;
         let old_size = node.size;
         let old_blocks = node.data_blocks();
@@ -140,7 +140,7 @@ impl Volume {
             return Ok((runs, 0));
         }
         if runs.len() > 255 {
-            return Err(MountError::Format("extent 叶节点装不下这么多段"));
+            return Err(MountError::Format("extent leaf cannot hold that many runs"));
         }
         let leaf = if old_leaf != 0 {
             old_leaf
@@ -152,7 +152,7 @@ impl Volume {
         let mut plain = [0u8; BS];
         plain[2..4].copy_from_slice(
             &u16::try_from(runs.len())
-                .map_err(|_| MountError::Format("extent 条目过多"))?
+                .map_err(|_| MountError::Format("too many extent entries"))?
                 .to_le_bytes(),
         );
         for (k, e) in runs.iter().enumerate() {
@@ -176,7 +176,7 @@ impl Volume {
             }
         }
         if out.len() as u64 != blocks {
-            return Err(MountError::Format("文件有空洞"));
+            return Err(MountError::Format("file has a hole"));
         }
         Ok(out)
     }
@@ -197,7 +197,7 @@ impl Volume {
         self.require_rw()?;
         let mut node = self.read_inode(ino)?;
         if node.is_dir() {
-            return Err(MountError::Format("是目录，不能 truncate"));
+            return Err(MountError::Format("is a directory; cannot truncate"));
         }
         let old_blocks = node.data_blocks();
         let new_blocks = new_size.div_ceil(BLOCK_SIZE);

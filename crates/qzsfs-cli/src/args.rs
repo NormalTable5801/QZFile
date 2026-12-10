@@ -35,7 +35,7 @@ pub(crate) fn take_value<'a>(args: &'a [String], i: &mut usize, flag: &str) -> R
             Ok(v.as_str())
         }
         None => {
-            eprintln!("{flag} 缺值");
+            eprintln!("{flag} needs a value");
             Err(1)
         }
     }
@@ -50,7 +50,7 @@ pub(crate) fn parse_fd(raw: &str, flag: &str, demand: &str, nonneg: bool) -> Res
     match raw.parse::<i32>() {
         Ok(n) if !nonneg || n >= 0 => Ok(n),
         _ => {
-            eprintln!("{flag} 要{demand}，而不是 {raw:?}");
+            eprintln!("{flag} expects {demand}, not {raw:?}");
             Err(1)
         }
     }
@@ -83,24 +83,29 @@ pub(crate) fn parse_common(args: &[String]) -> Result<Args, u8> {
             }
             "--new-passphrase-fd" => {
                 let raw = take_value(args, &mut i, arg)?;
-                new_pass_fd = Some(parse_fd(raw, arg, "一个整数 fd", false)?);
+                new_pass_fd = Some(parse_fd(raw, arg, "an integer fd", false)?);
             }
             "--passphrase-fd" => {
                 let raw = take_value(args, &mut i, arg)?;
-                pass_fd = Some(parse_fd(raw, arg, "一个整数 fd", false)?);
+                pass_fd = Some(parse_fd(raw, arg, "an integer fd", false)?);
             }
             other if other.starts_with("--new-passphrase-fd=") => {
                 let raw = &other["--new-passphrase-fd=".len()..];
-                new_pass_fd = Some(parse_fd(raw, "--new-passphrase-fd", "一个整数 fd", false)?);
+                new_pass_fd = Some(parse_fd(
+                    raw,
+                    "--new-passphrase-fd",
+                    "an integer fd",
+                    false,
+                )?);
                 i += 1;
             }
             other if other.starts_with("--passphrase-fd=") => {
                 let raw = &other["--passphrase-fd=".len()..];
-                pass_fd = Some(parse_fd(raw, "--passphrase-fd", "一个整数 fd", false)?);
+                pass_fd = Some(parse_fd(raw, "--passphrase-fd", "an integer fd", false)?);
                 i += 1;
             }
             other if other.starts_with("--") => {
-                eprintln!("未知参数 {other}");
+                eprintln!("unknown argument {other}");
                 return Err(1);
             }
             other => {

@@ -34,7 +34,7 @@ impl Report {
     }
 
     fn skip(&self, label: &str, why: &str) {
-        println!("  – {label}  跳过：{why}");
+        println!("  - {label}  skipped: {why}");
     }
 
     /// 不判红：卷是可用的，只是费盘。但必须被看见。
@@ -61,19 +61,22 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
     let (sb_a, sb_b) = match read_superblocks(image) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("读超级块失败：{e}");
+            eprintln!("reading the superblock failed: {e}");
             return Err(2);
         }
     };
     headers(&mut r, &sb_a, &sb_b);
     sparseness(&mut r, image, &sb_a, &sb_b);
 
-    println!("[卷内]");
+    println!("[volume]");
     let Some(pass) = pass else {
-        r.skip("开卷", "需要口令（--passphrase-file 或 QZSFS_PASSPHRASE）");
-        r.skip("journal 状态", "需要口令");
-        r.skip("fsck", "需要口令");
-        r.skip("write_ops", "需要口令");
+        r.skip(
+            "open volume",
+            "passphrase required (--passphrase-file or QZSFS_PASSPHRASE)",
+        );
+        r.skip("journal state", "passphrase required");
+        r.skip("fsck", "passphrase required");
+        r.skip("write_ops", "passphrase required");
         return finish(r);
     };
 
@@ -104,15 +107,15 @@ fn sparseness(
             .filter(|h| h.validate().is_ok())
     });
     let Some(header) = header else {
-        r.skip("稀疏", "明文头不可用，推不出标称容量");
+        r.skip("sparse", "plain header unusable; nominal capacity unknown");
         return;
     };
     let Ok(layout) = Layout::from_total_blocks(header.total_blocks()) else {
-        r.skip("稀疏", "total_blocks 推不出布局");
+        r.skip("sparse", "total_blocks does not imply a layout");
         return;
     };
     let Ok(file) = std::fs::File::open(image) else {
-        r.skip("稀疏", "打不开镜像");
+        r.skip("sparse", "cannot open the image");
         return;
     };
     match qzsfs_device::fs::allocated_bytes(&file) {
@@ -120,18 +123,18 @@ fn sparseness(
             let nominal = layout.nominal_bytes();
             if bytes.saturating_mul(2) > nominal {
                 r.warn(
-                    "稀疏",
+                    "sparse",
                     format!(
-                        "物理占用 {} ≈ 标称容量 {}：镜像没有稀疏（SMB / exFAT / 旧版建卷），磁盘会被占满",
+                        "physical {} ≈ nominal {}: the image is not sparse (SMB / exFAT / created by an older version), so the disk will fill up",
                         human(bytes),
                         human(nominal)
                     ),
                 );
             } else {
                 r.ok(
-                    "稀疏",
+                    "sparse",
                     format!(
-                        "物理占用 {} / 标称 {}（{:.1}%）",
+                        "physical {} / nominal {} ({:.1}%)",
                         human(bytes),
                         human(nominal),
                         (bytes as f64) * 100.0 / (nominal as f64)
@@ -139,32 +142,37 @@ fn sparseness(
                 );
             }
         }
-        qzsfs_device::fs::Alloc::Unsupported => r.skip("稀疏", "本平台读不到分配量"),
+        qzsfs_device::fs::Alloc::Unsupported => {
+            r.skip("sparse", "allocation is unreadable on this platform")
+        }
     }
 }
 
 /// 第零段：运行时加固（平台能力，不是这个卷的属性）。
 fn harden(r: &mut Report) {
-    println!("[加固]");
+    println!("[hardening]");
     let h3 = qzsfs_device::harden::deny_dump();
     match h3 {
-        qzsfs_device::Harden::Applied => r.ok("H3 禁 dump", "applied（PR_SET_DUMPABLE=0）"),
-        qzsfs_device::Harden::Mitigated => r.ok(
-            "H3 禁 dump",
-            "mitigated（进程 DACL 已收紧；管理员仍可 dump）",
-        ),
-        qzsfs_device::Harden::Unsupported => {
-            r.skip("H3 禁 dump", "本平台没有等价物（见 THREAT-MODEL）")
+        qzsfs_device::Harden::Applied => {
+            r.ok("H3 dump suppression", "applied（PR_SET_DUMPABLE=0）")
         }
-        qzsfs_device::Harden::Failed(why) => r.bad("H3 禁 dump", format!("failed：{why}")),
+        qzsfs_device::Harden::Mitigated => r.ok(
+            "H3 dump suppression",
+            "mitigated (process DACL tightened; administrators can still dump)",
+        ),
+        qzsfs_device::Harden::Unsupported => r.skip(
+            "H3 dump suppression",
+            "no equivalent on this platform (see THREAT-MODEL)",
+        ),
+        qzsfs_device::Harden::Failed(why) => r.bad("H3 dump suppression", format!("failed：{why}")),
     }
     if let Some(allowed) = qzsfs_device::harden::dumpable() {
         r.ok(
             "dumpable",
             if allowed {
-                "仍是 1（加固没生效）"
+                "still 1 (hardening did not take effect)"
             } else {
-                "0（内核已挡）"
+                "0 (blocked by the kernel)"
             },
         );
     }
@@ -172,28 +180,40 @@ fn harden(r: &mut Report) {
 
 /// 第一段：明文头（零密码学）。两块都读到了才比 uuid，只有一块也继续查槽。
 fn headers(r: &mut Report, sb_a: &[u8; BLOCK_SIZE as usize], sb_b: &[u8; BLOCK_SIZE as usize]) {
-    println!("[结构]");
+    println!("[structure]");
     let ha = check_header(r, "A", sb_a);
     let hb = check_header(r, "B", sb_b);
     match (ha, hb) {
         (Some(a), Some(b)) => {
             if a.image_uuid() == b.image_uuid() {
-                r.ok("A/B uuid 一致", hex(&a.image_uuid()));
+                r.ok("A/B uuid match", hex(&a.image_uuid()));
             } else {
-                r.bad("A/B uuid 不一致", "两份头各自指向不同的卷");
+                r.bad(
+                    "A/B uuid differ",
+                    "the two headers point to different volumes",
+                );
             }
             check_slots(r, sb_a);
         }
         (Some(_a), None) => {
-            r.bad("B 不可用", "A 还有效，但双副本冗余已经名存实亡");
+            r.bad(
+                "B unusable",
+                "A is still valid, but the two-copy redundancy is nominal",
+            );
             check_slots(r, sb_a);
         }
         (None, Some(_b)) => {
-            r.bad("A 不可用", "B 还有效，但双副本冗余已经名存实亡");
+            r.bad(
+                "A unusable",
+                "B is still valid, but the two-copy redundancy is nominal",
+            );
             check_slots(r, sb_b);
         }
         (None, None) => {
-            r.bad("A/B 都不可用", "不是 QZSFS 卷，或两块头都被改过");
+            r.bad(
+                "both A and B unusable",
+                "not a QZSFS volume, or both headers were modified",
+            );
         }
     }
 }
@@ -202,11 +222,14 @@ fn headers(r: &mut Report, sb_a: &[u8; BLOCK_SIZE as usize], sb_b: &[u8; BLOCK_S
 fn open_volume(r: &mut Report, image: &Path, pass: &[u8]) -> Option<Volume> {
     match Volume::open(image, pass) {
         Ok(v) => {
-            r.ok("开卷", "解锁成功；布局逐字段比对通过；镜像长度满足");
+            r.ok(
+                "open volume",
+                "unlocked; layout matches field by field; image length is sufficient",
+            );
             Some(v)
         }
         Err(e) => {
-            r.bad("开卷", e.to_string());
+            r.bad("open volume", e.to_string());
             None
         }
     }
@@ -216,14 +239,14 @@ fn open_volume(r: &mut Report, image: &Path, pass: &[u8]) -> Option<Volume> {
 fn journal(r: &mut Report, vol: &Volume) {
     if vol.body.journal_head == vol.body.journal_tail {
         r.ok(
-            "journal 干净",
+            "journal clean",
             format!("head = tail = {}", vol.body.journal_head),
         );
     } else {
         r.bad(
-            "journal 未清空",
+            "journal not empty",
             format!(
-                "head = {} / tail = {}，先跑 recover",
+                "head = {} / tail = {}; run recover first",
                 vol.body.journal_head, vol.body.journal_tail
             ),
         );
@@ -236,16 +259,16 @@ fn capacity(r: &mut Report, vol: &Volume) {
     if let Some(l) = layout {
         let fs = vol.statfs();
         r.ok(
-            "容量",
+            "capacity",
             format!(
-                "标称 {} / 镜像 {} / 可用 {}",
+                "nominal {} / image {} / free {}",
                 human(l.nominal_bytes()),
                 human(l.image_bytes()),
                 human(fs.free_bytes())
             ),
         );
     } else {
-        r.bad("容量", "total_blocks 推不出布局");
+        r.bad("capacity", "total_blocks does not imply a layout");
     }
 }
 
@@ -255,12 +278,12 @@ fn ops_headroom(r: &mut Report, vol: &Volume) {
     if ops >= 1u64 << 32 {
         r.bad(
             "write_ops",
-            format!("{ops} 已达上限，必须 rekey 才能继续写"),
+            format!("{ops} has reached the limit; rekey is required before writing"),
         );
     } else if ops >= 1u64 << 31 {
-        r.bad("write_ops", format!("{ops} 已过半，尽快 rekey"));
+        r.bad("write_ops", format!("{ops} is past halfway; rekey soon"));
     } else {
-        r.ok("write_ops", format!("{ops}（上限 2^32）"));
+        r.ok("write_ops", format!("{ops} (limit 2^32)"));
     }
 }
 
@@ -270,13 +293,16 @@ fn scan(r: &mut Report, vol: &mut Volume) {
         Ok(rep) if rep.is_clean() => r.ok(
             "fsck",
             format!(
-                "0 项问题（inode {} / 目录 {} / 文件 {} / 块 {}）",
+                "0 problems (inodes {} / dirs {} / files {} / blocks {})",
                 rep.inodes_live, rep.dirs, rep.files, rep.data_blocks_owned
             ),
         ),
         Ok(rep) => r.bad(
             "fsck",
-            format!("{} 项问题，跑 `qzsfs fsck` 看明细", rep.issues.len()),
+            format!(
+                "{} problems; run `qzsfs fsck` for details",
+                rep.issues.len()
+            ),
         ),
         Err(e) => r.bad("fsck", e.to_string()),
     }
@@ -284,10 +310,10 @@ fn scan(r: &mut Report, vol: &mut Volume) {
 
 fn finish(r: Report) -> Result<(), u8> {
     if r.fails == 0 {
-        println!("结论：健康（0 项阻断）");
+        println!("verdict: healthy (0 blockers)");
         Ok(())
     } else {
-        eprintln!("结论：{} 项阻断，先处理再挂载", r.fails);
+        eprintln!("verdict: {} blockers; fix them before mounting", r.fails);
         Err(6)
     }
 }
@@ -313,18 +339,24 @@ fn check_header<'a>(
     let header = match PlainHeader::parse(raw) {
         Ok(h) => h,
         Err(e) => {
-            r.bad(&format!("明文头 {which}"), format!("解析失败：{e}"));
+            r.bad(
+                &format!("plain header {which}"),
+                format!("parse failed: {e}"),
+            );
             return None;
         }
     };
     if let Err(e) = header.validate() {
-        r.bad(&format!("明文头 {which}"), format!("校验失败：{e}"));
+        r.bad(
+            &format!("plain header {which}"),
+            format!("validation failed: {e}"),
+        );
         return None;
     }
     r.ok(
-        &format!("明文头 {which}"),
+        &format!("plain header {which}"),
         format!(
-            "ver {} / 块 {} B / 标称 {} 块 / seq {}",
+            "ver {} / block {} B / nominal {} blocks / seq {}",
             header.format_ver(),
             header.block_size(),
             header.total_blocks(),
@@ -349,27 +381,33 @@ fn check_slots(r: &mut Report, raw: &[u8; BLOCK_SIZE as usize]) {
         let arr: &[u8; qzsfs_crypto::SLOT_LEN] = match slot.try_into() {
             Ok(a) => a,
             Err(_) => {
-                r.bad("密钥槽", format!("槽 {i} 长度不是 128 B"));
+                r.bad("key slots", format!("slot {i} length is not 128 B"));
                 continue;
             }
         };
         match slot_params(arr) {
-            Ok(p) if p == SlotParams::V1 => details.push(format!("#{i} 口令槽 v1")),
+            Ok(p) if p == SlotParams::V1 => details.push(format!("#{i} passphrase slot v1")),
             Ok(p) => details.push(format!(
-                "#{i} 口令槽 自定义参数 {} MiB / {} 轮 / {} 道",
+                "#{i} passphrase slot, custom parameters {} MiB / {} passes / {} lanes",
                 p.m_cost / 1024,
                 p.t_cost,
                 p.p_cost
             )),
-            Err(_) => r.bad("密钥槽", format!("槽 {i} 的 kdf_id / type 不合法")),
+            Err(_) => r.bad(
+                "key slots",
+                format!("slot {i} has an invalid kdf_id / type"),
+            ),
         }
     }
     if used == 0 {
-        r.bad("密钥槽", "一个都没用：这卷谁都解不开（除非刚 destroy）");
+        r.bad(
+            "key slots",
+            "none in use: nothing can unlock this volume (unless it was just destroyed)",
+        );
     } else {
         r.ok(
-            "密钥槽",
-            format!("已用 {used} / {KEY_SLOTS}：{}", details.join("；")),
+            "key slots",
+            format!("used {used} / {KEY_SLOTS}: {}", details.join("；")),
         );
     }
 }

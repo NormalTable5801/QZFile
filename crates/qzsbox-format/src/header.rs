@@ -89,17 +89,22 @@ impl QbError {
 impl fmt::Display for QbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Truncated => write!(f, "文件不足 176 字节，连头与槽都不完整"),
-            Self::BadMagic => write!(f, "magic 不匹配，不是 QZSBOX 胶囊"),
-            Self::UnsupportedVersion => write!(f, "未知格式版本"),
-            Self::UnsupportedCapsuleType => write!(f, "本版本不支持签名信封"),
-            Self::UnknownAead => write!(f, "未知 AEAD 套件"),
-            Self::UnknownKdf => write!(f, "未知 KDF 套件"),
-            Self::BadChunkSize => write!(f, "分块长度不是 65536"),
-            Self::BadSlotCount => write!(f, "槽数不是 1"),
-            Self::MetaTooLong => write!(f, "meta 长度超过 1024"),
-            Self::NonZeroReserved => write!(f, "保留位非 0"),
-            Self::LengthMismatch => write!(f, "文件长度与头部不符"),
+            Self::Truncated => write!(
+                f,
+                "file is shorter than 176 bytes: header and slot are incomplete"
+            ),
+            Self::BadMagic => write!(f, "magic mismatch: not a QZSBOX capsule"),
+            Self::UnsupportedVersion => write!(f, "unknown format version"),
+            Self::UnsupportedCapsuleType => {
+                write!(f, "this version does not support signed envelopes")
+            }
+            Self::UnknownAead => write!(f, "unknown AEAD suite"),
+            Self::UnknownKdf => write!(f, "unknown KDF suite"),
+            Self::BadChunkSize => write!(f, "chunk length is not 65536"),
+            Self::BadSlotCount => write!(f, "slot count is not 1"),
+            Self::MetaTooLong => write!(f, "meta length exceeds 1024"),
+            Self::NonZeroReserved => write!(f, "reserved bits are non-zero"),
+            Self::LengthMismatch => write!(f, "file length does not match the header"),
         }
     }
 }

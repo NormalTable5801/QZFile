@@ -16,8 +16,12 @@ use crate::pass;
 /// `qzsfs fsck <镜像> [--passphrase-file 文件] [--porcelain]`
 pub(crate) fn fsck_cmd(args: &[String]) -> Result<(), u8> {
     if args.iter().any(|x| x == "-y") {
-        eprintln!("本版本没有 fsck -y：修复引擎未实现，只有只读扫描");
-        eprintln!("  能做的：`qzsfs fsck <镜像>` 看明细，再按 docs/ERRORS.md §4 处置");
+        eprintln!(
+            "this version has no fsck -y: the repair engine is not implemented, only a read-only scan"
+        );
+        eprintln!(
+            "  what you can do: run `qzsfs fsck <image>` for details, then follow docs/ERRORS.md §4"
+        );
         return Err(1);
     }
     let (porcelain, rest) = take_switch(args, "--porcelain");
@@ -34,7 +38,7 @@ pub(crate) fn recover_cmd(args: &[String]) -> Result<(), u8> {
 fn recover(image: &Path, pass: Vec<u8>) -> Result<(), u8> {
     let vol = Volume::recover(image, &pass).map_err(crate::exit_of)?;
     println!(
-        "journal 已重放：head = tail = {}，位图 inode {} 个 / 块 {} 个",
+        "journal replayed: head = tail = {}, bitmap inodes {} / blocks {}",
         vol.body.journal_head, vol.body.inode_count, vol.body.total_blocks
     );
     Ok(())
@@ -53,7 +57,7 @@ fn fsck(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
         println!("data_blocks={}", report.data_blocks_owned);
     } else {
         println!(
-            "inode {} 个（目录 {} / 文件 {} / 符号链接 {}），数据块 {} 个",
+            "inodes {} (dirs {} / files {} / symlinks {}), data blocks {}",
             report.inodes_live,
             report.dirs,
             report.files,
@@ -61,19 +65,19 @@ fn fsck(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
             report.data_blocks_owned
         );
         println!(
-            "位图：inode {} 置位、块 {} 置位",
+            "bitmap: inodes {} set, blocks {} set",
             report.bitmap_inodes_set, report.bitmap_blocks_set
         );
     }
     if report.is_clean() {
         if !porcelain {
-            println!("干净：0 项问题");
+            println!("clean: 0 problems");
         }
         return Ok(());
     }
     for issue in &report.issues {
         eprintln!("[{}] {}", issue.code, issue.detail);
     }
-    eprintln!("共 {} 项问题", report.issues.len());
+    eprintln!("{} problems in total", report.issues.len());
     Err(6)
 }

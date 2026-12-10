@@ -141,7 +141,7 @@ impl KeyFile {
     ) -> Result<Vec<u8>, BoxError> {
         let name = self.name.as_bytes();
         if name.len() > NAME_MAX {
-            return Err(BoxError::Usage("名字超过 255 字节".into()));
+            return Err(BoxError::Usage("name exceeds 255 bytes".into()));
         }
 
         let mut salt = [0u8; 32];

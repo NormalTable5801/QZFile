@@ -33,9 +33,13 @@ impl Sparse {
     #[must_use]
     pub fn describe(self) -> &'static str {
         match self {
-            Self::Applied => "稀疏已生效",
-            Self::Unsupported => "此位置不支持稀疏，将按标称容量占用磁盘",
-            Self::Failed(_) => "稀疏置位失败，将按标称容量占用磁盘",
+            Self::Applied => "sparse layout active",
+            Self::Unsupported => {
+                "this location does not support sparse files; nominal capacity will be used on disk"
+            }
+            Self::Failed(_) => {
+                "could not mark the file sparse; nominal capacity will be used on disk"
+            }
         }
     }
 

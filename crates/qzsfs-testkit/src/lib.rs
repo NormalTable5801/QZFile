@@ -155,12 +155,15 @@ impl AsRef<Path> for Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         if std::env::var_os("QZ_KEEP_SCRATCH").is_some() {
-            eprintln!("保留现场（QZ_KEEP_SCRATCH=1）：{}", self.dir.display());
+            eprintln!(
+                "keeping the scratch directory (QZ_KEEP_SCRATCH=1): {}",
+                self.dir.display()
+            );
             return;
         }
         if let Err(err) = remove_dir_with_retry(&self.dir) {
             eprintln!(
-                "临时目录删不掉：{}（{err}）——需要手动清理",
+                "could not remove the temp directory: {} ({err}); clean it up by hand",
                 self.dir.display()
             );
         }
@@ -182,7 +185,7 @@ fn make_dir_short(tag: &str) -> PathBuf {
 fn make_dir_in(root: &Path, tag: &str) -> PathBuf {
     prune_once();
     let dir = root.join(format!("qzsfs-test-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("创建临时目录失败");
+    std::fs::create_dir_all(&dir).expect("could not create the temp directory");
     dir
 }
 
@@ -232,7 +235,7 @@ fn remove_dir_with_retry(dir: &Path) -> std::io::Result<()> {
             Err(err) => last = Some(err),
         }
     }
-    Err(last.unwrap_or_else(|| std::io::Error::other("未知原因")))
+    Err(last.unwrap_or_else(|| std::io::Error::other("unknown reason")))
 }
 
 #[cfg(test)]

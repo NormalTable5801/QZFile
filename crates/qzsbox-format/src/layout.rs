@@ -24,8 +24,8 @@ pub enum LayoutError {
 impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MetaTooLong => write!(f, "meta 长度超过 1024"),
-            Self::Overflow => write!(f, "长度超出可表达范围"),
+            Self::MetaTooLong => write!(f, "meta length exceeds 1024"),
+            Self::Overflow => write!(f, "length out of representable range"),
         }
     }
 }

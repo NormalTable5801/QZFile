@@ -12,7 +12,7 @@
 //! 这样 `tests/` 之外也能直接对 [`run`] 做单元测试，不必起子进程。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
+compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -28,26 +28,26 @@ use rand_chacha::ChaCha20Rng;
 use rand_chacha::rand_core::SeedableRng;
 
 pub const USAGE: &str = "\
-qzsbox 0.1.0 — 公钥信封（QZSBOX v1）
+qzsbox 0.1.0 — public-key envelopes (QZSBOX v1)
 
-用法：
-  qzsbox keygen   --out <私钥文件> [--name <名字>] [--force]
-  qzsbox export-pub --key <私钥文件> [--json]
-  qzsbox seal     --to <收件人公钥文件> --in <文件> --out <胶囊> [--force] [--progress=jsonl]
-  qzsbox open     --key <私钥文件> --in <胶囊> --out <文件> [--force] [--progress=jsonl]
-  qzsbox inspect  <胶囊> [--json]
+Usage:
+  qzsbox keygen   --out <private-key-file> [--name NAME] [--force]
+  qzsbox export-pub --key <private-key-file> [--json]
+  qzsbox seal     --to <recipient-public-key> --in <file> --out <capsule> [--force] [--progress=jsonl]
+  qzsbox open     --key <private-key-file> --in <capsule> --out <file> [--force] [--progress=jsonl]
+  qzsbox inspect  <capsule> [--json]
   qzsbox version | help
 
-口令：
-  用 --passphrase-fd <n>（读一帧 [u32 LE len][bytes]，GUI 走这条）、
-  --passphrase-file <文件>（取第一行），或环境变量 QZSBOX_PASSPHRASE。
-  不接受把口令写进命令行参数，避免口令进入 ps 与 shell 历史。
+Passphrase:
+  Use --passphrase-fd <n> (reads one frame [u32 LE len][bytes]; this is what the GUI does),
+  --passphrase-file <file> (first line), or the QZSBOX_PASSPHRASE environment variable.
+  A passphrase is never accepted as a command-line argument, so it stays out of ps and shell history.
 
-进度：
-  --progress=jsonl 时，每块往 stderr 写一行 JSON：t=progress、done、total（节流 200 ms）。
-  GUI 解析这些行画进度条；其余 stderr 行照旧是给人看的提示。
+Progress:
+  With --progress=jsonl, one JSON line per chunk goes to stderr: t=progress, done, total (throttled to 200 ms).
+  The GUI parses those lines to draw a progress bar; every other stderr line remains a human hint.
 
-退出码：0 成功 / 1 用法 / 2 I/O / 3 认证失败 / 4 密钥不匹配 / 5 解锁失败 / 6 格式 / 7 状态冲突
+Exit codes: 0 success / 1 usage / 2 I/O / 3 authentication failure / 4 key mismatch / 5 unlock failure / 6 format / 7 state conflict
 ";
 
 pub fn run(argv: &[String]) -> Result<(), BoxError> {
@@ -64,7 +64,7 @@ pub fn run(argv: &[String]) -> Result<(), BoxError> {
     let args = Args::parse(&argv[1..])?;
     match command.as_str() {
         "version" | "--version" | "-V" => {
-            println!("qzsbox 0.1.0 （QZFile / QZSBOX01 格式 v1）");
+            println!("qzsbox 0.1.0 (QZFile / QZSBOX01 format v1)");
             Ok(())
         }
         "keygen" => cmd_keygen(&args),
@@ -72,7 +72,7 @@ pub fn run(argv: &[String]) -> Result<(), BoxError> {
         "seal" => cmd_seal(&args),
         "open" => cmd_open(&args),
         "inspect" => cmd_inspect(&args),
-        other => Err(BoxError::Usage(format!("未知子命令 {other}"))),
+        other => Err(BoxError::Usage(format!("unknown subcommand {other}"))),
     }
 }
 
@@ -146,7 +146,7 @@ impl Args {
                 }
                 let value = argv
                     .get(index + 1)
-                    .ok_or_else(|| BoxError::Usage(format!("{arg} 缺少取值")))?;
+                    .ok_or_else(|| BoxError::Usage(format!("{arg} needs a value")))?;
                 values.insert(arg.clone(), value.clone());
                 index += 2;
                 continue;
@@ -165,7 +165,7 @@ impl Args {
         self.values
             .get(key)
             .map(String::as_str)
-            .ok_or_else(|| BoxError::Usage(format!("缺少 {key}")))
+            .ok_or_else(|| BoxError::Usage(format!("missing {key}")))
     }
 
     fn optional(&self, key: &str) -> Option<&str> {
@@ -195,11 +195,13 @@ impl Args {
 /// 帧格式 `[u32 LE len][bytes]`（上限 1024 B）与 `qzsfs` 共用 `qzsfs_format::pass_frame`。
 fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
     if let Some(raw) = args.optional("--passphrase-fd") {
-        let fd: i32 = raw
-            .parse()
-            .map_err(|_| BoxError::Usage("--passphrase-fd 要一个非负整数".into()))?;
+        let fd: i32 = raw.parse().map_err(|_| {
+            BoxError::Usage("--passphrase-fd expects a non-negative integer".into())
+        })?;
         if fd < 0 {
-            return Err(BoxError::Usage("--passphrase-fd 要一个非负整数".into()));
+            return Err(BoxError::Usage(
+                "--passphrase-fd expects a non-negative integer".into(),
+            ));
         }
         let mut reader: Box<dyn Read> = if fd == 0 {
             Box::new(std::io::stdin())
@@ -211,12 +213,15 @@ fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
             #[cfg(windows)]
             {
                 return Err(BoxError::Usage(format!(
-                    "--passphrase-fd={fd}：Windows 上只支持 0（stdin）"
+                    "--passphrase-fd={fd}: only 0 (stdin) is supported on Windows"
                 )));
             }
         };
-        let bytes = qzsfs_format::pass_frame::read_frame(&mut reader)
-            .map_err(|e| BoxError::Io(std::io::Error::other(format!("读口令帧失败：{e}"))))?;
+        let bytes = qzsfs_format::pass_frame::read_frame(&mut reader).map_err(|e| {
+            BoxError::Io(std::io::Error::other(format!(
+                "reading the passphrase frame failed: {e}"
+            )))
+        })?;
         return Ok(zeroize::Zeroizing::new(bytes).to_vec());
     }
     if let Some(path) = args.optional("--passphrase-file") {
@@ -228,14 +233,17 @@ fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
         return Ok(value.into_bytes());
     }
     Err(BoxError::Usage(
-        "需要口令：--passphrase-file <文件> 或环境变量 QZSBOX_PASSPHRASE".into(),
+        "passphrase required: --passphrase-file <file> or the QZSBOX_PASSPHRASE environment variable".into(),
     ))
 }
 
 fn rng() -> Result<ChaCha20Rng, BoxError> {
     let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed)
-        .map_err(|e| BoxError::Io(std::io::Error::other(format!("系统熵源不可用：{e}"))))?;
+    getrandom::fill(&mut seed).map_err(|e| {
+        BoxError::Io(std::io::Error::other(format!(
+            "system entropy source unavailable: {e}"
+        )))
+    })?;
     Ok(ChaCha20Rng::from_seed(seed))
 }
 
@@ -245,7 +253,7 @@ fn cmd_keygen(args: &Args) -> Result<(), BoxError> {
     let out = PathBuf::from(args.value("--out")?);
     let name = args.optional("--name").unwrap_or("");
     if name.len() > qzsbox_core::NAME_MAX {
-        return Err(BoxError::Usage("--name 超过 255 字节".into()));
+        return Err(BoxError::Usage("--name exceeds 255 bytes".into()));
     }
     guard_target(&out, args.force())?;
 
@@ -257,9 +265,9 @@ fn cmd_keygen(args: &Args) -> Result<(), BoxError> {
     write_atomic(&out, &bytes)?;
 
     let tag = identity_tag(&key.enc_public, &key.sign_public);
-    eprintln!("已生成私钥文件：{}", out.display());
-    eprintln!("指纹：{}", fingerprint(tag));
-    eprintln!("公钥：qzsbox export-pub --key {}", out.display());
+    eprintln!("private key written: {}", out.display());
+    eprintln!("fingerprint: {}", fingerprint(tag));
+    eprintln!("public key: qzsbox export-pub --key {}", out.display());
     Ok(())
 }
 
@@ -279,7 +287,7 @@ fn cmd_export_pub(args: &Args) -> Result<(), BoxError> {
     } else {
         println!("{enc}");
         println!("{sign}");
-        eprintln!("指纹：{}", fingerprint(tag));
+        eprintln!("fingerprint: {}", fingerprint(tag));
     }
     Ok(())
 }
@@ -337,7 +345,7 @@ fn cmd_seal(args: &Args) -> Result<(), BoxError> {
     progress.finish(plaintext_len);
 
     eprintln!(
-        "已生成胶囊：{}（{bytes} B，明文 {plaintext_len} B）",
+        "capsule written: {} ({bytes} B, plaintext {plaintext_len} B)",
         out_path.display()
     );
     Ok(())
@@ -366,7 +374,7 @@ fn cmd_open(args: &Args) -> Result<(), BoxError> {
     })?;
     progress.finish(plaintext_len);
 
-    println!("认证通过：内容完整、未被篡改（{plaintext_len} B）");
+    println!("authentication passed: content intact, untampered ({plaintext_len} B)");
     Ok(())
 }
 
@@ -375,7 +383,7 @@ fn cmd_inspect(args: &Args) -> Result<(), BoxError> {
         .positional
         .first()
         .map(PathBuf::from)
-        .ok_or_else(|| BoxError::Usage("inspect 需要胶囊路径".into()))?;
+        .ok_or_else(|| BoxError::Usage("inspect needs a capsule path".into()))?;
 
     let mut file = File::open(&path)?;
     let actual_len = file.metadata()?.len();
@@ -396,19 +404,19 @@ fn cmd_inspect(args: &Args) -> Result<(), BoxError> {
             hex(&info.ephemeral_pub)
         );
     } else {
-        println!("格式：QZSBOX v1（匿名投递：无法验证来源）");
-        println!("指纹：{}", fingerprint(info.recipient_tag));
-        println!("明文长度：{} B", info.plaintext_len);
+        println!("format: QZSBOX v1 (anonymous delivery: origin cannot be verified)");
+        println!("fingerprint: {}", fingerprint(info.recipient_tag));
+        println!("plaintext length: {} B", info.plaintext_len);
         println!(
-            "元数据：{}",
+            "metadata: {}",
             if info.meta_len == 0 {
-                "无".to_string()
+                "none".to_string()
             } else {
-                format!("{} B 密文", info.meta_len)
+                format!("{} B ciphertext", info.meta_len)
             }
         );
-        println!("块数：{} × 65536 B", info.n_chunks);
-        println!("胶囊长度：{} B", info.total_len);
+        println!("chunks: {} × 65536 B", info.n_chunks);
+        println!("capsule length: {} B", info.total_len);
     }
     Ok(())
 }
@@ -442,7 +450,7 @@ fn read_recipient(path: &Path) -> Result<([u8; 32], [u8; 32]), BoxError> {
     match (enc, sign) {
         (Some(e), Some(s)) => Ok((e, s)),
         _ => Err(BoxError::Usage(
-            "收件人文件必须包含两行：加密公钥与签名公钥（由 export-pub 生成）".into(),
+            "the recipient file must contain two lines: encryption key and signing key (both from export-pub)".into(),
         )),
     }
 }

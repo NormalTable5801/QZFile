@@ -74,11 +74,16 @@ fn parse(args: &[String]) -> Result<MountArgs, u8> {
             }
             other if other.starts_with("--passphrase-fd=") => {
                 let raw = &other["--passphrase-fd=".len()..];
-                pass_fd = Some(parse_fd(raw, "--passphrase-fd", "一个非负整数 fd", true)?);
+                pass_fd = Some(parse_fd(
+                    raw,
+                    "--passphrase-fd",
+                    "a non-negative integer fd",
+                    true,
+                )?);
                 i += 1;
             }
             other if other.starts_with("--") => {
-                eprintln!("未知参数 {other}");
+                eprintln!("unknown argument {other}");
                 return Err(1);
             }
             other => {
@@ -108,7 +113,7 @@ fn parse(args: &[String]) -> Result<MountArgs, u8> {
         }),
         _ => {
             eprintln!(
-                "用法：qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件] [--passphrase-fd N]"
+                "usage: qzsfs mount <image> [mount-point] [--rw] [--passphrase-file FILE] [--passphrase-fd N]"
             );
             Err(1)
         }
@@ -121,7 +126,7 @@ pub(crate) fn unmount_cmd(args: &[String]) -> Result<(), u8> {
     match pos.as_slice() {
         [mnt] => unmount(Path::new(mnt.as_str())),
         _ => {
-            eprintln!("用法：qzsfs unmount <挂载点>");
+            eprintln!("usage: qzsfs unmount <mount-point>");
             Err(1)
         }
     }

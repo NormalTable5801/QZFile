@@ -204,7 +204,7 @@ impl Session {
                         std::thread::spawn(move || serve(conn, s));
                     }
                     Err(e) => {
-                        eprintln!("控制通道停止接受连接：{e}");
+                        eprintln!("control channel stopped accepting connections: {e}");
                         return;
                     }
                 }
@@ -296,7 +296,7 @@ fn serve(mut conn: Conn, shared: Arc<Shared>) {
             Ok(Some(Command::Cancel { reason })) => {
                 shared.cancel.store(true, Ordering::Relaxed);
                 shared.set_exit(7);
-                let msg = reason.unwrap_or_else(|| "客户端要求取消".to_string());
+                let msg = reason.unwrap_or_else(|| "client requested cancel".to_string());
                 let _ = conn.send_event(&Event::Error { code: 7, msg });
                 let _ = conn.send_event(&Event::Stat {
                     stat: shared.stat(),
@@ -312,7 +312,7 @@ fn serve(mut conn: Conn, shared: Arc<Shared>) {
                 if kernel_mounted(&mnt) {
                     let _ = conn.send_event(&Event::Error {
                         code: 9,
-                        msg: format!("{mnt} 还没有被摘下（可能被别的进程占着）"),
+                        msg: format!("{mnt} is still mounted (another process may hold it)"),
                     });
                     continue;
                 }
@@ -337,11 +337,11 @@ impl Drop for Session {
 pub fn describe(shared: &Shared) -> String {
     let s = shared.stat();
     format!(
-        "会话 {} · {} → {}（{}）pid {}",
+        "session {} · {} → {} ({}) pid {}",
         s.session,
         s.image,
         s.mountpoint,
-        if s.rw { "读写" } else { "只读" },
+        if s.rw { "read-write" } else { "read-only" },
         s.pid
     )
 }
@@ -384,7 +384,9 @@ pub fn explain_dir_creation(e: &io::Error) -> Option<&'static str> {
     match e.kind() {
         io::ErrorKind::PermissionDenied
         | io::ErrorKind::ReadOnlyFilesystem
-        | io::ErrorKind::NotFound => Some("父目录不可写，或这个位置不允许建目录"),
+        | io::ErrorKind::NotFound => {
+            Some("parent directory is not writable, or directories are not allowed here")
+        }
         _ => None,
     }
 }

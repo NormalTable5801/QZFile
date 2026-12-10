@@ -25,12 +25,12 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
 fn read_block(image: &Path) -> Result<[u8; 4096], u8> {
     use std::io::Read;
     let mut f = std::fs::File::open(image).map_err(|e| {
-        eprintln!("打开镜像失败：{e}");
+        eprintln!("opening the image failed: {e}");
         2
     })?;
     let mut block = [0u8; 4096];
     f.read_exact(&mut block).map_err(|e| {
-        eprintln!("读超级块失败：{e}");
+        eprintln!("reading the superblock failed: {e}");
         2
     })?;
     Ok(block)
@@ -148,33 +148,33 @@ fn print_header(header: &PlainHeader<'_>, used_slots: usize, image_len: u64, all
     println!("image_uuid     {}", hex(&header.image_uuid()));
     println!("feature_flags  0x{:016x}", header.feature_flags());
     println!(
-        "标称容量       {} 块 = {} B",
+        "nominal        {} blocks = {} B",
         header.total_blocks(),
         header.total_blocks() * 4096
     );
     println!(
-        "密钥槽         已用 {used_slots} / {}",
+        "key slots      used {used_slots} / {}",
         qzsfs_format::KEY_SLOTS
     );
     match alloc {
         Alloc::Known(bytes) => {
             println!(
-                "镜像文件       逻辑 {} B / 物理 {} B（{}）",
+                "image file     logical {} B / physical {} B ({})",
                 image_len,
                 bytes,
                 if is_sparse(image_len, alloc) {
-                    "稀疏生效"
+                    "sparse"
                 } else {
-                    "未稀疏：磁盘按逻辑长度占用"
+                    "not sparse: disk usage equals the logical size"
                 }
             );
             println!(
-                "               物理占逻辑的 {:.2}%",
+                "               physical is {:.2}% of logical",
                 (*bytes as f64) * 100.0 / (image_len.max(1) as f64)
             );
         }
         Alloc::Unsupported => println!(
-            "镜像文件       逻辑 {} B / 物理 读不到（本平台不报已分配量）",
+            "image file     logical {} B / physical unreadable (this platform does not report allocation)",
             image_len
         ),
     }
@@ -184,24 +184,24 @@ fn print_header(header: &PlainHeader<'_>, used_slots: usize, image_len: u64, all
 fn print_body(vol: &Volume) {
     let fs = vol.statfs();
     let used_blocks = vol.body.total_blocks - vol.body.free_blocks;
-    println!("卷标           {}", vol.body.volume_label);
-    println!("超级块 seq     {}", vol.seq);
+    println!("label          {}", vol.body.volume_label);
+    println!("superblock seq {}", vol.seq);
     println!("epoch          {}", vol.body.epoch);
     println!(
-        "inode 数       {}（空闲 {}）",
+        "inodes         {} ({} free)",
         vol.body.inode_count, vol.body.free_inodes
     );
     println!(
-        "数据块         已用 {used_blocks} / {}",
+        "data blocks    used {used_blocks} / {}",
         vol.body.total_blocks
     );
     println!(
-        "journal        {} 帧（{} 块）",
+        "journal        {} frames ({} blocks)",
         vol.body.journal_frames, vol.body.journal_blocks
     );
     println!("write_ops      {}", vol.body.write_ops);
     println!(
-        "可用空间       {} B / {} B（{} 空闲块）",
+        "free space     {} B / {} B ({} free blocks)",
         fs.free_bytes(),
         fs.total_bytes(),
         fs.blocks_free
@@ -211,11 +211,11 @@ fn print_body(vol: &Volume) {
 fn info(image: &Path, pass: Option<&[u8]>, porcelain: bool) -> Result<(), u8> {
     let block = read_block(image)?;
     let header = PlainHeader::parse(&block).map_err(|e| {
-        eprintln!("明文头不合法：{e}");
+        eprintln!("invalid plain header: {e}");
         6
     })?;
     header.validate().map_err(|e| {
-        eprintln!("明文头不合法：{e}");
+        eprintln!("invalid plain header: {e}");
         6
     })?;
 
@@ -240,7 +240,7 @@ fn info(image: &Path, pass: Option<&[u8]>, porcelain: bool) -> Result<(), u8> {
     print_header(&header, used_slots, image_len, &alloc);
     match &vol {
         Some(vol) => print_body(vol),
-        None => println!("（没给口令：卷内摘要跳过）"),
+        None => println!("(no passphrase: volume summary skipped)"),
     }
     Ok(())
 }

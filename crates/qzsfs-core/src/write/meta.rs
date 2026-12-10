@@ -78,15 +78,17 @@ impl Volume {
         self.require_rw()?;
         let mut node = self.must_exist(ino)?;
         if node.is_dir() {
-            return Err(MountError::Format("不能给目录建硬链接"));
+            return Err(MountError::Format(
+                "cannot create a hard link to a directory",
+            ));
         }
         let bytes = name.as_bytes();
         if bytes.is_empty() || bytes.len() > 255 {
-            return Err(MountError::Format("名字长度不合法"));
+            return Err(MountError::Format("invalid name length"));
         }
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
-            return Err(MountError::Format("父路径不是目录"));
+            return Err(MountError::Format("parent path is not a directory"));
         }
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
@@ -109,14 +111,14 @@ impl Volume {
         self.require_rw()?;
         let bytes = name.as_bytes();
         if bytes.is_empty() || bytes.len() > 255 {
-            return Err(MountError::Format("名字长度不合法"));
+            return Err(MountError::Format("invalid name length"));
         }
         if target.is_empty() {
-            return Err(MountError::Format("符号链接目标为空"));
+            return Err(MountError::Format("symlink target is empty"));
         }
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
-            return Err(MountError::Format("父路径不是目录"));
+            return Err(MountError::Format("parent path is not a directory"));
         }
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
@@ -176,7 +178,7 @@ impl Volume {
     pub fn readlink(&mut self, ino: u64) -> Result<Vec<u8>, MountError> {
         let node = self.must_exist(ino)?;
         if !node.is_symlink() {
-            return Err(MountError::Format("不是符号链接"));
+            return Err(MountError::Format("not a symlink"));
         }
         if node.size <= 60 {
             Ok(node.symlink_inline[..node.size as usize].to_vec())
@@ -205,7 +207,9 @@ impl Volume {
         }
         if head > tail {
             if head - tail > self.body.journal_frames {
-                return Err(MountError::Layout("journal head/tail 跨度超过容量"));
+                return Err(MountError::Layout(
+                    "journal head/tail span exceeds capacity",
+                ));
             }
             let mut frames = Vec::new();
             for seq in tail..head {

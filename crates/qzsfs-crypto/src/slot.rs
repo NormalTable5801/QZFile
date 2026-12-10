@@ -174,8 +174,8 @@ fn read_u32(slot: &[u8; SLOT_LEN], off: usize) -> u32 {
 
 fn hmac16(key: &Key, msg: &[u8]) -> [u8; 16] {
     #[allow(clippy::expect_used)]
-    let mut mac =
-        <Hmac<Sha256> as Mac>::new_from_slice(key.as_bytes()).expect("HMAC 接受任意长度密钥");
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key.as_bytes())
+        .expect("HMAC accepts a key of any length");
     mac.update(msg);
     let tag = mac.finalize().into_bytes();
     let mut out = [0u8; 16];

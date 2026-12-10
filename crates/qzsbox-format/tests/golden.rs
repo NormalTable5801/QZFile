@@ -35,10 +35,10 @@ fn fixed<const N: usize>(hex: &str) -> [u8; N] {
 
 fn unhex(s: &str) -> Vec<u8> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    assert_eq!(s.len() % 2, 0, "hex 长度必须是偶数");
+    assert_eq!(s.len() % 2, 0, "hex length must be even");
     (0..s.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("非法 hex"))
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("invalid hex"))
         .collect()
 }
 

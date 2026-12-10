@@ -56,7 +56,7 @@ impl Eq for Key {}
 
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Key(<已隐藏>)")
+        f.write_str("Key(<redacted>)")
     }
 }
 
@@ -101,10 +101,16 @@ impl QsError {
 impl fmt::Display for QsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unlock => write!(f, "解锁失败：口令错误或密钥槽被改"),
-            Self::Auth => write!(f, "认证失败：块或目录项已损坏"),
-            Self::Format => write!(f, "结构不合法"),
-            Self::Params => write!(f, "KDF 参数不合法"),
+            Self::Unlock => write!(
+                f,
+                "unlock failed: wrong passphrase, or the key slot was modified"
+            ),
+            Self::Auth => write!(
+                f,
+                "authentication failed: a block or directory entry is damaged"
+            ),
+            Self::Format => write!(f, "structure is invalid"),
+            Self::Params => write!(f, "KDF parameters are invalid"),
         }
     }
 }

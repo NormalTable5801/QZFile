@@ -89,9 +89,9 @@ pub enum SizeError {
 impl fmt::Display for SizeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Empty => write!(f, "容量是空的"),
-            Self::NotNumber => write!(f, "不是十进制数字（例：8G / 512M / 65536K）"),
-            Self::Overflow => write!(f, "数值太大，乘完超出 u64"),
+            Self::Empty => write!(f, "capacity is empty"),
+            Self::NotNumber => write!(f, "not a decimal number (examples: 8G / 512M / 65536K)"),
+            Self::Overflow => write!(f, "value too large: the product exceeds u64"),
         }
     }
 }

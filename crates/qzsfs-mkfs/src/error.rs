@@ -23,11 +23,14 @@ pub enum MkfsError {
 impl fmt::Display for MkfsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(e) => write!(f, "写镜像失败：{e}"),
-            Self::Layout(e) => write!(f, "布局不合法：{e}"),
-            Self::Crypto(e) => write!(f, "密码层拒绝：{e}"),
-            Self::LabelTooLong => write!(f, "卷标超过 64 B"),
-            Self::Entropy => write!(f, "取系统随机数失败（熵源不可用）"),
+            Self::Io(e) => write!(f, "writing the image failed: {e}"),
+            Self::Layout(e) => write!(f, "invalid layout: {e}"),
+            Self::Crypto(e) => write!(f, "rejected by the crypto layer: {e}"),
+            Self::LabelTooLong => write!(f, "volume label exceeds 64 B"),
+            Self::Entropy => write!(
+                f,
+                "could not get system randomness (entropy source unavailable)"
+            ),
         }
     }
 }

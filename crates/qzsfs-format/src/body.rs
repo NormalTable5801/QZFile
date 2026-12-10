@@ -71,9 +71,9 @@ pub enum BodyError {
 impl fmt::Display for BodyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NonZeroReserved => write!(f, "超级块体保留区非 0"),
-            Self::UndefinedStateBit => write!(f, "超级块体 state 含未定义位"),
-            Self::BadLabel => write!(f, "超级块体卷标不合法"),
+            Self::NonZeroReserved => write!(f, "superblock body reserved area is non-zero"),
+            Self::UndefinedStateBit => write!(f, "superblock body state has undefined bits"),
+            Self::BadLabel => write!(f, "superblock body volume label is invalid"),
         }
     }
 }

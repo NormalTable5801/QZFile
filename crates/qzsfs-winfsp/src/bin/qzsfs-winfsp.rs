@@ -19,16 +19,16 @@
 //! 卸载：控制通道里发 `unmount`（CLI 的 `qzsfs unmount` 就是），或 `net use Q: /delete`
 //! 之后按回车，或直接结束进程。
 //!
-//! **Ctrl-C 与 Linux 侧同一语义**（`docs/CROSS-PLATFORM-REMEDIATION.md` §2 F14）：控制台事件
+//! **Ctrl-C 与 Linux 侧同一语义**（F14）：控制台事件
 //! 处理器只置位，主循环看到之后 `drop(host)` 摘盘符，和 `qzsfs unmount` 走同一条路。
 //! 在此之前 Ctrl-C 是直接终止进程：写回缓存来不及刷、盘符留着、日志一个字都没有。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
+compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("qzsfs-winfsp 是 Windows 专用后端；Linux 请用 qzsfs-fuse。");
+    eprintln!("qzsfs-winfsp is the Windows-only backend; on Linux use qzsfs-fuse.");
     std::process::exit(2);
 }
 
@@ -104,22 +104,23 @@ mod imp {
     fn read_pass_fd(fd: i32) -> Result<Vec<u8>, String> {
         if fd != 0 {
             return Err(format!(
-                "--passphrase-fd={fd}：Windows 上只支持 0（stdin），GUI 递过来的通道就是 0"
+                "--passphrase-fd={fd}: only 0 (stdin) is supported on Windows, and 0 is the channel the GUI passes in"
             ));
         }
         let mut stdin = std::io::stdin();
-        qzsfs_format::pass_frame::read_frame(&mut stdin).map_err(|e| format!("读口令帧失败：{e}"))
+        qzsfs_format::pass_frame::read_frame(&mut stdin)
+            .map_err(|e| format!("reading the passphrase frame failed: {e}"))
     }
 
     /// `--passphrase-file` 读出来的口令，**去掉结尾的 CR/LF**，与 CLI 同一口径。
     fn read_pass_file(path: &Path) -> Result<Vec<u8>, String> {
-        let mut raw =
-            std::fs::read(path).map_err(|e| format!("读口令文件 {} 失败：{e}", path.display()))?;
+        let mut raw = std::fs::read(path)
+            .map_err(|e| format!("reading the passphrase file {} failed: {e}", path.display()))?;
         while raw.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
             raw.pop();
         }
         if raw.is_empty() {
-            return Err(format!("口令文件 {} 是空的", path.display()));
+            return Err(format!("passphrase file {} is empty", path.display()));
         }
         Ok(raw)
     }
@@ -157,7 +158,7 @@ mod imp {
                 "--control-only" => args.control_only = true,
                 "--passphrase-file" => {
                     let Some(v) = it.next() else {
-                        return Err("--passphrase-file 缺值".to_string());
+                        return Err("--passphrase-file needs a value".to_string());
                     };
                     args.pass_file = Some(PathBuf::from(v));
                 }
@@ -167,13 +168,13 @@ mod imp {
                             Ok(n) if n >= 0 => args.pass_fd = Some(n),
                             _ => {
                                 return Err(format!(
-                                    "--passphrase-fd 要一个非负整数，而不是 {rest:?}"
+                                    "--passphrase-fd expects a non-negative integer, not {rest:?}"
                                 ));
                             }
                         }
                     } else if let Some(rest) = text.strip_prefix("--passphrase-file=") {
                         if rest.is_empty() {
-                            return Err("--passphrase-file= 后面要跟路径".to_string());
+                            return Err("--passphrase-file= must be followed by a path".to_string());
                         }
                         args.pass_file = Some(PathBuf::from(rest));
                     } else if let Some(dir) = text.strip_prefix("--control=") {
@@ -181,7 +182,9 @@ mod imp {
                     } else if let Some(id) = text.strip_prefix("--session-id=") {
                         args.session_id = Some(id.to_string());
                     } else if text.starts_with('-') && text != "-" {
-                        return Err(format!("未知参数 {text:?}（拼错了？后端不猜）"));
+                        return Err(format!(
+                            "unknown argument {text:?} (typo? the backend does not guess)"
+                        ));
                     } else {
                         args.positional.push(arg);
                     }
@@ -209,8 +212,7 @@ mod imp {
     /// 光警告不够：GUI 从资源管理器起，进程的 PATH 就是系统 PATH，通常没有
     /// `WinFsp\bin`，用户也没有地方去设。所以照 winfsp 官方 crate 的顺序自己加载：
     /// 先按名字让 Windows 找（exe 同目录 / PATH），再查安装时写进注册表的
-    /// `InstallDir`。后者比猜 `Program Files` 准，这台机器就装在
-    /// `D:\Program Files (x86)\WinFsp`。
+    /// `InstallDir`。后者比猜 `Program Files` 准。
     fn ensure_winfsp_loaded() -> Result<(), String> {
         if try_load(DLL_NAME) {
             return Ok(());
@@ -225,7 +227,7 @@ mod imp {
             "找不到 {DLL_NAME}（WinFsp）。它是 delay-load 的，缺了会在第一次调用时\n\
              以 0xC06D007E 直接退出，看不到别的提示。装一个 WinFsp 2.x，或把它的\n\
              bin 目录加进 PATH：\n\
-             \x20 $env:PATH += ';D:\\Program Files (x86)\\WinFsp\\bin'"
+             \x20 $env:PATH += ';C:\\Program Files (x86)\\WinFsp\\bin'"
         ))
     }
 
@@ -311,7 +313,7 @@ mod imp {
         };
         if positional.len() > 3 {
             eprintln!(
-                "多余的位置参数：{:?}（最多三个：镜像、挂载点、临时口令）",
+                "extra positional arguments: {:?} (at most three: image, mount point, temporary passphrase)",
                 &positional[3..]
             );
             return ExitCode::from(2);
@@ -387,12 +389,12 @@ mod imp {
         let session = match Session::start(opts) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("控制通道起不来：{e}");
+                eprintln!("control channel did not start: {e}");
                 return ExitCode::from(6);
             }
         };
         println!(
-            "控制通道就绪：{}",
+            "control channel ready: {}",
             qzsfs_control::session::describe(&session.shared)
         );
         if session.shared.events_stdout {
@@ -432,16 +434,16 @@ mod imp {
         }
 
         println!(
-            "挂载 {} → {}（{}）",
+            "mounted {} → {} ({})",
             image.display(),
             mount_point.to_string_lossy(),
-            if read_only { "只读" } else { "读写" }
+            if read_only { "read-only" } else { "read-write" }
         );
         install_shutdown_hook();
         let host = match mount(image, passphrase, mount_point, read_only) {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("挂载失败: {e}（{e:?}）");
+                eprintln!("mount failed: {e} ({e:?})");
                 return ExitCode::from(5);
             }
         };
@@ -450,11 +452,11 @@ mod imp {
             match Session::start(opts) {
                 Ok(s) => {
                     s.shared.set_mounted(true);
-                    println!("控制通道会话 {}", s.shared.info.session);
+                    println!("control-channel session {}", s.shared.info.session);
                     Some(s)
                 }
                 Err(e) => {
-                    eprintln!("控制通道起不来（挂载继续）：{e}");
+                    eprintln!("control channel did not start (mount continues): {e}");
                     None
                 }
             }
@@ -481,7 +483,7 @@ mod imp {
             std::thread::sleep(Duration::from_millis(50));
         };
         if shutdown_requested() {
-            println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
+            println!("Ctrl-C: removing the drive letter the same way unmount does");
         }
         session.shared.set_mounted(false);
         drop(host);
@@ -495,7 +497,7 @@ mod imp {
     /// GUI 场景（无控制通道时）：stdin 就是那根口令管道，读帧之后已经 EOF，
     /// 再 `read_line` 会立刻拿到 EOF，那会让进程当场退出、挂载一闪而过。
     fn wait_for_shutdown<H>(host: H) -> ExitCode {
-        println!("已挂载（由 GUI 管理生命周期）。");
+        println!("mounted (lifecycle managed by the GUI).");
         while !shutdown_requested() {
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -505,7 +507,7 @@ mod imp {
 
     /// 回车退出是给人用的；Ctrl-C 也要能收尾，所以不能阻塞在 `read_line` 上。
     fn wait_for_enter<H>(host: H) -> ExitCode {
-        println!("已挂载，回车退出（Ctrl-C 同样先收尾再退）。");
+        println!("mounted; press Enter to exit (Ctrl-C also cleans up first).");
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut line = String::new();
@@ -514,7 +516,7 @@ mod imp {
         });
         loop {
             if shutdown_requested() {
-                println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
+                println!("Ctrl-C: removing the drive letter the same way unmount does");
                 break;
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
@@ -567,7 +569,7 @@ mod imp {
         fn missing_value_after_passphrase_file_is_refused() {
             let e =
                 parse_args(argv(&["v.qzs", "Q:", "--passphrase-file"])).expect_err("缺值必须拒绝");
-            assert!(e.contains("缺值"), "{e}");
+            assert!(e.contains("needs a value"), "{e}");
         }
 
         /// 控制台临时给口令的旧路子（第三个位置参数）不能被这次改动挤掉。
