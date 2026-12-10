@@ -1,15 +1,12 @@
 # Windows Mount Backend (M5 / WinFsp)
 
-> Status: **code complete, real-machine mount working** (first round 2026-12-06, 1 GiB added 2026-12-07).
-> Creating directories / writing 32 MiB / **writing 1 GiB** / reading back / rename-overwrite / deleting an open file / `fsck` after unmount all pass;
-> only W4 (save from VS Code) needs one manual click, see §5.
-> The 1 GiB row was rechecked on 2026-12-07 with **no regression**: write 10.05 s (≈102 MiB/s), read 5.63 s (≈182 MiB/s),
-> see §7-4.
-> The three platforms are **equal implementations**: Windows is not a "spot-check platform", and gaps are recorded in `TEST-PLAN.md`'s debt list all the same.
+The Windows side of the mount contract: WinFsp hands over NT-shaped requests, `qzsfs-core`
+answers them, and this layer only translates. Coverage is the W1-W10 checklist in §5; known
+differences between the two backends are in §7.
 
 ---
 
-## 1. Where it lives and how it grew
+## 1. Where it lives
 
 | Layer | File | Responsibility |
 |---|---|---|
@@ -22,8 +19,8 @@ Not a line of semantics lives here: all reads, writes, directories, renames, and
 the same path `qzsfs-fuse` takes. This layer only does "whatever shape WinFsp wants, translate into that shape".
 
 **Why a write-back cache is mandatory**: without it, one 8 MiB `write` from WinFsp breaks into 4 KiB transactions,
-and 32 MiB took 4 minutes (debug) and was far slower than the fuse side. Now writes merge per inode,
-and one stretch of data goes down in a single transaction.
+which multiplies the journal traffic by three orders of magnitude. Now writes merge per inode, and one stretch
+of data goes down in a single transaction.
 
 Dependencies: `winfsp 0.13` (GPL-3.0, see §6) + `winfsp-sys 0.12` (only for the
 `FILE_ACCESS_RIGHTS` / `FILE_FLAGS_AND_ATTRIBUTES` newtypes).
@@ -108,6 +105,10 @@ are two notifications, and deletion must never happen in `close`.
 
 ## 4. How to run
 
+Exit codes worth knowing: **2** means the backend was terminated by a signal or an exception (the GUI
+panel shows the same number), and **0xC06D007E** means `winfsp-x64.dll` was not found — the process dies
+before a line of Rust output.
+
 Prerequisite: WinFsp 2.x installed (on this machine at `D:\Program Files (x86)\WinFsp`).
 
 ```powershell
@@ -134,9 +135,6 @@ qzsfs unmount Q:
 `SetConsoleCtrlHandler`, and the handler **only sets a flag** (`CTRL_CLOSE_EVENT` gives a 5 s window,
 so the cache must not be flushed inside the callback); when the main loop sees it, it follows the `unmount` path, `drop(host)` detaches the drive letter,
 replies `bye`, and exits 0. The parent `qzsfs mount` ignores Ctrl-C and only waits for that exit code.
-
-Before this, both ends simply "terminated the process": the write-back cache had no time to flush and not a single log line appeared — the next section's W9
-covers only "can recover after being killed", not "looks like a clean exit but was actually a hard kill".
 
 > Read-only mounts use `--ro`: dirty volumes open too (no replay), good for "let me look at what is inside first".
 > Read-write mounts replay the journal automatically, matching `open_rw` on Linux.
@@ -169,23 +167,16 @@ It creates a 64 MiB volume, mounts it at `Q:` (moving on if occupied), unmounts 
 
 | # | Case | Criterion | Status |
 |---|---|---|---|
-| W1 | Mount an empty volume, create directories/files | Drive letter appears; `mkdir` / write / read-back all succeed | ✅ Automated (2026-12-06) |
-| W2 | Sequentially write a large file | 32 MiB written and read back identical; release: write 0.64 s (≈48 MiB/s), read 0.20 s (≈191 MiB/s). 1 GiB (1.5 GiB volume) read back and verified MiB by MiB: write 10.05 s (≈102 MiB/s), read 5.63 s (≈182 MiB/s) (rechecked 2026-12-07, see §7-4) | ✅ Both 32 MiB and 1 GiB pass automatically |
+| W1 | Mount an empty volume, create directories/files | Drive letter appears; `mkdir` / write / read-back all succeed | ✅ Automated |
+| W2 | Sequentially write a large file | 32 MiB and 1 GiB written and read back identical, verified MiB by MiB (throughput is in `PERF.md`) | ✅ Both 32 MiB and 1 GiB automated |
 | W3 | Read out of the volume and compare byte by byte | 32 MiB identical | ✅ Automated |
-| W4 | Open a directory in VS Code, edit a file, save | Save succeeds, reopening shows correct content; `fsck` reports 0 issues after unmount | ✅ Manual (2026-12-08, see §5.1) |
-| W5 | `git init && git add && git commit` on the volume | Commit succeeds, `status` normal, no leftover `index.lock` | ✅ Automated (2026-12-06) |
+| W4 | Open a directory in VS Code, edit a file, save | Save succeeds, reopening shows correct content; `fsck` reports 0 issues after unmount | ✅ Manual (§5.1) |
+| W5 | `git init && git add && git commit` on the volume | Commit succeeds, `status` normal, no leftover `index.lock` | ✅ Automated |
 | W6 | Delete a file that is open | `set_delete` records intent; deletion happens in `cleanup(DELETE)`; old handles can still read | ✅ Automated |
 | W7 | Rename over an existing file | Target replaced, content correct | ✅ Automated |
 | W8 | `fsck` after unmount | 0 issues | ✅ Automated |
-| W9 | Force-kill the process while mounted | A new `--rw` mount replays automatically, `fsck` clean | ✅ Automated (spawn a mount child → write 2 MiB → kill → `open_rw` + `fsck`) |
+| W9 | Force-kill the process while mounted | A new `--rw` mount replays automatically, `fsck` clean | ✅ Automated |
 | W10 | Mount with a wrong passphrase | Fails immediately, no drive letter appears, non-zero exit | ✅ Automated (`wrong_passphrase_never_mounts`) |
-
-**Two pitfalls hit during the first real mount** (both fixed; written down so they are not repeated):
-
-1. **Security descriptor**: a hand-written self-relative SD was rejected by Windows with `ERROR_INVALID_SECURITY_DESCR` (1338);
-   switched to SDDL generation, and the owner must not be empty.
-2. **`set_delete` must be implemented**: the trait's default returns `STATUS_INVALID_DEVICE_REQUEST`,
-   which Windows turns into "incorrect function" (error 1), and files simply cannot be deleted.
 
 **Capacity note**: a 64 MiB volume has about 61 MiB of usable data and **cannot hold a 64 MiB file** (filling it returns
 `STATUS_DISK_FULL`). Large-file acceptance needs a 512 MiB volume or larger.
@@ -230,78 +221,8 @@ Wrap up (terminal 3):
 ```
 
 **Pass criteria**: saving does not raise "cannot save", reopening shows the content character for character, and `fsck` reports 0 issues after unmount.
-**Record**: change the W4 row in the §5 table to `✅ Manual (YYYY-MM-DD)` and update the status table in the README.
 **On failure, check three things first**: `Q:` is occupied (switch to `R:`), `WINFSP_ROOT` points elsewhere (the process fails to start, no drive letter),
 the volume is too small (writing it full returns `STATUS_DISK_FULL`).
-
-### 5.2 Three pitfalls hit by the first manual W4 (all fixed)
-
-None of these was "the environment is wrong"; all were code or document debts. They are written down because **their symptoms all lie**.
-
-1. **`--passphrase-file` was not recognized by the Windows backend** (2026-12-08). The CLI forwarded
-   `--passphrase-file D:\...\pass.txt` verbatim, the backend did not know the switch, and treated it as the
-   **third positional argument (a temporary passphrase)** — so it tried to open the volume with the literal file path, authentication failed,
-   and `MountError::Auth` mapped to `STATUS_ACCESS_DENIED`. Symptom:
-   `mount failed: NTRESULT (NTSTATUS(-1073741790))`, which looks like a permission problem but is a wrong passphrase.
-   Fix: the backend accepts `--passphrase-file file` / `--passphrase-file=file`; and
-   **unknown `-` / `--` arguments are always rejected** (a mistyped switch must never become a passphrase). Five parser tests pin it.
-2. **Timestamp unit conversion was wrong** (same day). core's `atime/mtime/ctime/crtime` are already
-   FILETIME (100 ns since 1601), and the backend multiplied by `1e7` again as if they were Unix seconds, saturating to
-   `u64::MAX`. Symptom: `Test-Path Q:\sub` reports `Not a valid Win32 FileTime`,
-   and Explorer/VS Code blow up the same way when reading timestamps. Fix: pass through unchanged, no conversion (the reverse
-   `set_basic_info` likewise passes straight through); a unit test pins "FILETIME in = FILETIME out".
-3. **When WinFsp's DLL is not on PATH, the process dies outright**. `winfsp-x64.dll` is delay-loaded, and without it the first call exits with `0xC06D007E`,
-   with not a single line printed from the Rust side (looking like "a mysterious crash after mounting"). The old behavior warned before mounting "add this directory to PATH" — not enough,
-   because **a GUI launched from Explorer does not have your terminal environment** (see §5.3). Now the backend loads the DLL itself before the first
-   FFI: first `LoadLibraryW("winfsp-x64.dll")` so Windows searches in the default order (exe directory / PATH), and on failure reads the registry
-   `HKLM\SOFTWARE\WOW6432Node\WinFsp` (written by the 32-bit installer, which is what 2.x uses)
-   or `HKLM\SOFTWARE\WinFsp` for `InstallDir`, then loads `InstallDir\bin\winfsp-x64.dll` by absolute path;
-   only when both fail does it error out. The `$env:PATH += ...` line in §5.1 is therefore
-   **optional insurance**, no longer a prerequisite.
-
-Measured (2026-12-08, this machine): `qzsfs mount ... --passphrase-file` → `Q:` appears →
-write `hello.txt` (two CJK lines) and read it back identical → `mkdir Q:\sub` → `Get-Item` shows a normal timestamp
-(`2026-12-08 17:09:18`) → `qzsfs unmount Q:` wraps up → `fsck` 0 issues.
-
-### 5.3 The GUI's "backend exited (2)" is exactly item 3 above
-
-The exit code on the GUI panel is not invented by the GUI but returned by the CLI: the CLI waits for the backend, and when the backend is terminated by a signal or exception `qzsfs` returns **2**. And `0xC06D007E` (DLL not found) is precisely the classic "the process vanished without a word" —
-so the GUI has only a `2` and an empty log (the backend's `stderr` is inherited, and there is nowhere to see it when launched from Explorer).
-
-Why "it always worked before": earlier mounts all ran in a terminal **where PATH was already set** (`cargo run`
-or a typed `qzsfs mount`), and the process inherited that PATH from the shell; a double-clicked GUI does not.
-So no commit broke this — in `git log`, the `--control/--session-id` chain has not changed how mounting works since
-`e28e76a` merged; what was always broken was the premise "the DLL is found via PATH".
-
-Reproduce and verify (no GUI needed): strip WinFsp from PATH and replay the GUI's call shape.
-
-```powershell
-$env:PATH = (($env:PATH -split ';' | Where-Object { $_ -notlike '*WinFsp*' }) -join ';')
-.\target\release\qzsfs.exe mount D:\qzsfs-demo\demo.qzs Q: --rw `
-    --passphrase-file D:\qzsfs-demo\pass.txt
-```
-
-Before the fix this command ended with "backend terminated by a signal" plus exit code 2 (exactly what the GUI panel showed);
-after the fix `Q:` appears normally and `err` no longer contains the escalated warning.
-
-### 5.4 W4 measurement record (2026-12-08, this machine)
-
-GUI mounting `tmp\smoke.qzs` (passphrase `qzsfs-test`) → typing CJK text in VS Code, `Ctrl+S`, closing and reopening with identical content
-→ unmount → `fsck`:
-
-```text
-inode 8 个（目录 3 / 文件 5 / 符号链接 0），数据块 8 个
-位图：inode 8 置位、块 8 置位
-干净：0 项问题
-```
-
-**W4 passes.** But it also turned up two files left from 12-07 in the old volume (`a.txt`, `d\y.txt`) with a recorded size of
-4096 while the content is a few dozen bytes and the rest `\0`. The current build **cannot reproduce it**: new 5-byte files, `OpenOrCreate`
-+`SetLength`, reserving 4096 then shrinking to 5, 5000→10 shrink, 26-byte CJK — all report sizes exactly equal to the
-byte count (`from-vscode-now.txt` written live on the same volume is 23 bytes). Judged to be historical garbage left by a build
-before the write-back cache change (`f42f1b9`), not a current defect; whether to delete the two files is up to the user.
-
-Diagnostics: `qzsfs cat <image> <path>` to extract and count NULs; `qzsfs ls -l` for the recorded size; if the two disagree and the tail is all zeros, it is this kind of "block-level padding" artifact.
 
 ---
 
@@ -321,7 +242,7 @@ qzsfs-core ──► winfsp crate (GPL-3.0, statically linked into our .exe)
 - **But the `winfsp` / `winfsp-sys` Rust bindings are genuine GPL-3.0**, statically linked into the Windows artifact.
   The indirect call addresses the layer above and **does not change this layer's infectiousness** — distributing a binary means the whole exe goes GPL-3.0.
 
-**Conclusion (revised 2026-12-09, on open-sourcing)**: the project is published under **GPL-3.0-or-later**, so this exception is now permanent and compliant rather than merely tolerated — no crate swap, no hand-written FFI.
+**Conclusion**: the project is published under **GPL-3.0-or-later**, so this exception is now permanent and compliant rather than merely tolerated — no crate swap, no hand-written FFI.
 Repository source is or-later; a distributed Windows binary is a combined work with these v3-only crates and is therefore offered as **GPL-3.0**. The practical cost is exactly one thing: a release must convey the Corresponding Source of the tag it was built from, shipped next to the binary.
 The third-party notices live in `THIRD-PARTY-NOTICES.md` §1.1.
 
@@ -332,21 +253,17 @@ What does not change: **the WinFsp MSI is never bundled** — the runtime stays 
 
 ## 7. Known gaps (synced to TEST-PLAN §13)
 
-1. W4 (save from VS Code) **passed manually on 2026-12-08** (GUI mounting `tmp\smoke.qzs` → VS Code writing CJK text and
-   saving → reopening identical → `fsck` 0 issues after unmount); W2's 1 GiB ran automatically on 2026-12-07
-   (correctness passes; throughput see item 4).
+1. W4 (save from VS Code) passes manually; it is the only checklist cell that needs a human.
 2. Symlinks, hard links, and named streams are unsupported.
 3. `creation_time` is not writable; ACLs are not mapped.
-4. ~~**Write throughput degrades with size**~~ — **rechecked 2026-12-07: a full release `--ignored` rerun gave 1 GiB write 10.05 s
-   (≈102 MiB/s), read 5.63 s (≈182 MiB/s), 32 MiB write 48 MiB/s. The earlier 0.44 MiB/s could not be reproduced**
-   (most likely that run used a debug build / old binary, or the 1.5 GiB volume hit fragmentation at the disk's tail).
-   The 1 GiB case now passes stably (verified MiB by MiB), and the `WRITE_BACK_CAP` logic is unchanged;
-   if it regresses again, check the "block count × extent count" path per the original judgment.
+4. **Write throughput**: a release rerun gives 1 GiB write ≈102 MiB/s, read ≈182 MiB/s, 32 MiB write
+   ≈48 MiB/s; an earlier 0.44 MiB/s could not be reproduced. If it regresses, check the
+   "block count × extent count" path first.
 5. Debug switch: `QZSFS_WINFSP_DEBUG=1` prints write/flush call counts and cache flush counts on unmount.
 6. Power loss is verified only up to "process killed" (W9); real disk removal / power loss with sector-level tearing is covered only by Linux's
    `crash-200.sh`.
 
-## 8. GUI passphrase channel (G2a, 2026-12-07)
+## 8. GUI passphrase channel (G2a)
 
 `qzsfs-gui` no longer says "passphrase actions unsupported on Windows". The implementation is an **anonymous pipe**, not handle numbers:
 
@@ -360,11 +277,8 @@ qzsfs-gui ── pipe read end → stdin of qzsfs.exe mount      --passphrase-fd
 - `qzsfs-winfsp` gained `--passphrase-fd=0`, with priority **pipe > positional argument > `QZSFS_PASSPHRASE`**.
   After reading the frame it **never touches stdin again**: that pipe is at EOF, and another `read_line` would return immediately, exiting the process
   and making the mount flash by. It now stays resident; the GUI ends the process or unmounts with `net use X: /delete`.
-- Measured (2026-12-07): `qzsfs.exe mount ... --passphrase-fd=0` → winfsp mounts `S:` →
-  write `from-cli.txt`, create a directory, write a child file → unmount → `fsck` 0 issues (3 directories, 4 files);
-  the GUI test `handshake_delivers_one_frame_between_helper_and_cli` genuinely passes on Windows.
 
-**One measured pitfall (not this project's problem)**: chaining shell pipes like
+**A pitfall that belongs to cmd, not to this project**: chaining shell pipes like
 `cmd /c "echo pass | qzsfs-unlock ... | qzsfs mount ..."` makes the WinFsp mount return `0xC0000022 (ACCESS_DENIED)`; the same arguments from
 `Process.Start` (stdin redirected to a pipe) or launched by the GUI work fine. Judged to be a limitation of the Job Object / window station
 cmd runs in. When writing automation, do not chain mounts through cmd's `|`; use `Process.Start` and write the frame directly.
