@@ -373,7 +373,9 @@ Self-check: if deleting a line costs the user no information, delete it.
 - `crates/qzsfs-gui/src/secret.rs` **deleted**: the GUI has no passphrase input box and no `Secret` type; create/unlock/checkup all raise the helper popup, and button tooltips only say "type the passphrase in the popup" (2026-12-08 copy cleanup: tooltips no longer stack implementation notes, see §6.2).
 - The helper's first frame grabs **system keyboard focus** (`ViewportCommand::Focus` several frames running until `i.focused` is true): without that line, a user who just clicked a main-window button types into the main window's "image path" field — plaintext ended up in that box once under Xvfb, exactly the scenario H4 exists to block.
 - Window-level verification (Xvfb + real xdotool clicks, not command-line simulation): unlocked → click "unlock" → `Unlock · demo.qzs` pops up → type the passphrase without clicking the box (9 dots) → Enter → the window closes by itself (no more 8 s wait for another event) → the main window becomes "unlocked (read-only view, not mounted)", body summary inode 4096, 657/15727 blocks.
-- Gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo clippy -p qzsfs-gui --features gui --all-targets -D warnings`, `cargo test --workspace`, `cargo deny check licenses` (`deny.toml` gained `OFL-1.1`, `Ubuntu-font-1.0`, from egui's bundled fonts) all green.
+- Gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo clippy -p qzsfs-gui --features gui --all-targets -D warnings
+                       （2026-12-10 起真的在 gate.sh / gate.ps1 / ci.yml 里了；
+                         在此之前这条只写在本文档里，脚本从没执行过它）`, `cargo test --workspace`, `cargo deny check licenses` (`deny.toml` gained `OFL-1.1`, `Ubuntu-font-1.0`, from egui's bundled fonts) all green.
 
 **Progress (2026-12-07, third slice = G0 control channel + a real GUI mount)**: details in [Control Channel v1](CONTROL-CHANNEL-V1.md).
 

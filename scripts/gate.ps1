@@ -1,6 +1,6 @@
 ﻿# QZFile Windows 侧全量门禁（F13）
 #
-# 与 scripts/gate.sh 一一对应：同样的四道 cargo 门禁、同样的两个可选开关、
+# 与 scripts/gate.sh 一一对应：同样的六道 cargo 门禁（含 GUI feature 两条）、同样的两个可选开关、
 # 同样"先跑便宜的"（外加同一条索引执行位检查）。CI 的 windows-2022 job 调本脚本，
 # 开发者在本地也调它——两边跑的不是同一条命令，迟早会漂移。
 #
@@ -119,8 +119,17 @@ Invoke-Gate @('cargo', 'fmt', '--all', '--check')
 # 3) clippy
 Invoke-Gate @('cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
 
+# 3b) GUI（feature）也要过 clippy
+#     `--workspace` 编的是不带窗口的桩，窗口那半边代码从来没进过门禁：
+#     2026-12-10 就是这样让 9 个编译错误躺在 dev 分支上（ui 拆分搬了代码没接线）。
+#     从零约 100 秒，有缓存后秒级。
+Invoke-Gate @('cargo', 'clippy', '-p', 'qzsfs-gui', '--features', 'gui', '--all-targets', '--', '-D', 'warnings')
+
 # 4) test 最贵
 Invoke-Gate @('cargo', 'test', '--workspace')
+
+# 4b) 带窗口的 GUI 真跑一遍用例（上面只保证编得过、lint 干净）
+Invoke-Gate @('cargo', 'test', '-p', 'qzsfs-gui', '--features', 'gui')
 
 # 5) 依赖许可 / 来源 / 漏洞
 if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
