@@ -27,7 +27,7 @@ use qzsfs_testkit::Scratch;
 /// `remove_dir_all` 会把另一个的 socket 删掉，症状是"偶发 ENOENT"，
 /// 跑十次能挂一次。
 ///
-/// 目录落在 `target/scratch`，不是 `%TEMP%`（docs/DISK-USAGE.md）。
+/// 目录落在 `target/scratch`，不是 `%TEMP%`。
 fn session_dir(tag: &str) -> (Scratch, std::path::PathBuf) {
     // 这里必须用短路径形态：socket 路径受 `sun_path`（108 字节）限制，
     // 仓库检出路径一深，`target/scratch/...` 就会报 SUN_LEN。

@@ -47,6 +47,6 @@ blake3.workspace = true
 windows = { version = "0.61", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
-# 夹具目录走 qzsfs-testkit，落 target/scratch 而不是 %TEMP%
-# （docs/DISK-USAGE.md）。不引入 tempfile：白名单里没有它，加一条要走 review。
+# 夹具目录走 qzsfs-testkit，落 target/scratch 而不是 %TEMP%。
+# 不引入 tempfile：白名单里没有它，加一条要走 review。
 qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }

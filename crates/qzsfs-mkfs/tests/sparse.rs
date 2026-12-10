@@ -10,8 +10,7 @@
 //! 三件事按顺序说清楚：
 //!
 //! 1. **先探针，再建卷**。宿主不保留空洞时（hpvs_fs、部分 SMB、exFAT），
-//!    建一个 8 GiB 卷会真的写进去 8.20 GiB——那正是 `docs/DISK-USAGE.md`
-//!    记的那场事故。探针不通就根本不建。
+//!    建一个 8 GiB 卷会真的写进去 8.20 GiB。探针不通就根本不建。
 //! 2. **判据是实测**（`ImageReport::effective_sparse`），不是
 //!    "我们调了 `mark_sparse` 且它没报错"。Linux 上 `mark_sparse` 什么都不做，
 //!    它返回 `Applied` 只代表"这平台不需要动作"，不代表洞留住了。

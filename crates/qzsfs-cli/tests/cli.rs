@@ -23,7 +23,7 @@ struct Fixture {
 impl Fixture {
     fn new(tag: &str) -> Self {
         // 落在 target/scratch，不进 %TEMP%：一个 64 MiB 卷，x86 上留下一份
-        // 就够让系统盘难看（docs/DISK-USAGE.md）。
+        // 就够让系统盘难看。
         let keep = Scratch::dir(tag);
         let dir = keep.dir_path().to_path_buf();
         let image = dir.join("vol.img");

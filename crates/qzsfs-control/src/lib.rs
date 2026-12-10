@@ -111,7 +111,7 @@ mod tests {
 
     /// 返回 `(守卫, 目录)`：守卫要活到用例结束，它一析构目录就没了。
     ///
-    /// 落在 `target/scratch`，不进 `%TEMP%`（docs/DISK-USAGE.md）。
+    /// 落在 `target/scratch`，不进 `%TEMP%`。
     /// 以前的名字里带 `pid + 秒`，同一秒启动的两个用例会撞进同一个目录，
     /// 先跑完的那个 `remove_dir_all` 把另一个的 socket 删掉。
     fn tmpdir(tag: &str) -> (qzsfs_testkit::Scratch, PathBuf) {

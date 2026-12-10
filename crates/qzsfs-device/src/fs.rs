@@ -184,7 +184,7 @@ mod tests {
     /// 探针文件的落脚点是 `target/scratch`，不是 `%TEMP%`。
     ///
     /// 这个探针要 64 MiB；留在系统临时目录里，跑一次 `cargo test` 就在
-    /// C 盘留下一份（docs/DISK-USAGE.md）。守卫随返回值一起交出去，
+    /// C 盘留下一份。守卫随返回值一起交出去，
     /// 用例结束才删。
     fn probe_file(tag: &str) -> (Scratch, std::fs::File) {
         let keep = Scratch::file(tag, "probe.bin");

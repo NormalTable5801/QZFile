@@ -19,7 +19,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        // target/scratch，不进 %TEMP%（docs/DISK-USAGE.md）。
+        // target/scratch，不进 %TEMP%。
         let keep = Scratch::dir(tag);
         let spec = ImageSpec {
             files: vec![

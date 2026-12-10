@@ -40,7 +40,7 @@ fn read_block(image: &Path) -> Result<[u8; 4096], u8> {
 ///
 /// 逻辑长度由建卷时的 `set_len` 决定，永远等于标称容量加固定开销；
 /// 物理占用才是真吃掉的磁盘。**两者差得远，说明稀疏生效；差不多，说明没生效**
-/// —— 这是 `docs/DISK-USAGE.md` 那几十 GB 事故的直接判据。
+/// —— 磁盘占用是不是真的只随写入增长，看的就是它。
 fn image_sizes(image: &Path) -> (u64, Alloc) {
     let len = std::fs::metadata(image).map(|m| m.len()).unwrap_or(0);
     let alloc = match std::fs::File::open(image) {

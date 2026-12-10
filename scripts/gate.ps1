@@ -15,7 +15,7 @@
 #
 # 本脚本会临时把 TMP / TEMP / QZ_SCRATCH_DIR 指到 <仓库>\target\scratch，
 # 跑完恢复原值并清掉 6 小时前的残骸（-KeepScratch 可跳过清理）。
-# 原因见 docs/DISK-USAGE.md：测试镜像曾经全落在 %TEMP%，一跑就是几十 GB。
+# 测试镜像曾经全落在 %TEMP%，一跑就是几十 GB，所以统一改到仓储内。
 
 [CmdletBinding()]
 param(
@@ -37,7 +37,7 @@ Set-Location (Resolve-Path -LiteralPath $Root).Path
 # ---------------------------------------------------------------------------
 # 测试残骸的落脚点
 #
-# 以前所有测试镜像都建在 %TEMP%，一次全量门禁就是几十 GB（docs/DISK-USAGE.md）。
+# 以前所有测试镜像都建在 %TEMP%，一次全量门禁就是几十 GB。
 # 这里做三件事：
 #   1. 把 QZ_SCRATCH_DIR 指到仓库内的 target\scratch —— 跟着 cargo clean 一起消失；
 #   2. 把 TMP / TEMP 也指过去 —— 兜住不归我们管的第三方 crate（tempfile 之类），
@@ -178,7 +178,7 @@ if (Get-Command fsutil -ErrorAction SilentlyContinue) {
         $text = ($out | ForEach-Object { "$_" }) -join "`n"
         $text | Write-Host
         if ($text -notmatch '稀疏已生效') {
-            Write-Host 'FAIL（create 没有报出「稀疏已生效」—— 见 docs/DISK-USAGE.md）' -ForegroundColor Red
+            Write-Host 'FAIL（create 没有报出「稀疏已生效」）' -ForegroundColor Red
             exit 1
         }
         $flag = (& fsutil sparse queryflag $probe 2>&1 | ForEach-Object { "$_" }) -join "`n"

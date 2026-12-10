@@ -58,8 +58,7 @@ pub fn scratch_root() -> PathBuf {
 /// ——意思是"可以试"，不是"已经是"。
 ///
 /// 用途：把"宿主不给洞"和"我们没设稀疏"分开。前者在本机无从验证，
-/// 后者是真缺陷。混在一起会让一堆用例在网盘 / SMB 上红得毫无信息量
-/// （docs/DISK-USAGE.md）。
+/// 后者是真缺陷。混在一起会让一堆用例在网盘 / SMB 上红得毫无信息量。
 ///
 /// 探针只用标准库，不依赖 `qzsfs-device`：那个 crate 反过来 dev-depend 本 crate。
 pub fn keeps_holes(dir: &Path) -> bool {
