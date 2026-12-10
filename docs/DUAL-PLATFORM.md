@@ -213,7 +213,7 @@ The initramfs version goes from zero to a conclusion in about 4 minutes, and the
 It also confirmed: the unmount fallback cannot rely on `fusermount3` alone. The guest does not have it, and the backend falls back to `umount2(MNT_DETACH)`
 (root only) — that fallback now lives in `qzsfs-fuse`'s unmount thread.
 
-**Ctrl-C semantics are now identical on both ends** (`docs/CROSS-PLATFORM-REMEDIATION.md` §2 F14):
+**Ctrl-C semantics are now identical on both ends** (`docs/TEST-PLAN.md` §13.1 F14):
 
 | | Before | Now |
 |---|---|---|

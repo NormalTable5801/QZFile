@@ -290,6 +290,41 @@ Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an a
    the 200 QEMU whole-machine `kill -9` rounds of §5.1 are 200/200 as well (2026-12-09). `blkdebug` tear injection remains ⬜ —
    T6 can currently claim "an interrupted machine does not corrupt", not "a lying device does not corrupt".
 
+### 13.1 Parity obligations (F1–F14)
+
+A read-only cross-platform review on 2026-12-08 produced fourteen obligations. They are recorded here
+because the schedule that used to carry them was retired (it was a plan with batches, effort estimates
+and per-item ordering — none of that belongs in a reference document). Status lives in the debt list
+above and in `WINFSP.md` §7.
+
+| # | Obligation |
+|---|---|
+| F1 | `cfg(not(unix))` becomes `cfg(windows)`, plus `compile_error!` on any other target |
+| F2 | `deny_dump` returns an explicit status that `doctor` shows |
+| F3 | The three "cannot do"s are written into the threat model |
+| F4 | The Windows named pipe carries an explicit DACL |
+| F5 | Windows H3 (process-object DACL, mitigation level) is reported as what it is |
+| F6 | `security-check.ps1` covers its four sections and runs in CI |
+| F7 | The protocol golden lives in platform-neutral pure functions and runs on both ends |
+| F8 | The 8 GiB whole-image golden is rerun on Windows |
+| F9 | CI detects an empty test shell (count floor, or an explicit zero) |
+| F10 | The Windows session-liveness criterion is a lock file, not a pid |
+| F11 | The write-back cache lives in `qzsfs-core` and is shared by both backends |
+| F12 | Windows packaging exists (zip first) |
+| F13 | `gate.ps1` runs the same steps as `gate.sh` |
+| F14 | The product owns the mount point: create it, preflight earlier, classify errors, wrap up on Ctrl-C |
+
+**Without it**, for the six where the failure is concrete and was observed:
+
+- F1: macOS compiles fine, and `status` forever reports "not mounted".
+- F4: another user on the same machine can connect to the control channel and send `cancel`, or read `stat`.
+- F7: renaming a protocol field goes red on Linux only, with no warning on Windows.
+- F9: a crate whose `cfg` is wrong drops to zero tests, and CI stays green.
+- F10: every force-killed backend leaves a permanent dead record in the GUI.
+- F14: a first mount fails with `os error 2` while the message points at `/dev/fuse`; "mount point missing"
+  and "fuse3 not installed" look identical; after `Ctrl-C` `umount` reports a dead transport and the next
+  mount fails with `EBUSY`.
+
 ---
 
 ## 14. Relationship to existing documents
@@ -304,6 +339,6 @@ Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an a
 | §6 | QZSFS §5.4, QZSBOX §12 | Merged into one tamper matrix |
 | §9 / §10 | QZSFS §12, §8.1 | Criteria follow the originals; numbers unchanged |
 | §12 | THREAT-MODEL §4 | Threat numbers correspond one to one |
-| §13 | — | Debt list, updated per phase |
+| §13 | — | Debt list and parity obligations, updated per phase |
 
 **Not covered**: concrete commands and scripts (exercising the crates from phase 3), the CI YAML structure (`.github/workflows/ci.yml`), performance tuning techniques (QZSFS §8.2).

@@ -130,7 +130,7 @@ net use Q: /delete
 qzsfs unmount Q:
 ```
 
-**Ctrl-C has the same semantics as on Linux** (`docs/CROSS-PLATFORM-REMEDIATION.md` §2 F14 C): the backend installs
+**Ctrl-C has the same semantics as on Linux** (`docs/TEST-PLAN.md` §13.1 F14): the backend installs
 `SetConsoleCtrlHandler`, and the handler **only sets a flag** (`CTRL_CLOSE_EVENT` gives a 5 s window,
 so the cache must not be flushed inside the callback); when the main loop sees it, it follows the `unmount` path, `drop(host)` detaches the drive letter,
 replies `bye`, and exits 0. The parent `qzsfs mount` ignores Ctrl-C and only waits for that exit code.

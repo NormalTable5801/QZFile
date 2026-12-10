@@ -159,7 +159,7 @@ crates/
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（17 份，见下）
+docs/              设计文档（16 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 src/               README 插图（块级结构，中英各一份）
@@ -185,7 +185,6 @@ src/               README 插图（块级结构，中英各一份）
 | [双系统开发](docs/DUAL-PLATFORM.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |
 | [依赖与环境清单](docs/DEPENDENCIES.md) | 工具链、系统依赖、crate 白名单、协作规则 |
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
-| [跨平台整改计划](docs/CROSS-PLATFORM-REMEDIATION.md) | F1–F13 的对等整改、负向验收、不做清单 |
 | [性能](docs/PERF.md) | 基准口径与实测数字 |
 | [用语表](docs/GLOSSARY.md) | `docs/` 使用的英文用词，以及两条行文规则 |
 

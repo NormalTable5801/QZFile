@@ -159,7 +159,7 @@ crates/
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qz-cli-support/  argv plumbing (the only place that reads process arguments)
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              design documents (17, see below)
+docs/              design documents (16, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
@@ -185,7 +185,6 @@ src/               README figures (block-level layout, EN and CN)
 | [Dual-platform development](docs/DUAL-PLATFORM.md) | Which side each phase happens on, how code flows, daily commands, six pitfalls |
 | [Dependencies and environment](docs/DEPENDENCIES.md) | Toolchains, system dependencies, crate allowlist, collaboration rules |
 | [WINFSP](docs/WINFSP.md) | Windows backend implementation, W1–W10 acceptance record, license structure |
-| [Cross-platform remediation plan](docs/CROSS-PLATFORM-REMEDIATION.md) | Parity work F1–F13, negative acceptance, do-not-do list |
 | [Performance](docs/PERF.md) | Benchmark methodology and measured numbers |
 | [Glossary](docs/GLOSSARY.md) | The English terms `docs/` uses, and the two writing habits it follows |
 

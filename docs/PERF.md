@@ -40,7 +40,7 @@ In the same run `qzsfs info` reports `write_ops = 19091`, consistent with "16384
    This shows up only on the mount path and is invisible to CLI benchmarks; in the QEMU guest, 128×512 B writes produce one commit
    (`stat` sees 64 KiB immediately), which verifies correctness — throughput numbers wait for CI with `/dev/fuse`.
    The Windows side under the same policy measured 32 MiB write in 14.1 s / read in 4.1 s (`mount_smoke`, debug build),
-   **evidence of "it works" only, not a performance conclusion** — the two-sided parity table is still missing (`docs/CROSS-PLATFORM-REMEDIATION.md` F11).
+   **evidence of "it works" only, not a performance conclusion** — the two-sided parity table is still missing (`docs/TEST-PLAN.md` §13.1 F11).
 4. **Segmented reads + 128 KiB read-ahead**: `cat` 64 MiB changed from reading the whole file to segmented reads, and FUSE sequential reads resolve each extent only once per 128 KiB;
    the CLI `cat` is a single whole-file read anyway, so this only shows that "318 MiB/s is not the bottleneck".
 

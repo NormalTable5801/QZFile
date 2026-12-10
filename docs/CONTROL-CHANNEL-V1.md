@@ -141,7 +141,7 @@ qzsfs cancel <session id | prefix | mountpoint | --all>
 qzsfs unmount <mountpoint>
 ```
 
-- The mount point has been optional since v0.4 (`docs/CROSS-PLATFORM-REMEDIATION.md` §2 F14): without one it
+- The mount point has been optional since v0.4 (`docs/TEST-PLAN.md` §13.1 F14): without one it
   mounts at `$XDG_RUNTIME_DIR/qzsfs/mnt/<volume name>-<6-digit fingerprint>` (falling back to
   `$TMPDIR/qzsfs-<uid>/mnt/`, then `~/.local/share/qzsfs/mnt/`); with a path it runs
   `mkdir -p` for the user. Session files stay in `…/qzsfs/` while mount points live in the
