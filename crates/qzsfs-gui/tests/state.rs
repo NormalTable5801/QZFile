@@ -15,24 +15,25 @@ use qzsfs_gui::actions::Action;
 use qzsfs_gui::handshake::{Tools, run_with};
 use qzsfs_gui::state::{App, CreateForm, VolumeView, parse_fsck, parse_kv};
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
+use qzsfs_testkit::Scratch;
 
 const PASS: &str = "qzsfs-test";
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-gui-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(tag: &str) -> Scratch {
+    Scratch::dir(tag)
 }
 
-fn built_volume(tag: &str) -> PathBuf {
-    let path = scratch(tag).join("vol.img");
+/// 返回 (守卫, 镜像路径)：守卫必须活到用例结束，否则临时目录会在 build 之前就被删掉。
+fn built_volume(tag: &str) -> (Scratch, PathBuf) {
+    let keep = scratch(tag);
+    let path = keep.join("vol.img");
     let spec = ImageSpec {
         files: vec![TestFile::new("hello.txt", b"hello\n".to_vec())],
         label: "gui-test-vol".to_string(),
         ..ImageSpec::empty_64mib()
     };
     build(&path, &spec).unwrap();
-    path
+    (keep, path)
 }
 
 #[test]
@@ -108,7 +109,7 @@ fn actions_echo_equivalent_cli() {
 
 #[test]
 fn header_summary_reports_real_values_without_passphrase() {
-    let path = built_volume("header");
+    let (_keep, path) = built_volume("header");
     let view = VolumeView::open(&path).unwrap();
     assert_eq!(view.header.format_ver, 1);
     assert_eq!(view.header.total_blocks, 16_384);
@@ -142,7 +143,7 @@ free_bytes=64417792
 journal=clean
 write_ops=8
 ";
-    let path = built_volume("porcelain");
+    let (_keep, path) = built_volume("porcelain");
     let mut view = VolumeView::open(&path).unwrap();
     view.apply_info(text).unwrap();
     let body = view.unlocked.clone().unwrap();
@@ -161,7 +162,7 @@ fn porcelain_parsers_reject_garbage_instead_of_defaulting() {
     assert!(parse_kv("not a pair").is_err());
     assert!(parse_kv("label=x").is_ok());
 
-    let path = built_volume("garbage");
+    let (_keep, path) = built_volume("garbage");
     let mut view = VolumeView::open(&path).unwrap();
     // 缺 inodes：必须报错，不能当成 0
     let err = view.apply_info("label=x\n").unwrap_err();
@@ -183,7 +184,7 @@ fn porcelain_parsers_reject_garbage_instead_of_defaulting() {
 #[test]
 fn app_collects_created_and_unlocked_views() {
     let mut app = App::new();
-    let path = built_volume("app");
+    let (_keep, path) = built_volume("app");
     let view = VolumeView::open(&path).unwrap();
     app.apply_created("qzsfs create /x --size 64M", view);
     assert_eq!(app.volumes.len(), 1);
@@ -248,7 +249,7 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
         return;
     }
 
-    let path = built_volume("handshake");
+    let (_keep, path) = built_volume("handshake");
     let args = vec![
         "info".to_string(),
         path.display().to_string(),

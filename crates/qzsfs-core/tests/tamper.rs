@@ -12,16 +12,15 @@
 
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use qzsfs_core::{MountError, Volume};
 use qzsfs_format::{BLOCK_SIZE, Layout};
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
+use qzsfs_testkit::Scratch;
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-tamper-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("vol.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "vol.img")
 }
 
 fn spec() -> ImageSpec {
@@ -35,7 +34,7 @@ fn spec() -> ImageSpec {
 }
 
 /// 把镜像拷一份出来当某个用例的私有夹具（8 GiB 卷也能用，稀疏会保留）。
-fn clone_image(src: &Path, tag: &str) -> PathBuf {
+fn clone_image(src: &Path, tag: &str) -> Scratch {
     let dst = scratch(tag);
     std::fs::copy(src, &dst).unwrap();
     dst

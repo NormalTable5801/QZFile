@@ -15,15 +15,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::PathBuf;
-
 use qzsfs_device::fs::{Alloc, allocated_bytes};
 use qzsfs_mkfs::{ImageSpec, build};
+use qzsfs_testkit::Scratch;
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-sparse-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("empty.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "empty.img")
 }
 
 /// 8 GiB 空卷：逻辑 8,809,504,768 B，物理占用必须远小于它。

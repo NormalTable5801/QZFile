@@ -7,15 +7,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::io::Read;
-use std::path::PathBuf;
 
 use qzsfs_core::Volume;
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
+use qzsfs_testkit::Scratch;
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-plain-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("vol.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "vol.img")
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

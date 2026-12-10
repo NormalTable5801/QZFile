@@ -49,4 +49,5 @@ windows = { version = "0.61", features = [
 winfsp = "0.13"
 
 [dev-dependencies]
+qzsfs-testkit = { path = "../qzsfs-testkit" }
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }

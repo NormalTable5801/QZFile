@@ -9,22 +9,21 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use qzsfs_core::{MountError, Volume};
 use qzsfs_format::PlainHeader;
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
+use qzsfs_testkit::Scratch;
 
 const OLD: &[u8] = b"old-pass";
 const NEW: &[u8] = b"new-pass";
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-slots-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("vol.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "vol.img")
 }
 
-fn image(tag: &str) -> PathBuf {
+fn image(tag: &str) -> Scratch {
     let path = scratch(tag);
     let spec = ImageSpec {
         passphrase: OLD.to_vec(),
@@ -35,7 +34,7 @@ fn image(tag: &str) -> PathBuf {
     path
 }
 
-fn slot_bytes_used(path: &PathBuf) -> usize {
+fn slot_bytes_used(path: &Path) -> usize {
     let block = std::fs::read(path).unwrap();
     let header = PlainHeader::parse(&block[..4096]).ok().unwrap();
     (0..qzsfs_format::KEY_SLOTS)

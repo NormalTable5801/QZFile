@@ -7,17 +7,14 @@
 
 use super::*;
 
-use std::path::PathBuf;
-
 use qzsfs_mkfs::{ImageSpec, build};
+use qzsfs_testkit::Scratch;
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-write-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("vol.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "vol.img")
 }
 
-fn fixture(tag: &str) -> (PathBuf, ImageSpec) {
+fn fixture(tag: &str) -> (Scratch, ImageSpec) {
     let path = scratch(tag);
     let spec = ImageSpec::empty_64mib();
     build(&path, &spec).unwrap();

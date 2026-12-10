@@ -26,14 +26,13 @@ use std::sync::Mutex;
 
 use qzsfs_core::Volume;
 use qzsfs_mkfs::{ImageSpec, build};
+use qzsfs_testkit::Scratch;
 
 /// 两个用例并行跑会抢同一个盘符（`free_drive` 会同时看到空位），串行化。
 static MOUNT_LOCK: Mutex<()> = Mutex::new(());
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-winfsp-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("vol.qzs")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "vol.qzs")
 }
 
 /// 找一个没被占用的盘符（`Q:` 起往后试）。

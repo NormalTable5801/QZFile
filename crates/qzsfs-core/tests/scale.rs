@@ -5,16 +5,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use qzsfs_core::Volume;
 use qzsfs_mkfs::{ImageSpec, build};
+use qzsfs_testkit::Scratch;
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-scale-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("vol.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "vol.img")
 }
 
 #[test]

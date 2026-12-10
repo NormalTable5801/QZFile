@@ -24,6 +24,8 @@ members = [
   "crates/qzsfs-mkfs",
   # 命令行公共外壳（argv 取一次）
   "crates/qz-cli-support",
+  # 测试夹具（临时镜像的创建与回收，仅 dev 用）
+  "crates/qzsfs-testkit",
   # GUI（默认不编，`--features gui` 才有窗口）
   "crates/qzsfs-gui",
   "crates/qzsfs-unlock",

@@ -9,17 +9,16 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use qzsfs_crypto::{ImageKeys, Key, SlotParams, open_slot, open_superblock, slot_params};
 use qzsfs_format::header::off;
 use qzsfs_format::{BLOCK_SIZE, Layout, PlainHeader, SB_HEADER_LEN, SuperblockBody};
 use qzsfs_mkfs::{CreateOptions, ImageSpec, build, create_image, image_hash, read_root_names};
+use qzsfs_testkit::Scratch;
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qzsfs-mkfs-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("empty.img")
+fn scratch(tag: &str) -> Scratch {
+    Scratch::file(tag, "empty.img")
 }
 
 fn derive_dek(spec: &ImageSpec) -> Key {
