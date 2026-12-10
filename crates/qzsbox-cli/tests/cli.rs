@@ -9,6 +9,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use qzsfs_testkit::Scratch;
 use std::fs;
 use std::process::Command;
 
@@ -69,10 +70,10 @@ fn missing_argument_is_usage_error() {
 
 #[test]
 fn inspect_reports_golden_without_any_key() {
-    let path = std::env::temp_dir().join(format!("qzsbox-golden-{}.qzb", std::process::id()));
+    let path = Scratch::file("qzb-golden", "golden.qzb");
     fs::write(&path, golden_capsule()).unwrap();
 
-    let out = qzsbox().arg("inspect").arg(&path).output().unwrap();
+    let out = qzsbox().arg("inspect").arg(&*path).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
@@ -85,7 +86,7 @@ fn inspect_reports_golden_without_any_key() {
 
     let json = qzsbox()
         .arg("inspect")
-        .arg(&path)
+        .arg(&*path)
         .arg("--json")
         .output()
         .unwrap();
@@ -95,50 +96,42 @@ fn inspect_reports_golden_without_any_key() {
         json_text.contains("\"source\":\"anonymous\""),
         "{json_text}"
     );
-
-    fs::remove_file(&path).unwrap();
 }
 
 #[test]
 fn inspect_below_prefix_is_code_6() {
     // SPEC §9 第 1 步：不足 176 B 是"连头都不完整"，码 6，不是"文件坏了"（码 3）
-    let path = std::env::temp_dir().join(format!("qzsbox-trunc-{}.qzb", std::process::id()));
+    let path = Scratch::file("qzb-trunc", "trunc.qzb");
     let mut bytes = golden_capsule();
     bytes.truncate(100);
     fs::write(&path, &bytes).unwrap();
 
-    let out = qzsbox().arg("inspect").arg(&path).output().unwrap();
+    let out = qzsbox().arg("inspect").arg(&*path).output().unwrap();
     assert_eq!(out.status.code(), Some(6));
-
-    fs::remove_file(&path).unwrap();
 }
 
 #[test]
 fn inspect_length_mismatch_is_code_3() {
     // 前缀完整但长度对不上：这才是"文件坏了"
-    let path = std::env::temp_dir().join(format!("qzsbox-len-{}.qzb", std::process::id()));
+    let path = Scratch::file("qzb-len", "len.qzb");
     let mut bytes = golden_capsule();
     bytes.push(0);
     fs::write(&path, &bytes).unwrap();
 
-    let out = qzsbox().arg("inspect").arg(&path).output().unwrap();
+    let out = qzsbox().arg("inspect").arg(&*path).output().unwrap();
     assert_eq!(out.status.code(), Some(3));
-
-    fs::remove_file(&path).unwrap();
 }
 
 #[test]
 fn inspect_rejects_signed_capsule_type() {
     // type=2：v1 必须在解析阶段就拒绝（码 6），不继续解密
-    let path = std::env::temp_dir().join(format!("qzsbox-type2-{}.qzb", std::process::id()));
+    let path = Scratch::file("qzb-type2", "type2.qzb");
     let mut bytes = golden_capsule();
     bytes[9] = 2;
     fs::write(&path, &bytes).unwrap();
 
-    let out = qzsbox().arg("inspect").arg(&path).output().unwrap();
+    let out = qzsbox().arg("inspect").arg(&*path).output().unwrap();
     assert_eq!(out.status.code(), Some(6));
-
-    fs::remove_file(&path).unwrap();
 }
 
 #[test]

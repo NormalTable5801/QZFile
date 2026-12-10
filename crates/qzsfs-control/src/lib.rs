@@ -109,14 +109,16 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    fn tmpdir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "qzsfs-control-test-{}-{}-{tag}",
-            std::process::id(),
-            now_secs()
-        ));
-        ensure_dir(&dir).unwrap();
-        dir
+    /// 返回 `(守卫, 目录)`：守卫要活到用例结束，它一析构目录就没了。
+    ///
+    /// 落在 `target/scratch`，不进 `%TEMP%`（docs/DISK-USAGE.md）。
+    /// 以前的名字里带 `pid + 秒`，同一秒启动的两个用例会撞进同一个目录，
+    /// 先跑完的那个 `remove_dir_all` 把另一个的 socket 删掉。
+    fn tmpdir(tag: &str) -> (qzsfs_testkit::Scratch, PathBuf) {
+        let keep = qzsfs_testkit::Scratch::dir(tag);
+        ensure_dir(keep.dir_path()).unwrap();
+        let dir = keep.dir_path().to_path_buf();
+        (keep, dir)
     }
 
     /// Windows 侧的控制通道：真起一根命名管道、真跑一问一答。
@@ -124,7 +126,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn named_pipe_roundtrip_carries_the_same_jsonl() {
-        let dir = tmpdir("pipe");
+        let (_keep, dir) = tmpdir("control-pipe");
         let path = dir.join("s1.sock");
         let listener = Listener::bind(&path).unwrap();
         let socket = listener.path().to_string_lossy().into_owned();
@@ -174,7 +176,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn session_roundtrip_and_prune() {
-        let dir = tmpdir("session");
+        let (_keep, dir) = tmpdir("control-session");
         let info = SessionInfo {
             protocol: PROTOCOL,
             session: "4242-1".to_string(),
@@ -229,7 +231,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn listener_refuses_second_bind_and_serves_ping() {
-        let dir = tmpdir("sock");
+        let (_keep, dir) = tmpdir("control-sock");
         let path = dir.join("s.sock");
         let listener = Listener::bind(&path).unwrap();
         // 第二个 bind 必须报占用，而不是把第一个的 socket 删掉

@@ -10,15 +10,17 @@
 use fuser::FileType;
 use qzsfs_fuse::{FileKind, Tree};
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
+use qzsfs_testkit::Scratch;
 
 struct Fixture {
-    dir: std::path::PathBuf,
+    /// 守卫活到用例结束，析构时删目录。
+    keep: Scratch,
 }
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("qzsfs-fuse-{}-{tag}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // target/scratch，不进 %TEMP%（docs/DISK-USAGE.md）。
+        let keep = Scratch::dir(tag);
         let spec = ImageSpec {
             files: vec![
                 TestFile::new("hello.txt", b"hello from qzsfs\n".to_vec()),
@@ -29,22 +31,16 @@ impl Fixture {
             ],
             ..ImageSpec::empty_64mib()
         };
-        build(&dir.join("vol.img"), &spec).unwrap();
-        Self { dir }
+        build(&keep.join("vol.img"), &spec).unwrap();
+        Self { keep }
     }
 
     fn tree(&self) -> Tree {
-        Tree::open(self.dir.join("vol.img"), b"qzsfs-test").unwrap()
+        Tree::open(self.keep.join("vol.img"), b"qzsfs-test").unwrap()
     }
 
     fn tree_rw(&self) -> Tree {
-        Tree::open_rw(self.dir.join("vol.img"), b"qzsfs-test").unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.dir).ok();
+        Tree::open_rw(self.keep.join("vol.img"), b"qzsfs-test").unwrap()
     }
 }
 
@@ -146,7 +142,7 @@ fn statfs_matches_data_area_accounting() {
 #[test]
 fn wrong_passphrase_is_refused_before_any_mount() {
     let fx = Fixture::new("wrong");
-    match Tree::open(fx.dir.join("vol.img"), b"wrong") {
+    match Tree::open(fx.keep.join("vol.img"), b"wrong") {
         Err(qzsfs_core::MountError::Unlock) => {}
         Err(e) => panic!("错口令不该建出树：{e}"),
         Ok(_) => panic!("错口令居然建出了树"),

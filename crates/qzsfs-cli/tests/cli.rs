@@ -9,8 +9,12 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
+use qzsfs_testkit::Scratch;
 
 struct Fixture {
+    /// 唯一作用是活到用例结束、析构时删目录；没人读它，所以带下划线。
+    _keep: Scratch,
+    /// `keep` 的目录，单独存一份省得每个调用点都 `.dir_path()`。
     dir: PathBuf,
     image: PathBuf,
     pass_file: PathBuf,
@@ -18,8 +22,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("qzsfs-cli-{}-{tag}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // 落在 target/scratch，不进 %TEMP%：一个 64 MiB 卷，x86 上留下一份
+        // 就够让系统盘难看（docs/DISK-USAGE.md）。
+        let keep = Scratch::dir(tag);
+        let dir = keep.dir_path().to_path_buf();
         let image = dir.join("vol.img");
         let spec = ImageSpec {
             files: vec![
@@ -32,6 +38,7 @@ impl Fixture {
         let pass_file = dir.join("pass.txt");
         std::fs::write(&pass_file, "qzsfs-test\n").unwrap();
         Self {
+            _keep: keep,
             dir,
             image,
             pass_file,
@@ -55,12 +62,6 @@ impl Fixture {
             out.stdout,
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.dir).ok();
     }
 }
 
@@ -355,8 +356,8 @@ fn run_bin(args: &[&str]) -> (i32, Vec<u8>, String) {
 /// 而不只是"文件长度对了"。
 #[test]
 fn create_builds_a_volume_that_fsck_accepts() {
-    let dir = std::env::temp_dir().join(format!("qzsfs-cli-create-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let keep = Scratch::dir("cli-create");
+    let dir = keep.dir_path();
     let img = dir.join("new.qzs");
     let pass_file = dir.join("p.txt");
     std::fs::write(&pass_file, "s3cret\n").unwrap();
@@ -434,8 +435,6 @@ fn create_builds_a_volume_that_fsck_accepts() {
         !x1.exists() && !x2.exists() && !x3.exists(),
         "参数不合法时不该落盘"
     );
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

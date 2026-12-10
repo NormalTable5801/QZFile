@@ -22,8 +22,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::Path;
-
 use qzsfs_device::fs::{Alloc, allocated_bytes};
 use qzsfs_mkfs::{ImageReport, ImageSpec, build};
 use qzsfs_testkit::Scratch;
@@ -32,32 +30,13 @@ fn scratch(tag: &str) -> Scratch {
     Scratch::file(tag, "empty.img")
 }
 
-/// 本机文件系统到底会不会留洞：纯 `set_len` 的探针，不经过 qzsfs。
-///
-/// 只问 unix（见文件头第 3 条）。
-#[cfg(unix)]
-fn host_keeps_holes(dir: &Path) -> bool {
-    let probe = dir.join("host-probe.bin");
-    let keeps = (|| -> std::io::Result<bool> {
-        let f = std::fs::File::create(&probe)?;
-        f.set_len(64 << 20)?;
-        Ok(match allocated_bytes(&f) {
-            Alloc::Known(bytes) => bytes.saturating_mul(2) < (64 << 20),
-            // 读不到分配量时无从判断，按"可以试"处理：让后面的断言去说话。
-            Alloc::Unsupported => true,
-        })
-    })();
-    let _ = std::fs::remove_file(&probe);
-    keeps.unwrap_or(true)
-}
-
 /// 建卷之前的闸门。`false` 表示这台机器上不要建卷，用例直接返回。
 ///
 /// 这里的克制是有理由的：探针要的是 64 MiB，建卷要的是 8.20 GiB。
 /// 明知留不住洞还去建，就是把测试变成事故本身。
 fn host_can_try(scratch: &Scratch) -> bool {
     #[cfg(unix)]
-    if !host_keeps_holes(scratch.dir_path()) {
+    if !qzsfs_testkit::keeps_holes(scratch.dir_path()) {
         eprintln!(
             "跳过稀疏验收：{} 不保留空洞（探针 set_len 64 MiB 后仍全分配），\
              建卷只会真的占满磁盘，故不建。这条验收要在能留洞的盘上跑\

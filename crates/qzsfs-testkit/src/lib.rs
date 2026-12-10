@@ -51,6 +51,39 @@ pub fn scratch_root() -> PathBuf {
     root.canonicalize().unwrap_or(root)
 }
 
+/// 这个目录所在的文件系统会不会在 `set_len` 之后留洞（稀疏）。
+///
+/// 只有 unix 上答得准。NTFS 的默认行为就是"加长即全分配"，
+/// 但 `FSCTL_SET_SPARSE` 能把它变成稀疏，所以在 Windows 上恒返回 `true`
+/// ——意思是"可以试"，不是"已经是"。
+///
+/// 用途：把"宿主不给洞"和"我们没设稀疏"分开。前者在本机无从验证，
+/// 后者是真缺陷。混在一起会让一堆用例在网盘 / SMB 上红得毫无信息量
+/// （docs/DISK-USAGE.md）。
+///
+/// 探针只用标准库，不依赖 `qzsfs-device`：那个 crate 反过来 dev-depend 本 crate。
+pub fn keeps_holes(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let probe = dir.join("qzsfs-hole-probe.bin");
+        let verdict = (|| -> std::io::Result<bool> {
+            let f = std::fs::File::create(&probe)?;
+            f.set_len(64 << 20)?;
+            // 64 MiB 全分配是 131 072 块；留洞时应是 0。
+            Ok(f.metadata()?.blocks() * 512 < (32 << 20))
+        })();
+        let _ = std::fs::remove_file(&probe);
+        // 探针本身建不出来时按"可以试"处理：让真正的断言去说话。
+        verdict.unwrap_or(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        true
+    }
+}
+
 /// 一次测试的临时目录：`Drop` 时整目录删除。
 ///
 /// 两种形态：

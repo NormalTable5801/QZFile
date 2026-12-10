@@ -176,27 +176,38 @@ mod tests {
     use super::{Alloc, Sparse, allocated_bytes, mark_sparse};
     use std::io::Write;
 
+    use qzsfs_testkit::Scratch;
+
     /// 64 MiB 足够让"未稀疏"和"已稀疏"差出三个数量级，又不用真的写什么。
     const PROBE: u64 = 64 << 20;
 
-    fn probe_file(tag: &str) -> (std::path::PathBuf, std::fs::File) {
-        let path = std::env::temp_dir().join(format!(
-            "qzsfs-device-sparse-{}-{tag}.bin",
-            std::process::id()
-        ));
+    /// 探针文件的落脚点是 `target/scratch`，不是 `%TEMP%`。
+    ///
+    /// 这个探针要 64 MiB；留在系统临时目录里，跑一次 `cargo test` 就在
+    /// C 盘留下一份（docs/DISK-USAGE.md）。守卫随返回值一起交出去，
+    /// 用例结束才删。
+    fn probe_file(tag: &str) -> (Scratch, std::fs::File) {
+        let keep = Scratch::file(tag, "probe.bin");
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(true)
-            .open(&path)
+            .open(&keep)
             .expect("建探针文件");
-        (path, file)
+        (keep, file)
     }
 
     #[test]
     fn set_len_after_mark_sparse_allocates_nothing() {
-        let (path, file) = probe_file("tail");
+        let (keep, file) = probe_file("tail");
+        if !qzsfs_testkit::keeps_holes(keep.dir_path()) {
+            eprintln!(
+                "跳过：{} 不保留空洞，稀疏在本机无从验证",
+                keep.dir_path().display()
+            );
+            return;
+        }
         let sparse = mark_sparse(&file);
         // 平台没有能力时这个用例不该假装通过：显式分叉，让 CI 上看得出是哪一档。
         match sparse {
@@ -209,12 +220,18 @@ mod tests {
             assert!(bytes < 1 << 20, "逻辑 {PROBE} B 的空文件不该分配 {bytes} B");
         }
         drop(file);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn allocation_tracks_written_bytes_only() {
-        let (path, file) = probe_file("write");
+        let (keep, file) = probe_file("write");
+        if !qzsfs_testkit::keeps_holes(keep.dir_path()) {
+            eprintln!(
+                "跳过：{} 不保留空洞，分配量在本机无从验证",
+                keep.dir_path().display()
+            );
+            return;
+        }
         assert_eq!(mark_sparse(&file), Sparse::Applied, "置位失败");
         file.set_len(PROBE).expect("拉长");
 
@@ -227,7 +244,6 @@ mod tests {
             assert!(bytes < 1 << 20, "只写了一页，分配量不该到 {bytes} B");
         }
         drop(file);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

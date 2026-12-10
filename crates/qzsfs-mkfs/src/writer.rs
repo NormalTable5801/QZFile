@@ -597,29 +597,24 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::CleanupOnDrop;
+    use qzsfs_testkit::Scratch;
 
     /// 守卫必须真的删：这是 `create --size 1T` 满盘失败后不留大文件的唯一保险。
     #[test]
     fn cleanup_guard_removes_half_written_image() {
-        let dir = std::env::temp_dir().join(format!("qzsfs-mkfs-cleanup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("half.img");
+        let path = Scratch::file("cleanup-half", "half.img");
         std::fs::write(&path, b"half").unwrap();
 
         {
             let _guard = CleanupOnDrop::new(&path);
         } // drop 在这里发生
         assert!(!path.exists(), "守卫没有删掉半成品");
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// `defuse()` 之后不许再删：成功建出来的卷不能被自己拆掉。
     #[test]
     fn defused_guard_keeps_the_image() {
-        let dir = std::env::temp_dir().join(format!("qzsfs-mkfs-defuse-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("keep.img");
+        let path = Scratch::file("defuse-keep", "keep.img");
         std::fs::write(&path, b"keep").unwrap();
 
         {
@@ -627,7 +622,5 @@ mod tests {
             guard.defuse();
         }
         assert!(path.exists(), "defuse 之后文件不该被删");
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

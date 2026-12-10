@@ -34,3 +34,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Ioctl",
   "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+# 稀疏探针的落脚点：target/scratch，不进 %TEMP%（docs/DISK-USAGE.md）。
+qzsfs-testkit = { path = "../qzsfs-testkit" }

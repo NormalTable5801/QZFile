@@ -46,4 +46,7 @@ blake3.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_Console"] }
 
-# 测试用 std::env::temp_dir，不引入 tempfile：白名单里没有它，加一条要走 review。
+[dev-dependencies]
+# 夹具目录走 qzsfs-testkit，落 target/scratch 而不是 %TEMP%
+# （docs/DISK-USAGE.md）。不引入 tempfile：白名单里没有它，加一条要走 review。
+qzsfs-testkit = { path = "../qzsfs-testkit" }

@@ -18,25 +18,26 @@ use std::time::{Duration, Instant};
 
 use qzsfs_control::{Command, Event, Listener, PROTOCOL, SessionInfo, Stat};
 use qzsfs_gui::control::Attach;
+use qzsfs_testkit::Scratch;
 
-fn session_dir() -> std::path::PathBuf {
-    // 每个测试一个目录：只按 `pid + 秒` 命名时，同一秒启动的两个测试会撞进
-    // 同一个目录，先跑完的那个 `remove_dir_all` 会把另一个的 socket 删掉
-    // ——症状是"偶发 ENOENT"，跑十次能挂一次。
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "qzsfs-gui-control-{}-{}-{n}",
-        std::process::id(),
-        qzsfs_control::now_secs()
-    ));
-    qzsfs_control::ensure_dir(&dir).unwrap();
-    dir
+/// 返回 `(守卫, 目录)`：守卫必须活到用例结束，它一析构目录就没了。
+///
+/// 每个测试一个目录：`Scratch` 用 `pid + tag` 命名，同一秒启动的两个测试
+/// 也不会撞进同一个目录——以前按 `pid + 秒` 命名时，先跑完的那个
+/// `remove_dir_all` 会把另一个的 socket 删掉，症状是"偶发 ENOENT"，
+/// 跑十次能挂一次。
+///
+/// 目录落在 `target/scratch`，不是 `%TEMP%`（docs/DISK-USAGE.md）。
+fn session_dir(tag: &str) -> (Scratch, std::path::PathBuf) {
+    let keep = Scratch::dir(tag);
+    qzsfs_control::ensure_dir(keep.dir_path()).unwrap();
+    let dir = keep.dir_path().to_path_buf();
+    (keep, dir)
 }
 
 #[test]
 fn attach_polls_stat_and_unmounts() {
-    let dir = session_dir();
+    let (_keep, dir) = session_dir("gui-control-attach");
     let sock = dir.join("fake.sock");
 
     // 假后端：accept 一次，回 ready，然后按命令回 stat / bye。
@@ -116,12 +117,11 @@ fn attach_polls_stat_and_unmounts() {
     }
     assert!(attach.closed(), "收到 bye 之后必须标记为关闭");
     server.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn attach_refuses_a_dead_socket() {
-    let dir = session_dir();
+    let (_keep, dir) = session_dir("gui-control-dead");
     let info = SessionInfo {
         protocol: PROTOCOL,
         session: "gone".to_string(),
@@ -136,5 +136,4 @@ fn attach_refuses_a_dead_socket() {
         Attach::connect(&info).is_err(),
         "不存在的 socket 必须连不上"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

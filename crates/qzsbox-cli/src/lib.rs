@@ -636,8 +636,8 @@ mod tests {
     /// 24 h 是"留给正在跑的进程"的余量：刚写出来的临时文件绝不能被别人清掉。
     #[test]
     fn sweep_keeps_fresh_temps_and_other_files() {
-        let dir = std::env::temp_dir().join(format!("qzsbox-sweep-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let keep = qzsfs_testkit::Scratch::dir("qzb-sweep");
+        let dir = keep.dir_path().to_path_buf();
         let target = dir.join("data.bin");
         let fresh = dir.join(".data.bin.qzsbox-tmp-1-2-3");
         let other = dir.join("keep.txt");
@@ -648,6 +648,5 @@ mod tests {
 
         assert!(fresh.exists(), "不到 24 h 的临时文件不该被删");
         assert!(other.exists(), "别的文件更不该动");
-        let _ = fs::remove_dir_all(&dir);
     }
 }

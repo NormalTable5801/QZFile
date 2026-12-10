@@ -28,3 +28,7 @@ interprocess = "2"
 # widestring 本来就在 interprocess 的依赖树里（锁文件已有 1.x），
 # 提到直接依赖不新增任何下载。
 widestring = "1"
+
+[dev-dependencies]
+# 夹具落 target/scratch，不进 %TEMP%（docs/DISK-USAGE.md）。
+qzsfs-testkit = { path = "../qzsfs-testkit" }
