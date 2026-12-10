@@ -9,13 +9,19 @@
 #   pwsh scripts/gate.ps1 -WithGolden    # 再加 8 GiB 整镜像 golden（要 ≥ 12 GiB 空闲）
 #   pwsh scripts/gate.ps1 -WithScale     # 再加 10 万文件规模用例
 #   pwsh scripts/gate.ps1 -Root C:\src\QZFile
+#   pwsh scripts/gate.ps1 -KeepScratch   # 保留测试残骸现场（默认跑完就清）
 #
-# 退出码：0 全过；1 有一道红；2 参数错误。
+# 退出码：0 全过；1 有一道红；2 参数错误（含磁盘不够）。
+#
+# 本脚本会临时把 TMP / TEMP / QZ_SCRATCH_DIR 指到 <仓库>\target\scratch，
+# 跑完恢复原值并清掉 6 小时前的残骸（-KeepScratch 可跳过清理）。
+# 原因见 docs/DISK-USAGE.md：测试镜像曾经全落在 %TEMP%，一跑就是几十 GB。
 
 [CmdletBinding()]
 param(
     [switch]$WithGolden,
     [switch]$WithScale,
+    [switch]$KeepScratch,
     [string]$Root = ""
 )
 
@@ -27,6 +33,55 @@ if (-not (Test-Path -LiteralPath (Join-Path $Root 'Cargo.toml'))) {
     exit 2
 }
 Set-Location (Resolve-Path -LiteralPath $Root).Path
+
+# ---------------------------------------------------------------------------
+# 测试残骸的落脚点
+#
+# 以前所有测试镜像都建在 %TEMP%，一次全量门禁就是几十 GB（docs/DISK-USAGE.md）。
+# 这里做三件事：
+#   1. 把 QZ_SCRATCH_DIR 指到仓库内的 target\scratch —— 跟着 cargo clean 一起消失；
+#   2. 把 TMP / TEMP 也指过去 —— 兜住不归我们管的第三方 crate（tempfile 之类），
+#      它们不会读 QZ_SCRATCH_DIR，只会读 TMP；
+#   3. 跑完恢复原值并清掉旧残骸，除非 -KeepScratch。
+# ---------------------------------------------------------------------------
+$scratchRoot = Join-Path (Get-Location).Path 'target\scratch'
+New-Item -ItemType Directory -Force -LiteralPath $scratchRoot | Out-Null
+
+$origTmp = $env:TMP
+$origTemp = $env:TEMP
+$origScratch = $env:QZ_SCRATCH_DIR
+
+$env:QZ_SCRATCH_DIR = $scratchRoot
+$env:TMP = $scratchRoot
+$env:TEMP = $scratchRoot
+
+# 磁盘守卫：门禁最费盘的是 8 GiB golden 卷 —— 它本身是稀疏的（实占约 137 MiB），
+# 但写满 10 万文件那个规模用例会真占 GiB 级。空间不够就直接说清楚，
+# 不要让它在跑到一半时以 "No space left on device" 的形式出现。
+function Assert-DiskRoom([int]$NeedGiB, [string]$Why) {
+    $drive = (Get-Item -LiteralPath $scratchRoot).PSDrive
+    if (-not $drive) { return }
+    $freeGiB = [math]::Round($drive.Free / 1GB, 1)
+    Write-Host "== 磁盘：$($drive.Name) 盘空闲 $freeGiB GiB（scratch = $scratchRoot）"
+    if ($freeGiB -lt $NeedGiB) {
+        Write-Host "磁盘不够：$Why 需要至少 $NeedGiB GiB，现在只有 $freeGiB GiB" -ForegroundColor Red
+        Write-Host "  先清残骸：pwsh scripts/clean-scratch.ps1 -All" -ForegroundColor Red
+        exit 2
+    }
+}
+
+if ($WithGolden -or $WithScale) {
+    Assert-DiskRoom 12 '带 -WithGolden / -WithScale 的门禁'
+}
+else {
+    # 不带开关也可能撞上满盘，只是门槛低得多；不够就警告，不拦。
+    $drive = (Get-Item -LiteralPath $scratchRoot).PSDrive
+    if ($drive -and $drive.Free -lt 4GB) {
+        Write-Host "注意：$($drive.Name) 盘只剩 $([math]::Round($drive.Free / 1GB, 1)) GiB，全量测试可能不够" -ForegroundColor DarkYellow
+    }
+}
+
+try {
 
 # 与 gate.sh 的 `run()` 同一条口径：先打印，再执行，失败即停。
 function Invoke-Gate([string[]]$argv) {
@@ -90,6 +145,47 @@ else {
     Write-Host "   cargo install cargo-deny --locked" -ForegroundColor DarkYellow
 }
 
+# 6) 稀疏属性实测
+#
+# docs/QZSFS-DESIGN.md 的 M0 有一条「Windows 建出来的镜像带稀疏属性」，
+# 这条只有在 Windows 上才验得了（Linux 走 ftruncate 天然稀疏，由 sparse.rs 的
+# SEEK_HOLE 断言覆盖）。fsutil 是唯一能直接问出这个属性的东西，
+# 数值部分（物理占用 < 标称的 1/32）交给 sparse.rs，这里只管属性在不在。
+if (Get-Command fsutil -ErrorAction SilentlyContinue) {
+    Write-Host '== 稀疏属性（fsutil sparse queryflag）'
+    $probe = Join-Path $scratchRoot 'gate-sparse-probe.qzs'
+    Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    $oldPass = $env:QZSFS_PASSPHRASE
+    $env:QZSFS_PASSPHRASE = 'gate-sparse-probe'
+    try {
+        $out = & cargo run -q -p qzsfs-cli -- create $probe --size 64M --label gate-probe 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $out | ForEach-Object { Write-Host $_ }
+            Write-Host 'FAIL（create 失败）' -ForegroundColor Red
+            exit 1
+        }
+        $text = ($out | ForEach-Object { "$_" }) -join "`n"
+        $text | Write-Host
+        if ($text -notmatch '稀疏已生效') {
+            Write-Host 'FAIL（create 没有报出「稀疏已生效」—— 见 docs/DISK-USAGE.md）' -ForegroundColor Red
+            exit 1
+        }
+        $flag = (& fsutil sparse queryflag $probe 2>&1 | ForEach-Object { "$_" }) -join "`n"
+        if ($flag -notmatch 'sparse|稀疏') {
+            Write-Host "FAIL（镜像没有稀疏属性）：$flag" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host '   ✓ 镜像带稀疏属性' -ForegroundColor Green
+    }
+    finally {
+        $env:QZSFS_PASSPHRASE = $oldPass
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    }
+}
+else {
+    Write-Host '== 稀疏属性（跳过：不是 Windows，没有 fsutil）' -ForegroundColor DarkYellow
+}
+
 if ($WithGolden) {
     $env:QZ_GOLDEN_8GIB = '1'
     try { Invoke-Gate @('cargo', 'test', '--release', '-p', 'qzsfs-mkfs', 'golden') }
@@ -104,3 +200,20 @@ if ($WithScale) {
 
 Write-Host "全部门禁通过" -ForegroundColor Green
 exit 0
+}
+finally {
+    $env:TMP = $origTmp
+    $env:TEMP = $origTemp
+    $env:QZ_SCRATCH_DIR = $origScratch
+
+    # 不管上面成没成，都把旧残骸扫一遍：门禁红的时候恰恰最容易留下大镜像。
+    if (-not $KeepScratch) {
+        $clean = Join-Path $PSScriptRoot 'clean-scratch.ps1'
+        if (Test-Path -LiteralPath $clean) {
+            & $clean -Root (Get-Location).Path
+        }
+    }
+    else {
+        Write-Host "保留残骸：$scratchRoot（-KeepScratch）" -ForegroundColor DarkYellow
+    }
+}

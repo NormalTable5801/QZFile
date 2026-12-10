@@ -51,6 +51,22 @@ jobs:
             throw "需要 x86_64-pc-windows-msvc（docs/DEPENDENCIES.md §1.1）"
           }
 
+      # 测试镜像的落脚点从 %TEMP%（C: 盘）挪到 D:\scratch。
+      # %TEMP% 在 runner 上是 C: 盘上的系统临时目录，一次全量门禁能写进去几十 GB，
+      # 而 GitHub 的 windows-2022 只有一段 C: 空间；D: 是专门的大盘。
+      # gate.ps1 自己也会把 TMP/TEMP 指向仓库内 target\scratch，这里指到 D: 是
+      # 为了连"仓库都不在 D: 时"的情况也留出余量。
+      - name: scratch 挪出 %TEMP%
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $scratch = 'D:\scratch'
+          New-Item -ItemType Directory -Force -LiteralPath $scratch | Out-Null
+          "TMP=$scratch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TEMP=$scratch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "TMP/TEMP -> $scratch"
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGiB';e={[math]::Round($_.Free/1GB,1)}}
+
       # Windows 侧不再手写三条命令：跑的就是开发者本地那条 gate.ps1（F13）。
       # "CI 跑的命令"和"人手敲的命令"不是同一条，本身就是漂移源。
       - name: gate（Windows，与本地同一条命令）
@@ -58,6 +74,19 @@ jobs:
         shell: pwsh
         run: |
           .\scripts\gate.ps1
+
+      # 门禁红了也把残骸和盘位打出来：磁盘打满导致的红，
+      # 光看 cargo 报错是看不出来的（cargo 只说 "No space left on device"）。
+      - name: scratch 占用与清理（Windows）
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'D:\scratch') {
+            $mb = [math]::Round(((Get-ChildItem -LiteralPath 'D:\scratch' -Recurse -Force -File -ErrorAction SilentlyContinue |
+                  Measure-Object Length -Sum).Sum) / 1MB, 1)
+            Write-Host "D:\scratch 占用 $mb MiB"
+          }
+          .\scripts\clean-scratch.ps1 -ScratchDir 'D:\scratch' -All -ErrorAction SilentlyContinue
 
       - name: build
         if: runner.os != 'Windows'
