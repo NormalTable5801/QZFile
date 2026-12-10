@@ -180,11 +180,13 @@ QZSBOX already defines 0–7; QZSFS has only `errno` with no exit-code table; UI
 
 ---
 
-## 5. Current environment and one-off actions
+## 5. Reference environment and one-off actions
 
-This machine (2026-12-04):
+A Windows development box, with what each requirement means in practice. The right-hand column is a
+reference configuration, not a description of one particular machine; the paths are the ones the
+commands below assume.
 
-| Item | Document requirement | This machine |
+| Item | Requirement | Reference configuration |
 |---|---|---|
 | rustc / cargo | available | 1.98.0-msvc, `rustup show` reports active (overridden by `rust-toolchain.toml`) |
 | Default triple | must be msvc (`winfsp-sys` panics under gnu) | **both steps needed**: `rustup set default-host x86_64-pc-windows-msvc` (affects future installs) + `rustup default 1.98.0` (affects the current default toolchain). With only the first, `rustc -vV` still says gnu, because the default toolchain is `stable-x86_64-pc-windows-gnu`; inside the repository `rust-toolchain.toml` masks it, outside it blows up |
@@ -194,9 +196,9 @@ This machine (2026-12-04):
 | cargo tools | required | cargo-deny 0.22.3, cargo-audit 0.23.0, cargo-nextest 0.9.x |
 | WinFsp | 2.x + Developer component | installed at **`D:\Program Files (x86)\WinFsp\`** (not on C:); from the 2026 release the layout is SxS, `InstallDir` and `SxsDir` are two registry values, and the `WinFsp.Launcher` service must be Running; `inc\winfsp\winfsp.h` and `lib\winfsp-x64.lib` must be present |
 | Developer Mode | not required (see §7.1) | kept off: `AllowDevelopmentWithoutDevLicense = 0`. With it off, both ways of creating NTFS symlinks return 1314 and none lands; neither product nor tests depend on it |
-| Current privileges | non-admin | confirmed `False`: installing WinFsp needs one UAC prompt |
+| Privileges | non-admin is enough | installing WinFsp needs one UAC prompt |
 | Disk | enough for an 8 GiB sparse image + 1 GiB data | tens of GB free on a data drive; **do not put images or crash tests on the system drive** |
-| WSL | optional | `wsl.exe` exists, distro unverified; with a real Linux environment **do not install it**, see §7 |
+| WSL | optional | needed only when there is no Linux partition; with a real Linux environment **do not install it**, see §7 |
 
 Commands (phase 0, one by one):
 
@@ -211,7 +213,7 @@ cargo install cargo-deny --locked; cargo install cargo-audit --locked; cargo ins
 
 # 1.98.0-gnu need not be installed: winfsp-sys's build.rs accepts only msvc and gnu+abi=llvm (dependency inventory §1.1)
 # where items 1 and 2 go is in the §5 table (WinFsp lives on D:)
-# 3 Developer Mode: **currently off, and not planned to be turned on** (D9). The original documents treated it as a mount
+# 3 Developer Mode: **not required** (D9). The original documents treated it as a mount
 #   prerequisite, on the grounds that "Windows needs it to create symlinks"; but this project's symlinks are only a target
 #   string in the inode, creation inside the volume goes through WinFsp callbacks and never touches NTFS's privilege gate
 #   (§7.1 has the controlled experiment). If M5 measures otherwise, put it back with the two lines below:

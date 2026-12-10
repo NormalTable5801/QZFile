@@ -112,9 +112,9 @@ Crash recovery (L3): `scripts/crash-recovery-smoke.sh` (CLI only, no `/dev/fuse`
 It cannot prove "power loss" — **the only path that turns "rollback" into "corruption" is the layer below failing to honor `fsync`**
 (network disks, some FUSE setups, SSDs without power-loss protection). This tier must make the whole machine vanish in a window where "a block is being written".
 
-**Approach (measured locally: QEMU + host `kill -9`, no libvirt dependency)**
+**Approach (QEMU + host `kill -9`, no libvirt dependency)**
 
-`virsh destroy` needs libvirt, which this machine lacks; the equivalent is `kill -9` on the QEMU process from the host — the guest's page cache and QEMU's write queue vanish together, and only writes already handed to the block device remain on disk. The shape is not pure memory:
+`virsh destroy` needs libvirt, which not every host has; the equivalent is `kill -9` on the QEMU process from the host — the guest's page cache and QEMU's write queue vanish together, and only writes already handed to the block device remain on disk. The shape is not pure memory:
 
 - Data disk: a 320 MiB raw disk (`if=ide`, `cache=none`, `file.locking=off`) with ext4 on top (built into the kernel, no modules needed);
 - Volume: an ordinary file `/work/vault.qzs` (64 MiB) inside that ext4, matching a real deployment where the volume lives on a file system;

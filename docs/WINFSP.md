@@ -109,7 +109,7 @@ Exit codes worth knowing: **2** means the backend was terminated by a signal or 
 panel shows the same number), and **0xC06D007E** means `winfsp-x64.dll` was not found — the process dies
 before a line of Rust output.
 
-Prerequisite: WinFsp 2.x installed (on this machine at `D:\Program Files (x86)\WinFsp`).
+Prerequisite: WinFsp 2.x installed. The paths below assume its default location, `D:\Program Files (x86)\WinFsp`; the MSI also accepts `C:`, and `WINFSP_ROOT` is what the commands read.
 
 ```powershell
 # 1. let winfsp-sys find headers and libraries

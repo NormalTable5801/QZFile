@@ -133,7 +133,7 @@ When they disagree, check in this order instead of reading 80k lines immediately
 3. **Dual-boot clocks**. On Linux run `timedatectl set-local-rtc 0`, otherwise switching back and forth shifts the mtime baseline by 8 hours and timestamp round-trip cases turn massively red. The symptom is "fine yesterday, all red today".
 4. **Case sensitivity**. Windows NTFS is case-insensitive by default, Linux ext4 is sensitive. **Our folding is self-implemented**; any place that accidentally uses host behavior (say, asking the host whether a name collides) diverges across ends. Criterion: wherever the code asks the host "does this file exist", check whether it is substituting for the folding logic.
 5. **Disk space**. Keep the build tree and the test images on different drives if you can. An 8 GiB sparse image is fine, but M3's "write 1 GiB / 100k files" and M4's 200 crashes will eat the image drive too; both categories always run on the Linux partition.
-6. **Developer mode (measured locally)**. The frozen documents list it as a Windows mount prerequisite, but in this project symlinks are merely a target string inside the inode, in-volume operations go through WinFsp callbacks, and NTFS's privilege gate is never reached. It is currently **off** on this machine, and M5 must verify that creating/reading/following symlinks on `Z:` works with it off; if not, restore the prerequisite (D9). Also: with Developer Mode on, Huorong HIPS makes `CreateSymbolicLink` return bogus codes (`1314`/`87`, varying by volume), so the criterion must be "can it be read through", not the return value.
+6. **Developer mode is not a prerequisite (settled by M5)**. The frozen documents list it as a Windows mount prerequisite, but in this project a symlink is merely a target string inside the inode, in-volume operations go through WinFsp callbacks, and NTFS's privilege gate is never reached. M5 confirmed it: creating, reading and following symlinks on a mounted drive works with Developer Mode **off**. One caveat if a third-party HIPS is installed: with Developer Mode on, such a driver can make `CreateSymbolicLink` return bogus codes (`1314`/`87`, varying by volume), so the criterion is always "can it be read back", never the return value.
 
 ---
 
@@ -267,11 +267,11 @@ Results (Arch: glibc 2.4x, gcc 16.2.1, rustc 1.98.0; versus Ubuntu 22.04: glibc 
 | 64 MiB whole-image BLAKE3 | `1f6aaabd…43c9` | `1f6aaabd…43c9` |
 | 8 GiB empty-volume golden (`empty_8gib.blake3`) | pass | pass (`empty_8gib_golden ... ok`) |
 
-### 8.3 First all-green on Windows (MSVC)
+### 8.3 What the Windows side can run today
 
 `fuser 0.16`, which `qzsfs-fuse` depends on, builds only on Linux / macOS (its build script panics elsewhere). On Windows it cannot be built as an ordinary member; the treatment: move `fuser` / `libc` into `[target.'cfg(unix)'.dependencies]`, add `#![cfg(unix)]` to `lib.rs` and `tests/tree.rs`, and keep a non-unix `main` in `src/main.rs` (prints "FUSE required; use WinFsp on Windows, not implemented yet" and `exit 2`). On Windows the crate is an **empty shell**: it compiles, contributes no cases, and gets filled in when M5 wires up WinFsp.
 
-Measured in `C:\src\QZFile` (rustc 1.98.0 / `x86_64-pc-windows-msvc`):
+On a Windows box with rustc 1.98.0 / `x86_64-pc-windows-msvc`:
 
 | Command | Result |
 |---|---|
@@ -282,7 +282,7 @@ Measured in `C:\src\QZFile` (rustc 1.98.0 / `x86_64-pc-windows-msvc`):
 
 On Windows `golden_empty_64mib` matches the expected value in the repository — the same expected value reproduces on an MSVC artifact; it was not recomputed.
 
-The whole-volume golden (8 GiB) was **not run** on Windows: the environment blocked it as a high-risk disk operation. So "whole-volume byte-identical across platforms" currently has evidence from Ubuntu / Arch only; on Windows there is only the 64 MiB and document-level evidence, to be supplied when M5 wires up WinFsp.
+The whole-volume golden (8 GiB) has **not run** on Windows yet, so "whole-volume byte-identical across platforms" rests on Ubuntu / Arch evidence; on Windows there is the 64 MiB golden and the format-level argument above. Running the 8 GiB case there needs an 8 GiB image on a data drive, which is a manual, disk-heavy step (see `docs/WINFSP.md` §5 for the mount side).
 Conclusion: **the golden does not depend on the distribution** — it is determined solely by what `rustc 1.98.0` generates from our code plus our format; change glibc / gcc / kernel and the bytes stay. Conversely, the `1.98.0` in `rust-toolchain.toml` is a real constraint: any distribution with a different compiler version must be pinned back before comparing.
 
 ---
