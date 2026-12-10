@@ -33,6 +33,10 @@ Two independent tools sharing one set of cryptographic rules but **not a disk fo
 
 What they share are four hard rules: a single profile (no compatibility switches), zero semantic downgrade, reject anything unknown, and never implement a cryptographic primitive yourself. The design keeps one direction only: cut features in favor of cleanliness, never compromise for the ecosystem.
 
+![QZSFS block-level layout: superblock, journal, inode table, nonce area, tag area and data area along the block address axis of the image; one data block's ciphertext, nonce and tag live in three places; a file reaches its blocks through dir entry → inode → extent → data block](src/QZSFS-Block-Level-Layout-EN.png)
+
+*Block layout of an 8 GiB image. Ciphertext, nonce and tag of a single data block sit in three separate areas, and a file walks dir entry → inode → extent → data block to find its own; the byte-level rules are in the [QZSFS SPEC](docs/SPEC.md).*
+
 ## Status
 
 Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The design is frozen (QZSFS v0.8 / QZSBOX v0.6 / two byte-level SPECs v0.1); implementation proceeds per the [kickoff plan](docs/KICKOFF-PLAN.md).
@@ -158,6 +162,7 @@ crates/
 docs/              design documents (17, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
+src/               README figures (block-level layout, EN and CN)
 ```
 
 16 crates, divided along the boundaries in [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md): core knows nothing about operating systems, and the two backends only translate protocols.

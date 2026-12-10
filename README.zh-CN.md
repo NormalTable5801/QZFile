@@ -33,6 +33,10 @@
 
 共用的是四条硬纪律：单一 profile（无兼容开关）、语义零降级、未知即拒绝、不自行实现任何密码原语。设计只保留一个方向：为了干净可以砍功能，不为生态做妥协。
 
+![QZSFS 块级结构：沿镜像块地址轴依次是超级块、Journal、inode 表、Nonce 区、Tag 区与 Data 区；一个数据块的密文、nonce、tag 落在三处；文件按 目录项 → inode → extent → 数据块 找到自己的块](src/QZSFS-Block-Level-Layout-CN.png)
+
+*8 GiB 镜像的块级结构。一个数据块的密文、nonce、tag 落在三个不同的区，文件靠 目录项 → inode → extent → 数据块 这条链找到自己的块；字节级规则见 [QZSFS SPEC](docs/SPEC.md)。*
+
 ## 现状
 
 版本 `0.1.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。设计已冻结（QZSFS v0.8 / QZSBOX v0.6 / 两份字节级 SPEC v0.1），实现按 [开工计划](docs/KICKOFF-PLAN.md) 推进。
@@ -158,6 +162,7 @@ crates/
 docs/              设计文档（17 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
+src/               README 插图（块级结构，中英各一份）
 ```
 
 16 个 crate，按 [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md) 的边界划分：core 不认识操作系统，两个后端只做协议翻译。
