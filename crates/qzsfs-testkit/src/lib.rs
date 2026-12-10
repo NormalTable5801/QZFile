@@ -113,6 +113,26 @@ impl Scratch {
         }
     }
 
+    /// 短路径形态：目录落在系统临时目录（`/tmp/qzsfs-test-...`）。
+    ///
+    /// 专门给**绑 AF_UNIX socket** 的用例：`sun_path` 只有 108 字节
+    /// （macOS 104），仓库检出路径一深，`target/scratch/...` 下的 socket
+    /// 路径就顶过上限，报 `path must be shorter than SUN_LEN`。那条红
+    /// 只跟"仓库放在哪"有关 —— 同一个提交换台机器结果相反，最没有信息量。
+    ///
+    /// 不默认这么放：那条"临时目录跟构建产物同盘"的纪律针对的是几 GiB
+    /// 的镜像，而 socket 只有几十字节，放系统临时目录没有磁盘问题。
+    /// 镜像照旧用 [`Scratch::dir`] / [`Scratch::file`]。
+    #[cfg(unix)]
+    #[must_use]
+    pub fn short_dir(tag: &str) -> Self {
+        let dir = make_dir_short(tag);
+        Self {
+            path: dir.clone(),
+            dir,
+        }
+    }
+
     /// 文件形态：`Deref` 指向 `<临时目录>/<file_name>`。
     #[must_use]
     pub fn file(tag: &str, file_name: &str) -> Self {
@@ -159,8 +179,20 @@ impl Drop for Scratch {
 }
 
 fn make_dir(tag: &str) -> PathBuf {
+    make_dir_in(&scratch_root(), tag)
+}
+
+/// 短路径形态用的目录：落在系统临时目录，不跟构建产物同盘。
+///
+/// 只服务 [`Scratch::short_dir`]：那条路是给绑 AF_UNIX socket 的用例留的。
+#[cfg(unix)]
+fn make_dir_short(tag: &str) -> PathBuf {
+    make_dir_in(&std::env::temp_dir(), tag)
+}
+
+fn make_dir_in(root: &Path, tag: &str) -> PathBuf {
     prune_once();
-    let dir = scratch_root().join(format!("qzsfs-test-{}-{tag}", std::process::id()));
+    let dir = root.join(format!("qzsfs-test-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("创建临时目录失败");
     dir
 }

@@ -29,7 +29,9 @@ use qzsfs_testkit::Scratch;
 ///
 /// 目录落在 `target/scratch`，不是 `%TEMP%`（docs/DISK-USAGE.md）。
 fn session_dir(tag: &str) -> (Scratch, std::path::PathBuf) {
-    let keep = Scratch::dir(tag);
+    // 这里必须用短路径形态：socket 路径受 `sun_path`（108 字节）限制，
+    // 仓库检出路径一深，`target/scratch/...` 就会报 SUN_LEN。
+    let keep = Scratch::short_dir(tag);
     qzsfs_control::ensure_dir(keep.dir_path()).unwrap();
     let dir = keep.dir_path().to_path_buf();
     (keep, dir)
