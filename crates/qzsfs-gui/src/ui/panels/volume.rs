@@ -10,6 +10,7 @@ use egui::containers::Panel;
 
 use qzsfs_control::{Command, SessionInfo};
 use qzsfs_gui::control::Attach;
+use qzsfs_gui::i18n::{Lang, tr};
 use qzsfs_gui::state::{VolumeView, same_path, spawn_fsck, spawn_passwd, spawn_unlock};
 
 use super::super::Gui;
@@ -51,24 +52,26 @@ impl Gui {
     /// 所以这里先看会话（本窗口起的、别处起的都算），再退回解锁状态。
     /// 判据按规范化后的路径比：用户可能用相对路径打开，会话里记的是另一份写法。
     pub(crate) fn volume_state(&self, v: &VolumeView) -> &'static str {
+        let lang = self.lang;
         if self.mounted_here(&v.path) {
             let mine = self
                 .mount
                 .as_ref()
                 .is_some_and(|m| m.exit.is_none() && m.mounted() && same_path(&m.image, &v.path));
             return if mine {
-                "已挂载"
+                tr(lang, "已挂载")
             } else {
-                "已挂载（外部会话）"
+                tr(lang, "已挂载（外部会话）")
             };
         }
-        v.status_text()
+        tr(lang, v.status_text())
     }
     /// 选中卷的详情。
     pub(crate) fn detail_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let Some(idx) = self.selected else {
             ui.add_space(12.0);
-            ui.label(RichText::new("左边选一个卷，或先建一个。").weak());
+            ui.label(RichText::new(tr(lang, "左边选一个卷，或先建一个。")).weak());
             return;
         };
         let Some(v) = self.app.volumes.get(idx).cloned() else {
@@ -77,7 +80,7 @@ impl Gui {
         };
 
         self.detail_header(ui, &v);
-        Self::detail_slots(ui, &v);
+        Self::detail_slots(ui, &v, lang);
         self.detail_actions(ui, idx, &v);
 
         if let Some(body) = &v.unlocked {
@@ -86,15 +89,15 @@ impl Gui {
                 .num_columns(2)
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
-                    ui.label("卷标");
+                    ui.label(tr(lang, "卷标"));
                     ui.monospace(&body.label);
                     ui.end_row();
-                    ui.label("inode 数");
+                    ui.label(tr(lang, "inode 数"));
                     ui.monospace(body.inodes.to_string());
                     ui.end_row();
-                    ui.label("已用 / 空闲");
+                    ui.label(tr(lang, "已用 / 空闲"));
                     ui.monospace(format!(
-                        "{} / {} 块（可用 {}）",
+                        "{} / {} blocks ({} free)",
                         body.used_blocks,
                         body.free_blocks,
                         human(body.free_bytes)
@@ -102,9 +105,9 @@ impl Gui {
                     ui.end_row();
                     ui.label("journal");
                     ui.monospace(if body.journal_pending {
-                        "未清空，先 recover"
+                        tr(lang, "未清空，先 recover")
                     } else {
-                        "干净"
+                        tr(lang, "干净")
                     });
                     ui.end_row();
                     ui.label("write_ops");
@@ -121,25 +124,26 @@ impl Gui {
         {
             ui.add_space(6.0);
             let (mark, color) = if r.clean {
-                ("✓ 干净", Color32::from_rgb(0x3d, 0x9a, 0x5f))
+                (tr(lang, "✓ 干净"), Color32::from_rgb(0x3d, 0x9a, 0x5f))
             } else {
-                ("✗ 有问题", Color32::from_rgb(0xc0, 0x39, 0x2b))
+                (tr(lang, "✗ 有问题"), Color32::from_rgb(0xc0, 0x39, 0x2b))
             };
             ui.label(RichText::new(mark).color(color));
             ui.monospace(format!(
-                "inode {} / 目录 {} / 文件 {} / 数据块 {} / 问题 {}",
+                "inodes {} / dirs {} / files {} / data blocks {} / issues {}",
                 r.inodes, r.dirs, r.files, r.data_blocks, r.issues
             ));
         }
 
         ui.add_space(10.0);
         ui.separator();
-        ui.label(RichText::new("挂载").strong());
+        ui.label(RichText::new(tr(lang, "挂载")).strong());
         self.mount_panel(ui, v.path.clone(), v.unlocked.is_some());
     }
 
     /// 详情抬头：路径、状态字、超级块字段。
     fn detail_header(&self, ui: &mut egui::Ui, v: &VolumeView) {
+        let lang = self.lang;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(v.path.display().to_string()).strong());
@@ -150,29 +154,29 @@ impl Gui {
             .num_columns(2)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
-                ui.label("格式版本");
+                ui.label(tr(lang, "格式版本"));
                 ui.monospace(v.header.format_ver.to_string());
                 ui.end_row();
-                ui.label("标称容量");
+                ui.label(tr(lang, "标称容量"));
                 ui.monospace(human(v.header.nominal_bytes));
                 ui.end_row();
-                ui.label("数据块");
+                ui.label(tr(lang, "数据块"));
                 ui.monospace(format!("{} × 4 KiB", v.header.total_blocks));
                 ui.end_row();
                 ui.label("image_uuid");
                 ui.monospace(&v.header.uuid_hex);
                 ui.end_row();
-                ui.label("超级块 seq");
+                ui.label(tr(lang, "超级块 seq"));
                 ui.monospace(v.header.seq.to_string());
                 ui.end_row();
-                ui.label("密钥槽");
-                ui.monospace(format!("已用 {} / 8", v.header.slots_used));
+                ui.label(tr(lang, "密钥槽"));
+                ui.monospace(format!("{} / 8 used", v.header.slots_used));
                 ui.end_row();
             });
     }
 
     /// 密钥槽表：槽位号、类型、KDF 参数。
-    fn detail_slots(ui: &mut egui::Ui, v: &VolumeView) {
+    fn detail_slots(ui: &mut egui::Ui, v: &VolumeView, lang: Lang) {
         if v.slots.is_empty() {
             return;
         }
@@ -182,8 +186,8 @@ impl Gui {
             .spacing([12.0, 2.0])
             .show(ui, |ui| {
                 ui.label(RichText::new("#").weak());
-                ui.label(RichText::new("类型").weak());
-                ui.label(RichText::new("KDF 参数").weak());
+                ui.label(RichText::new(tr(lang, "类型")).weak());
+                ui.label(RichText::new(tr(lang, "KDF 参数")).weak());
                 ui.end_row();
                 for s in &v.slots {
                     ui.monospace(s.index.to_string());
@@ -196,39 +200,43 @@ impl Gui {
 
     /// 解锁 / 锁定 / 体检 / 改口令。四个动作各自弹小窗，互不为前置条件。
     fn detail_actions(&mut self, ui: &mut egui::Ui, idx: usize, v: &VolumeView) {
+        let lang = self.lang;
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let idle = self.job.is_none() && self.tools.complete();
             let mounted = self.mounted_here(&v.path);
             if v.unlocked.is_none() {
                 if ui
-                    .add_enabled(idle, egui::Button::new("解锁"))
-                    .on_hover_text("弹小窗输口令")
+                    .add_enabled(idle, egui::Button::new(tr(lang, "解锁")))
+                    .on_hover_text(tr(lang, "弹小窗输口令"))
                     .clicked()
                 {
                     self.job = Some(spawn_unlock(idx, v.path.clone(), self.tools.clone()));
                 }
-            } else if ui.add_enabled(idle, egui::Button::new("锁定")).clicked() {
+            } else if ui
+                .add_enabled(idle, egui::Button::new(tr(lang, "锁定")))
+                .clicked()
+            {
                 if let Some(x) = self.app.volumes.get_mut(idx) {
                     x.lock();
                 }
                 self.last_fsck = None;
-                self.app.note(true, "已锁定");
+                self.app.note(true, tr(lang, "已锁定"));
             }
             if ui
-                .add_enabled(idle && !mounted, egui::Button::new("体检"))
+                .add_enabled(idle && !mounted, egui::Button::new(tr(lang, "体检")))
                 .on_hover_text(if mounted {
-                    "先卸载再体检：挂载中扫到的是一份边写边变的镜像"
+                    tr(lang, "先卸载再体检：挂载中扫到的是一份边写边变的镜像")
                 } else {
-                    "弹小窗输口令"
+                    tr(lang, "弹小窗输口令")
                 })
                 .clicked()
             {
                 self.job = Some(spawn_fsck(idx, v.path.clone(), self.tools.clone()));
             }
             if ui
-                .add_enabled(idle, egui::Button::new("改口令"))
-                .on_hover_text("先输旧口令，再输新口令")
+                .add_enabled(idle, egui::Button::new(tr(lang, "改口令")))
+                .on_hover_text(tr(lang, "先输旧口令，再输新口令"))
                 .clicked()
             {
                 self.job = Some(spawn_passwd(idx, v.path.clone(), self.tools.clone()));
@@ -237,12 +245,13 @@ impl Gui {
     }
     /// 左栏：卷列表与挂载会话列表。
     pub(crate) fn volumes_panel(&mut self, root: &mut egui::Ui) {
+        let lang = self.lang;
         Panel::left("vols")
             .resizable(true)
             .default_size(280.0)
             .show(root, |ui| {
                 ui.add_space(4.0);
-                ui.label(RichText::new("卷").strong());
+                ui.label(RichText::new(tr(lang, "卷")).strong());
                 ui.add_space(4.0);
 
                 ui.horizontal(|ui| {
@@ -252,10 +261,10 @@ impl Gui {
                             .desired_width(170.0),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    if ui.button("打开").clicked() || enter {
+                    if ui.button(tr(lang, "打开")).clicked() || enter {
                         let p = PathBuf::from(self.new_path.trim());
                         if p.as_os_str().is_empty() {
-                            self.app.notice = Some((false, "先给镜像路径".to_string()));
+                            self.app.notice = Some((false, tr(lang, "先给镜像路径").to_string()));
                         } else {
                             match self.app.add_volume(p) {
                                 Ok(idx) => {
@@ -295,7 +304,7 @@ impl Gui {
                 }
                 if self.app.volumes.is_empty() {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("还没有卷。右边可以先建一个。").weak());
+                    ui.label(RichText::new(tr(lang, "还没有卷。右边可以先建一个。")).weak());
                 }
 
                 ui.add_space(10.0);
@@ -305,17 +314,22 @@ impl Gui {
 
     /// 左栏下半：会话目录里正在跑的挂载会话，可附加到外部会话。
     pub(crate) fn sessions_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("挂载会话").strong());
+            ui.label(RichText::new(tr(lang, "挂载会话")).strong());
             ui.label(
-                RichText::new(format!("{} 个", self.sessions.len()))
+                RichText::new(format!("{} active", self.sessions.len()))
                     .weak()
                     .small(),
             );
         });
         if self.sessions.is_empty() {
-            ui.label(RichText::new("没有正在跑的挂载会话").weak().small());
+            ui.label(
+                RichText::new(tr(lang, "没有正在跑的挂载会话"))
+                    .weak()
+                    .small(),
+            );
         }
         let mut attach: Option<SessionInfo> = None;
         for s in &self.sessions {
@@ -323,12 +337,16 @@ impl Gui {
             let label = format!(
                 "{}  ·  {}\n{}",
                 s.session,
-                if mine { "本窗口" } else { "外部" },
+                if mine {
+                    tr(lang, "本窗口")
+                } else {
+                    tr(lang, "外部")
+                },
                 s.mountpoint
             );
             ui.horizontal(|ui| {
                 ui.label(RichText::new(label).small());
-                if !mine && ui.small_button("附加").clicked() {
+                if !mine && ui.small_button(tr(lang, "附加")).clicked() {
                     attach = Some(s.clone());
                 }
             });
@@ -340,18 +358,21 @@ impl Gui {
                 .map(|a| a.session.clone())
                 .filter(|p| *p != s.session)
             {
-                self.app
-                    .log
-                    .push(format!("附加换成 {}（{prev} 仍在跑）", s.session));
+                self.app.log.push(format!(
+                    "switched to {} ({prev} is still running)",
+                    s.session
+                ));
             }
             match Attach::connect(&s) {
                 Ok(a) => {
                     let _ = a.send(Command::Ping);
-                    self.app.log.push(format!("附加会话 {}", s.session));
+                    self.app
+                        .log
+                        .push(format!("attach to session {}", s.session));
                     self.attached = Some(a);
                     self.attached_stat = None;
                 }
-                Err(e) => self.app.notice = Some((false, format!("附加失败：{e}"))),
+                Err(e) => self.app.notice = Some((false, format!("attach failed: {e}"))),
             }
         }
     }

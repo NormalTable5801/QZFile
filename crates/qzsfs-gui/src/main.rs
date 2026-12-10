@@ -19,7 +19,7 @@ fn main() -> eframe::Result {
 
 #[cfg(not(feature = "gui"))]
 fn main() {
-    let msg = "这个二进制没有编译 GUI。\n\n请用下面的命令重编：\n  cargo build --release -p qzsfs-gui --features gui";
+    let msg = "This binary was built without the GUI.\n\nRebuild it with:\n  cargo build --release -p qzsfs-gui --features gui";
     eprintln!("{msg}");
     #[cfg(windows)]
     popup(msg);
@@ -32,7 +32,7 @@ fn popup(msg: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
     let text: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
-    let cap: Vec<u16> = "QZSFS 管理台"
+    let cap: Vec<u16> = "QZSFS Console"
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();

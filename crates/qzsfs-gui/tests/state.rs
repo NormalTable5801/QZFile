@@ -271,5 +271,5 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
     let hs = run_with(&tools, &args, &["--from-stdin".to_string()], stdin).unwrap();
     assert_eq!(hs.helper_code, Some(3), "空输入应当算取消");
     assert_ne!(hs.cli_code, Some(0), "取消之后不能报成功");
-    assert!(hs.summary().contains("已取消"), "{}", hs.summary());
+    assert!(hs.summary().contains("cancelled"), "{}", hs.summary());
 }

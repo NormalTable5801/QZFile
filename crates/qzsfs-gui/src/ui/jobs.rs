@@ -31,15 +31,17 @@ impl Gui {
                     }
                     self.last_fsck = None;
                     if let Some(p) = &path {
-                        self.app.log.push(format!("改口令 {}", p.display()));
+                        self.app
+                            .log
+                            .push(format!("change passphrase {}", p.display()));
                     }
                     let mounted = path.as_deref().is_some_and(|p| self.mounted_here(p));
                     self.app.note(
                         true,
                         if mounted {
-                            "口令已改；当前挂载仍在用旧口令，卸载重挂后生效"
+                            "passphrase changed; the current mount still uses the old one, remount to apply it"
                         } else {
-                            "口令已改；旧口令不再可用，请重新解锁"
+                            "passphrase changed; the old one no longer works, unlock again"
                         },
                     );
                 }
@@ -73,7 +75,7 @@ impl Gui {
     /// QZSBOX 动作回来了：导公钥要把公钥挂到导它的私钥名下，其余动作只留一段原话。
     fn on_boxed(&mut self, what: &str, ok: bool, stdout: &str, stderr: &str) {
         self.app.log.push(format!("qzsbox {what}"));
-        if ok && what == "导出公钥" {
+        if ok && what == "Export public key" {
             let key = self
                 .box_pub_pending
                 .take()
@@ -81,10 +83,11 @@ impl Gui {
             self.box_pub = Some((key, stdout.trim().to_string()));
             let hint = stderr.trim();
             self.box_msg = (!hint.is_empty()).then(|| hint.to_string());
-            self.app.note(true, "公钥已导出（见下方公钥框）");
+            self.app
+                .note(true, "public key exported (see the box below)");
             return;
         }
-        if ok && what == "生成密钥对" {
+        if ok && what == "Generate key pair" {
             self.box_pub = None;
             self.box_pub_pending = None;
         }
@@ -108,9 +111,9 @@ impl Gui {
         self.app.note(
             ok,
             if ok {
-                format!("qzsbox {what} 完成")
+                format!("qzsbox {what} finished")
             } else {
-                format!("qzsbox {what} 失败")
+                format!("qzsbox {what} failed")
             },
         );
     }
@@ -142,23 +145,24 @@ impl Gui {
             DropTarget::Capsule => {
                 self.box_open_in.clone_from(&shown);
                 self.qzsbox_path.clone_from(&shown);
-                self.app.notice = Some((true, format!("已放入「{name}」：可以开封或检视")));
+                self.app.notice =
+                    Some((true, format!("placed in {name}: ready to open or inspect")));
             }
             DropTarget::RecipientPub => {
                 self.box_seal_to.clone_from(&shown);
-                self.app.notice = Some((true, format!("收件人公钥：{name}")));
+                self.app.notice = Some((true, format!("recipient public key: {name}")));
             }
             DropTarget::PrivateKey => {
                 self.box_key.clone_from(&shown);
-                self.app.notice = Some((true, format!("私钥：{name}")));
+                self.app.notice = Some((true, format!("private key: {name}")));
             }
             DropTarget::Plaintext => {
                 self.box_seal_in.clone_from(&shown);
-                self.app.notice = Some((true, format!("明文：{name}")));
+                self.app.notice = Some((true, format!("plaintext: {name}")));
             }
         }
         if log_drop {
-            self.app.log.push(format!("拖入 {shown}"));
+            self.app.log.push(format!("dropped {shown}"));
         }
     }
 
@@ -171,7 +175,7 @@ impl Gui {
     /// 起一条 QZSBOX 动作。`needs_pass` 决定走不走小窗（H4 握手）还是直接跑。
     pub(crate) fn start_box(&mut self, what: &str, args: Vec<String>, needs_pass: bool) {
         if self.job.is_some() {
-            self.app.notice = Some((false, "上一个动作还没跑完".to_string()));
+            self.app.notice = Some((false, "the previous action is still running".to_string()));
             return;
         }
         let tools = self.tools.clone();
@@ -215,12 +219,12 @@ impl Gui {
                     what: label,
                     ok: false,
                     stdout: String::new(),
-                    stderr: format!("起不了 qzsbox：{e}"),
+                    stderr: format!("cannot start qzsbox: {e}"),
                 },
             }
         });
         self.job = Some(job);
-        self.app.log.push(format!("qzsbox {} 开始", what));
+        self.app.log.push(format!("qzsbox {} started", what));
     }
 }
 
@@ -287,7 +291,7 @@ pub(crate) fn run_qzsbox_lines(
     let stderr = if ok {
         notes
     } else if notes.trim().is_empty() {
-        format!("退出码 {:?}", status.code())
+        format!("exit code {:?}", status.code())
     } else {
         notes
     };
@@ -301,11 +305,11 @@ pub(crate) fn run_qzsbox_inspect(tools: &Tools, path: &str) -> Result<String, St
     let out = std::process::Command::new(bin)
         .args(["inspect", path, "--json"])
         .output()
-        .map_err(|e| format!("起不了 {}：{e}", bin.display()))?;
+        .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
-            "qzsbox 退出码 {:?}：{}",
+            "qzsbox exit {:?}: {}",
             out.status.code(),
             err.trim()
         ));

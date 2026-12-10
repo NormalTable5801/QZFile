@@ -147,7 +147,7 @@ pub fn parse_kv(text: &str) -> Result<std::collections::BTreeMap<String, String>
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
-            return Err(format!("第 {} 行不是 key=value：{line:?}", i + 1));
+            return Err(format!("line {} is not key=value: {line:?}", i + 1));
         };
         m.insert(k.to_string(), v.to_string());
     }
@@ -155,9 +155,11 @@ pub fn parse_kv(text: &str) -> Result<std::collections::BTreeMap<String, String>
 }
 
 fn need_u64(m: &std::collections::BTreeMap<String, String>, key: &str) -> Result<u64, String> {
-    let raw = m.get(key).ok_or_else(|| format!("输出里缺 {key}"))?;
+    let raw = m
+        .get(key)
+        .ok_or_else(|| format!("missing {key} in the output"))?;
     raw.parse::<u64>()
-        .map_err(|_| format!("{key} 不是整数：{raw:?}"))
+        .map_err(|_| format!("{key} is not an integer: {raw:?}"))
 }
 
 /// 吃下 `qzsfs fsck --porcelain`。退出码只区分"干净/有问题"，明细在这里。
@@ -177,15 +179,16 @@ pub fn parse_fsck(porcelain: &str) -> Result<FsckView, String> {
 fn read_header(path: &Path) -> Result<(HeaderSummary, Vec<SlotRow>), String> {
     use std::io::{Read, Seek, SeekFrom};
 
-    let mut f = std::fs::File::open(path).map_err(|e| format!("打不开 {}：{e}", path.display()))?;
+    let mut f =
+        std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let mut first = [0u8; BLOCK_SIZE as usize];
     f.read_exact(&mut first)
-        .map_err(|e| format!("读第 0 块失败：{e}"))?;
+        .map_err(|e| format!("cannot read block 0: {e}"))?;
     let mut second = [0u8; BLOCK_SIZE as usize];
     f.seek(SeekFrom::Start(BLOCK_SIZE))
-        .map_err(|e| format!("定位第 1 块失败：{e}"))?;
+        .map_err(|e| format!("cannot seek to block 1: {e}"))?;
     f.read_exact(&mut second)
-        .map_err(|e| format!("读第 1 块失败：{e}"))?;
+        .map_err(|e| format!("cannot read block 1: {e}"))?;
 
     for raw in [&first, &second] {
         if let Ok(h) = PlainHeader::parse(raw)
@@ -196,13 +199,13 @@ fn read_header(path: &Path) -> Result<(HeaderSummary, Vec<SlotRow>), String> {
             return Ok((summary, slots));
         }
     }
-    Err("两块超级块的明文头都不合法，这不是 QZSFS 卷".to_string())
+    Err("neither superblock has a valid plaintext header; this is not a QZSFS volume".to_string())
 }
 
 fn summarize(h: &PlainHeader<'_>) -> Result<HeaderSummary, String> {
     let total_blocks = h.total_blocks();
     let nominal_bytes = Layout::from_total_blocks(total_blocks)
-        .map_err(|_| "total_blocks 推不出布局".to_string())?
+        .map_err(|_| "total_blocks does not map to a layout".to_string())?
         .nominal_bytes();
     Ok(HeaderSummary {
         format_ver: h.format_ver(),
@@ -226,31 +229,31 @@ fn slots_of(h: &PlainHeader<'_>) -> Vec<SlotRow> {
         let Ok(arr) = <&[u8; qzsfs_crypto::SLOT_LEN]>::try_from(slot) else {
             rows.push(SlotRow {
                 index: i,
-                kind: "长度不对".to_string(),
+                kind: "bad length".to_string(),
                 params: format!("{} B", slot.len()),
             });
             continue;
         };
         let (kind, params) = match slot_params(arr) {
             Ok(p) if p == SlotParams::V1 => (
-                "口令槽".to_string(),
+                "passphrase slot".to_string(),
                 format!(
-                    "v1：{} MiB / {} 轮 / {} 道",
+                    "v1: {} MiB / {} passes / {} lanes",
                     p.m_cost / 1024,
                     p.t_cost,
                     p.p_cost
                 ),
             ),
             Ok(p) => (
-                "口令槽".to_string(),
+                "passphrase slot".to_string(),
                 format!(
-                    "自定义：{} MiB / {} 轮 / {} 道",
+                    "custom: {} MiB / {} passes / {} lanes",
                     p.m_cost / 1024,
                     p.t_cost,
                     p.p_cost
                 ),
             ),
-            Err(_) => ("未知".to_string(), "type/kdf_id 不合法".to_string()),
+            Err(_) => ("unknown".to_string(), "invalid type/kdf_id".to_string()),
         };
         rows.push(SlotRow {
             index: i,
@@ -295,20 +298,23 @@ impl CreateForm {
         let path_text = self.path.trim();
         if path_text.is_empty() {
             return Err(if cfg!(windows) {
-                r"先给镜像路径（例如 D:\vault.bin）".to_string()
+                r"give an image path first (e.g. D:\vault.bin)".to_string()
             } else {
-                "先给镜像路径（例如 /home/me/qzsfs.bin）".to_string()
+                "give an image path first (e.g. /home/me/qzsfs.bin)".to_string()
             });
         }
         let size_text = self.size.trim().to_string();
-        let bytes = qzsfs_format::parse_size(&size_text).map_err(|e| format!("标称容量：{e}"))?;
-        let layout = Layout::from_size_bytes(bytes).map_err(|e| format!("标称容量：{e}"))?;
+        let bytes =
+            qzsfs_format::parse_size(&size_text).map_err(|e| format!("nominal size: {e}"))?;
+        let layout = Layout::from_size_bytes(bytes).map_err(|e| format!("nominal size: {e}"))?;
         let label = self.label.trim().to_string();
         if label.len() > 64 {
-            return Err(format!("卷标 {} B，超过 64 B", label.len()));
+            return Err(format!("the label is {} B; the limit is 64 B", label.len()));
         }
         if Path::new(path_text).exists() {
-            return Err(format!("{path_text} 已存在；换个名字，或先手动删掉"));
+            return Err(format!(
+                "{path_text} already exists; pick another name or delete it first"
+            ));
         }
         Ok(CreatePlan {
             path: PathBuf::from(path_text),
@@ -356,7 +362,7 @@ impl App {
     /// 把一个卷加入列表（只读明文头）。
     ///
     /// 同一个镜像重复打开只会选中原来那一行：两份 `VolumeView` 会各自记一份
-    /// "解锁没解锁"，解锁一条、另一条永远写着"未解锁"，而挂载态两条都显示"已挂载"。
+    /// "解锁没解锁"，解锁一条、另一条永远写着"未解锁"，而挂载态两条都显示"mounted"。
     pub fn add_volume(&mut self, path: impl Into<PathBuf>) -> Result<usize, String> {
         let view = VolumeView::open(path)?;
         if let Some(idx) = self
@@ -364,31 +370,31 @@ impl App {
             .iter()
             .position(|v| same_path(&v.path, &view.path))
         {
-            self.note(true, "这个卷已经在列表里");
+            self.note(true, "this volume is already in the list");
             return Ok(idx);
         }
         let idx = self.volumes.len();
-        let line = format!("打开 {}", view.path.display());
+        let line = format!("open {}", view.path.display());
         self.log.push(line);
         self.volumes.push(view);
-        self.note(true, "已加入列表（未解锁）");
+        self.note(true, "added to the list (locked)");
         Ok(idx)
     }
 
     /// 建卷成功后把结果收进列表（建卷本身在 `qzsfs create` 里做，口令由 helper 输）。
     pub fn apply_created(&mut self, cli: &str, view: VolumeView) {
-        self.log.push(format!("已建卷：{cli}"));
+        self.log.push(format!("volume created: {cli}"));
         self.volumes.push(view);
-        self.note(true, format!("已建卷 {cli}"));
+        self.note(true, format!("volume created {cli}"));
     }
 
     /// 解锁成功后接管新视图（`unlocked` 已由 porcelain 填好）。
     pub fn apply_unlocked(&mut self, idx: usize, view: VolumeView) {
-        self.log.push(format!("解锁 {}", view.path.display()));
+        self.log.push(format!("unlock {}", view.path.display()));
         if let Some(slot) = self.volumes.get_mut(idx) {
             *slot = view;
         }
-        self.note(true, "已解锁（只读查看，未挂载）");
+        self.note(true, "unlocked (read-only view, not mounted)");
     }
 
     /// 体检结论。
@@ -402,17 +408,17 @@ impl App {
             "fsck {}：{}",
             path,
             if r.clean {
-                "干净".to_string()
+                "clean".to_string()
             } else {
-                format!("{} 项问题", r.issues)
+                format!("{} issues", r.issues)
             }
         ));
         self.note(
             r.clean,
             if r.clean {
-                "体检通过".to_string()
+                "health check passed".to_string()
             } else {
-                "体检发现问题".to_string()
+                "health check found problems".to_string()
             },
         );
     }
@@ -546,14 +552,18 @@ impl Job {
             return None;
         }
         let handle = self.handle.take()?;
-        Some(handle.join().map_err(|_| "工作线程崩溃".to_string()))
+        Some(
+            handle
+                .join()
+                .map_err(|_| "worker thread panicked".to_string()),
+        )
     }
 }
 
 /// 解锁：`qzsfs info --porcelain` + `qzsfs-unlock`。GUI 全程不碰口令字节。
 #[must_use]
 pub fn spawn_unlock(idx: usize, path: PathBuf, tools: Tools) -> Job {
-    let what = format!("解锁 {}", path.display());
+    let what = format!("unlock {}", path.display());
     Job::new(
         what,
         std::thread::spawn(move || {
@@ -563,7 +573,8 @@ pub fn spawn_unlock(idx: usize, path: PathBuf, tools: Tools) -> Job {
                 "--porcelain".to_string(),
             ];
             let res = (|| -> Result<VolumeView, String> {
-                let hs = handshake::run(&tools, &args).map_err(|e| format!("起不了子进程：{e}"))?;
+                let hs = handshake::run(&tools, &args)
+                    .map_err(|e| format!("cannot start the child process: {e}"))?;
                 if !hs.is_ok() {
                     return Err(hs.summary());
                 }
@@ -580,14 +591,14 @@ pub fn spawn_unlock(idx: usize, path: PathBuf, tools: Tools) -> Job {
 /// fd 写进来，GUI 依旧一个字节都不碰。
 #[must_use]
 pub fn spawn_passwd(idx: usize, path: PathBuf, tools: Tools) -> Job {
-    let what = format!("改口令 {}", path.display());
+    let what = format!("change passphrase {}", path.display());
     Job::new(
         what,
         std::thread::spawn(move || {
             let args = vec!["passwd".to_string(), path.display().to_string()];
             let res = (|| -> Result<(), String> {
                 let hs = handshake::run_passwd(&tools, &args)
-                    .map_err(|e| format!("起不了子进程：{e}"))?;
+                    .map_err(|e| format!("cannot start the child process: {e}"))?;
                 if hs.is_ok() {
                     Ok(())
                 } else {
@@ -602,7 +613,7 @@ pub fn spawn_passwd(idx: usize, path: PathBuf, tools: Tools) -> Job {
 /// 体检：`qzsfs fsck --porcelain`。退出码 6 表示"有问题但报告完整"，照样解析。
 #[must_use]
 pub fn spawn_fsck(idx: usize, path: PathBuf, tools: Tools) -> Job {
-    let what = format!("体检 {}", path.display());
+    let what = format!("health check {}", path.display());
     Job::new(
         what,
         std::thread::spawn(move || {
@@ -612,7 +623,8 @@ pub fn spawn_fsck(idx: usize, path: PathBuf, tools: Tools) -> Job {
                 "--porcelain".to_string(),
             ];
             let res = (|| -> Result<FsckView, String> {
-                let hs = handshake::run(&tools, &args).map_err(|e| format!("起不了子进程：{e}"))?;
+                let hs = handshake::run(&tools, &args)
+                    .map_err(|e| format!("cannot start the child process: {e}"))?;
                 if !matches!(hs.cli_code, Some(0) | Some(6)) {
                     return Err(hs.summary());
                 }
@@ -627,7 +639,7 @@ pub fn spawn_fsck(idx: usize, path: PathBuf, tools: Tools) -> Job {
 #[must_use]
 pub fn spawn_create(plan: CreatePlan, tools: Tools) -> Job {
     let cli = plan.action().cli();
-    let what = format!("建卷 {}", plan.path.display());
+    let what = format!("create volume {}", plan.path.display());
     Job::new(
         what,
         std::thread::spawn(move || {
@@ -640,7 +652,8 @@ pub fn spawn_create(plan: CreatePlan, tools: Tools) -> Job {
                 plan.label.clone(),
             ];
             let res = (|| -> Result<VolumeView, String> {
-                let hs = handshake::run(&tools, &args).map_err(|e| format!("起不了子进程：{e}"))?;
+                let hs = handshake::run(&tools, &args)
+                    .map_err(|e| format!("cannot start the child process: {e}"))?;
                 if !hs.is_ok() {
                     return Err(hs.summary());
                 }
@@ -707,7 +720,8 @@ impl MountJob {
         if rw {
             args.push("--rw".to_string());
         }
-        let spawned = handshake::spawn(tools, &args).map_err(|e| format!("起不了挂载进程：{e}"))?;
+        let spawned = handshake::spawn(tools, &args)
+            .map_err(|e| format!("cannot start the mount process: {e}"))?;
         Ok(Self {
             session,
             dir,
@@ -739,10 +753,10 @@ impl MountJob {
     #[must_use]
     pub fn phase(&self) -> &'static str {
         match (self.exit, self.attach.is_some(), self.mounted()) {
-            (Some(_), _, _) => "已结束",
-            (None, false, _) => "开卷中",
-            (None, true, true) => "已挂载",
-            (None, true, false) => "已就绪（未挂载）",
+            (Some(_), _, _) => "finished",
+            (None, false, _) => "opening",
+            (None, true, true) => "mounted",
+            (None, true, false) => "ready (not mounted)",
         }
     }
 
@@ -760,7 +774,9 @@ impl MountJob {
                             let _ = a.send(qzsfs_control::Command::Stat);
                             self.attach = Some(a);
                         }
-                        Err(e) => self.last_err = Some(format!("连控制通道失败：{e}")),
+                        Err(e) => {
+                            self.last_err = Some(format!("cannot reach the control channel: {e}"))
+                        }
                     }
                 }
             }
@@ -771,7 +787,8 @@ impl MountJob {
                     qzsfs_control::Event::Ready { session, .. } => {
                         self.last_err = None;
                         if session != self.session {
-                            self.last_err = Some(format!("连错了会话：{session}"));
+                            self.last_err =
+                                Some(format!("attached to the wrong session: {session}"));
                         }
                     }
                     qzsfs_control::Event::Stat { stat } => self.stat = Some(stat),
@@ -808,7 +825,7 @@ impl MountJob {
     pub fn request_cancel(&mut self) -> bool {
         self.attach.as_ref().is_some_and(|a| {
             a.send(qzsfs_control::Command::Cancel {
-                reason: Some("GUI 取消".to_string()),
+                reason: Some("cancelled from the GUI".to_string()),
             })
         })
     }

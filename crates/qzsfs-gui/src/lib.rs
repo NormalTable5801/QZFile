@@ -12,4 +12,6 @@
 pub mod actions;
 pub mod control;
 pub mod handshake;
+pub mod i18n;
+pub mod settings;
 pub mod state;

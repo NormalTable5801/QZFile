@@ -11,6 +11,7 @@ use eframe::egui::{self, Align, Color32, Layout as ELayout, RichText};
 use egui::containers::{CentralPanel, Panel};
 
 use qzsfs_control::list_sessions;
+use qzsfs_gui::i18n::tr;
 use qzsfs_gui::state::Job;
 
 use super::Gui;
@@ -18,15 +19,20 @@ use super::util::human;
 
 /// 启动窗口。`initial` 是可选的第一条路径（命令行参数或桌面"打开方式"）。
 pub(crate) fn run(initial: Option<String>) -> eframe::Result {
+    // 标题要在建窗口前定下来，所以这里独立读一次设置；`Gui::new` 读的是同一个文件。
+    let title = tr(
+        qzsfs_gui::settings::Settings::load().0.lang.resolve(),
+        "QZSFS 管理台",
+    );
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([880.0, 560.0])
-            .with_title("QZSFS 管理台"),
+            .with_title(title),
         ..Default::default()
     };
     eframe::run_native(
-        "QZSFS 管理台",
+        title,
         options,
         Box::new(move |cc| {
             install_cjk_font(&cc.egui_ctx);
@@ -82,12 +88,14 @@ impl eframe::App for Gui {
         self.volumes_panel(root);
         self.log_panel(root);
         self.central_panel(root);
+        self.settings_window(root.ctx());
     }
 }
 
 impl Gui {
     /// 每帧先把后台状态收一遍：拖入、作业、挂载会话、附加会话、会话目录、日志窗口。
     pub(crate) fn tick(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         self.accept_dropped(ctx);
 
         if let Some(done) = self.job.as_mut().and_then(Job::poll) {
@@ -106,7 +114,7 @@ impl Gui {
             self.mount = None;
             self.app
                 .log
-                .push(format!("会话 {session} 已收尾，{mnt} 已摘下"));
+                .push(format!("session {session} finished; {mnt} detached"));
         }
         if let Some(a) = self.attached.as_mut() {
             for ev in a.drain() {
@@ -118,11 +126,11 @@ impl Gui {
                 let name = self
                     .attached_stat
                     .as_ref()
-                    .map_or_else(|| "会话".to_string(), |s| s.session.clone());
+                    .map_or_else(|| tr(lang, "会话").to_string(), |s| s.session.clone());
                 self.attached = None;
                 self.attached_stat = None;
                 self.sessions_at = Instant::now() - Duration::from_secs(10);
-                self.app.log.push(format!("会话 {name} 已结束"));
+                self.app.log.push(format!("session {name} ended"));
             } else {
                 live = true;
             }
@@ -161,14 +169,20 @@ impl Gui {
 
     /// 顶栏：标题、二进制缺失提示、正在跑的作业与取消。
     pub(crate) fn top_bar(&mut self, root: &mut egui::Ui) {
+        let lang = self.lang;
         Panel::top("top").show(root, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("QZSFS 管理台");
+                ui.heading(tr(lang, "QZSFS 管理台"));
                 ui.with_layout(ELayout::right_to_left(Align::Center), |ui| {
+                    // 设置放在最右（右起布局里第一个加的就是最右边那个）。
+                    if ui.button(tr(lang, "设置")).clicked() {
+                        self.settings_open = true;
+                    }
+                    ui.separator();
                     if !self.tools.complete() {
                         ui.label(
                             RichText::new(format!(
-                                "找不到 {} 或 {}：需要口令的动作不可用",
+                                "cannot find {} or {}: actions that need a passphrase are unavailable",
                                 self.tools.cli.display(),
                                 self.tools.helper.display()
                             ))
@@ -178,8 +192,8 @@ impl Gui {
                     let mut cancel = false;
                     if let Some(job) = &self.job {
                         if ui
-                            .button("取消等待")
-                            .on_hover_text("只是不再等待，后台仍会算完")
+                            .button(tr(lang, "取消等待"))
+                            .on_hover_text(tr(lang, "只是不再等待，后台仍会算完"))
                             .clicked()
                         {
                             cancel = true;
@@ -198,8 +212,8 @@ impl Gui {
                         }
                     }
                     if cancel && let Some(job) = self.job.take() {
-                        self.app.log.push(format!("放弃等待：{}", job.what));
-                        self.app.notice = Some((false, "已放弃等待".to_string()));
+                        self.app.log.push(format!("gave up waiting: {}", job.what));
+                        self.app.notice = Some((false, tr(lang, "已放弃等待").to_string()));
                     }
                     if let Some((ok, msg)) = &self.app.notice {
                         let color = if *ok {
@@ -216,6 +230,7 @@ impl Gui {
 
     /// 底栏：内存日志。
     pub(crate) fn log_panel(&mut self, root: &mut egui::Ui) {
+        let lang = self.lang;
         Panel::bottom("log")
             .resizable(true)
             .default_size(140.0)
@@ -223,8 +238,8 @@ impl Gui {
             .show(root, |ui| {
                 ui.set_min_height(110.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("日志").strong());
-                    if ui.small_button("清空").clicked() {
+                    ui.label(RichText::new(tr(lang, "日志")).strong());
+                    if ui.small_button(tr(lang, "清空")).clicked() {
                         self.app.log.clear();
                     }
                 });
@@ -240,12 +255,13 @@ impl Gui {
 
     /// 中央：附加卡片、建卷、详情、QZSBOX，四段竖着排。
     pub(crate) fn central_panel(&mut self, root: &mut egui::Ui) {
+        let lang = self.lang;
         CentralPanel::default().show(root, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     self.attached_card(ui);
-                    egui::CollapsingHeader::new(RichText::new("新建卷").strong())
+                    egui::CollapsingHeader::new(RichText::new(tr(lang, "新建卷")).strong())
                         .id_salt("create-fold")
                         .default_open(false)
                         .show(ui, |ui| self.create_panel(ui));

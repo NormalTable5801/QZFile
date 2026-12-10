@@ -25,9 +25,13 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use eframe::egui;
+
 use qzsfs_control::{SessionInfo, Stat};
 use qzsfs_gui::control::Attach;
 use qzsfs_gui::handshake::Tools;
+use qzsfs_gui::i18n::{self, Lang};
+use qzsfs_gui::settings::{LangPref, Settings};
 use qzsfs_gui::state::{App, FsckView, Job, MountJob};
 
 mod jobs;
@@ -85,11 +89,19 @@ pub(crate) struct Gui {
     /// 输出已存在时是否覆盖（对应 CLI 的 `--force`）。默认不打勾：
     /// 生成密钥把旧私钥冲掉是不可逆的，得让用户自己点。
     box_force: bool,
+    /// 语言偏好（设置窗口里改）与它现在的落地结果。
+    lang_pref: LangPref,
+    lang: Lang,
+    /// 设置窗口开着没有。
+    settings_open: bool,
 }
 
 impl Gui {
     pub(crate) fn new() -> Self {
-        Self {
+        let (settings, problem) = Settings::load();
+        let lang_pref = settings.lang;
+        let lang = lang_pref.resolve();
+        let mut gui = Self {
             app: App::new(),
             selected: None,
             tools: Tools::discover(),
@@ -118,6 +130,52 @@ impl Gui {
             box_open_out: String::new(),
             box_msg: None,
             box_force: false,
+            lang_pref,
+            lang,
+            settings_open: false,
+        };
+        if let Some(problem) = problem {
+            gui.app.log.push(problem);
+        }
+        gui
+    }
+
+    /// 换语言：立即生效，并落盘。写不进去只记一行，不改已经生效的语言。
+    pub(crate) fn set_lang(&mut self, pref: LangPref) {
+        self.lang_pref = pref;
+        self.lang = pref.resolve();
+        let settings = Settings { lang: pref };
+        if let Err(err) = settings.save() {
+            self.app.log.push(format!("settings: cannot save: {err}"));
+        }
+    }
+
+    /// 设置窗口：目前只有一项，语言。
+    pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
+        let mut open = self.settings_open;
+        let mut chosen = None;
+        egui::Window::new(i18n::tr(lang, "设置"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(i18n::tr(lang, "语言"));
+                for pref in [LangPref::System, LangPref::Zh, LangPref::En] {
+                    // 语言名用它自己的写法：中文界面里写"中文"，英文界面里也写"中文"。
+                    let text = match pref {
+                        LangPref::System => i18n::tr(lang, "跟随系统"),
+                        LangPref::Zh => "中文",
+                        LangPref::En => "English",
+                    };
+                    if ui.radio(self.lang_pref == pref, text).clicked() && self.lang_pref != pref {
+                        chosen = Some(pref);
+                    }
+                }
+            });
+        self.settings_open = open;
+        if let Some(pref) = chosen {
+            self.set_lang(pref);
         }
     }
 }

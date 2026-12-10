@@ -102,25 +102,25 @@ impl Handshake {
     #[must_use]
     pub fn summary(&self) -> String {
         match (self.cli_code, self.helper_code) {
-            (Some(0), _) => "成功".to_string(),
-            (Some(c), Some(3)) => format!("已取消（退出码 {c}）：口令窗口被关闭"),
+            (Some(0), _) => "ok".to_string(),
+            (Some(c), Some(3)) => format!("cancelled (exit {c}): the passphrase window was closed"),
             (Some(c), Some(4)) => {
                 let detail = self.cli_stderr.trim();
                 if detail.is_empty() {
-                    format!("口令没能送出去（退出码 {c}）：对端已经退出")
+                    format!("passphrase not delivered (exit {c}): the peer already exited")
                 } else {
-                    format!("失败（退出码 {c}）：{detail}")
+                    format!("failed (exit {c}): {detail}")
                 }
             }
             (Some(c), _) => {
                 let detail = self.cli_stderr.trim();
                 if detail.is_empty() {
-                    format!("失败（退出码 {c}）")
+                    format!("failed (exit {c})")
                 } else {
-                    format!("失败（退出码 {c}）：{detail}")
+                    format!("failed (exit {c}): {detail}")
                 }
             }
-            (None, _) => "被信号终止".to_string(),
+            (None, _) => "killed by a signal".to_string(),
         }
     }
 }
@@ -262,7 +262,7 @@ pub fn run_passwd(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     let (cli_child, helper_child) = spawn_pair_for(
         &tools.cli,
         tools,
-        "改口令",
+        "Change passphrase",
         cli_args,
         &[],
         Stdio::piped(),
@@ -311,12 +311,12 @@ fn spawn_pair(
 }
 
 /// `qzsfs` 侧的动词。窗口标题与提示要说对用户在干什么：
-/// **建卷是"给新卷设一个口令"**，不是"解锁"；写成解锁会让人以为得先有口令才能建。
+/// **建卷是"给新卷设一个口令"**，不是"Unlock"；写成解锁会让人以为得先有口令才能建。
 fn qzsfs_action(cli_args: &[String]) -> &'static str {
     match cli_args.first().map(String::as_str) {
-        Some("create") => "新建卷",
-        Some("passwd") => "改口令",
-        _ => "解锁",
+        Some("create") => "New volume",
+        Some("passwd") => "Change passphrase",
+        _ => "Unlock",
     }
 }
 
@@ -352,8 +352,8 @@ fn spawn_pair_for(
         .arg(format!("{action} · {}", title_arg(cli_args)))
         .arg("--prompt")
         .arg(match action {
-            "新建卷" => "新卷口令",
-            _ => "口令",
+            "New volume" => "New volume passphrase",
+            _ => "Passphrase",
         })
         .arg("--action")
         .arg(action);
@@ -369,14 +369,14 @@ fn spawn_pair_for(
     Ok((cli_child, helper_child))
 }
 
-/// `qzsbox` 的动词 → 小窗上的动词。窗口话要说对，按钮写"解锁"会让人以为
+/// `qzsbox` 的动词 → 小窗上的动词。窗口话要说对，按钮写"Unlock"会让人以为
 /// 生成密钥是在解什么锁。
 fn box_action(cli_args: &[String]) -> &'static str {
     match cli_args.first().map(String::as_str) {
-        Some("keygen") => "生成密钥",
-        Some("export-pub") => "导出公钥",
-        Some("open") => "开封",
-        _ => "解锁",
+        Some("keygen") => "Generate key pair",
+        Some("export-pub") => "Export public key",
+        Some("open") => "Open capsule",
+        _ => "Unlock",
     }
 }
 
@@ -406,10 +406,10 @@ mod tests {
         let cancelled = Handshake {
             cli_code: Some(2),
             cli_stdout: String::new(),
-            cli_stderr: "读口令失败".to_string(),
+            cli_stderr: "cannot read the passphrase".to_string(),
             helper_code: Some(3),
         };
-        assert!(cancelled.summary().contains("已取消"));
+        assert!(cancelled.summary().contains("cancelled"));
         assert!(!cancelled.is_ok());
 
         let dead_peer = Handshake {
@@ -418,7 +418,7 @@ mod tests {
             cli_stderr: String::new(),
             helper_code: Some(4),
         };
-        assert!(dead_peer.summary().contains("对端已经退出"));
+        assert!(dead_peer.summary().contains("the peer already exited"));
 
         let ok = Handshake {
             cli_code: Some(0),
