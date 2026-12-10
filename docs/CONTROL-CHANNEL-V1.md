@@ -3,9 +3,10 @@
 > One goal only: let **another process** ask "how is this mount session doing" and ask it
 > to stop itself — instead of relying on `kill`, guessing from `/proc`, or gambling with `fusermount3 -u`.
 >
-> The design comes from [UI technology assessment](UI-ASSESSMENT.md) §4. This document is the
-> **implementation contract**: field names, rejection conditions, and the failure matrix
-> follow this text; where code disagrees, the code is wrong.
+> [UI technology assessment](UI-ASSESSMENT.md) §4 explains why the channel exists and which
+> constraints it must respect. This document is the **implementation contract**: field names,
+> rejection conditions, and the failure matrix follow this text; where code disagrees, the code
+> is wrong.
 
 ## 0. Boundary
 

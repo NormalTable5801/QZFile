@@ -234,59 +234,35 @@ If the child process should not die with the GUI on Windows, the Job Object must
 
 ---
 
-## 4. Control protocol v1 (G0 deliverable)
+## 4. Control channel: what the UI needed from it
 
-### 4.1 Transport abstraction
+The field names, event list, command set, rejection rules and the failure matrix live in
+[CONTROL-CHANNEL-V1.md](CONTROL-CHANNEL-V1.md), which is the implementation contract. This section
+keeps only the reasoning that led there, because it constrains future changes.
 
-```rust
-trait ControlTransport {
-    fn read_frame(&mut self)  -> Result<Frame>;
-    fn write_frame(&mut self, f: &Frame) -> Result<()>;
-}
-// implementations: Stdio | UnixSocket | NamedPipe
-```
+**The need**: let a second process ask "how is this session doing" and ask it to stop, instead of
+`kill`, guessing from `/proc`, or `fusermount3 -u`. Everything the GUI does that core does not do
+fits in four verbs — read state, cancel a task, unmount, exit — so the command set stays that
+small; decisions core already makes are not exposed a second time.
 
-The transport carries **exactly the same JSONL byte stream**; the protocol layer is unaware of the transport (v1.8: only Linux socket / Windows named pipe landings remain; stdio is cut). stdin/stdout frame with `\n`; the socket frames the same way, avoiding split-packet ambiguity. stderr is reserved for human-readable warnings and is not parsed by frontends. Text mode and newline conversion are forbidden (Windows must have binary semantics).
+**The constraints**, each of which is a design rule rather than an implementation detail:
 
-### 4.2 Events (monotonic `seq`)
+1. **No keys cross it.** Not the passphrase, not KEK/DEK, not plaintext key slots. `info` returns a
+   whitelisted field set only.
+2. **Same connection identity only** — same uid on Linux, same SID on Windows, no override
+   parameter. This is not FUSE's `-o allow_other` and must not grow into it.
+3. **A local peer is not a trusted process**, so the channel's worst case is availability only: the
+   worst `cancel` / `unmount` does is an early unmount, and the journal covers that; anything
+   destructive (`lease break`) needs a confirmation string even from the socket.
+4. **A transport is not a protocol.** Linux socket and Windows named pipe carry the identical JSONL
+   byte stream; stdio was cut because it has no address and no "who may connect" model, and the
+   protocol layer stays unaware of which transport it sits on.
+5. **The version is a hard boundary, the rest is lenient.** Unknown `v` is rejected; unknown `type`
+   or field is ignored and logged. That is the project's only sanctioned lenient read, because the
+   protocol carries no data correctness — it must not spread to any persistence format.
 
-`{"v":1,"seq":<u64>,"ts":<u64 ms>,"type":"…", …}`
-
-| type | Key fields | Purpose |
-|---|---|---|
-| `ready` | `pid`, `image_uuid`, `profile`, `rw`, `transport` | prerequisites passed |
-| `unlocked` | `slots[]`, `unlock_ms` | Argon2 finished |
-| `mounted` | `target`, `fstype` | actual mount point |
-| `progress` | `task`, `done`, `total`, `unit`, `eta_ms` | long tasks |
-| `log` | `level`, `code`, `errno`, `msg` | e.g. block authentication failures |
-| `lease` | `holder_tag`, `pid`, `last_hb`, `can_break` | lease state |
-| `error` | `code`, `errno`, `msg`, `hint` | the single error exit |
-| `unmounted` | `clean`, `reason` | session ended |
-
-### 4.3 Commands
-
-`{"cmd":"ping"}` / `{"cmd":"info"}` / `{"cmd":"cancel","task":"fsck"}` / `{"cmd":"unmount","force":false}`
-
-The command set is deliberately tiny: **only things the UI/scripts have and core does not** (read state, cancel, exit). Decisions core already makes are not exposed again.
-
-### 4.4 Security constraints
-
-1. The control channel **must not carry** passphrases, KEK, DEK, or plaintext key slots; `info` returns a whitelisted field set (`uuid/pid/target/rw/profile/lease`).
-2. Only same-uid (Linux) / same-SID (Windows) connections are allowed; cross-user is always rejected, and **the control channel offers no cross-user override parameter** (do not confuse it with FUSE's `-o allow_other`).
-3. A local connection is not a trusted process. So the socket's attack surface is designed to affect availability only: the worst case of `cancel` / `unmount` is an early unmount (the journal backstops; no data loss); and destructive actions like `lease break` must require a confirmation string even from the socket.
-4. Socket paths and `session.json` hold no key material and are safe to `ls`.
-
-### 4.5 Versions and unknown items
-
-| Case | Handling | Reason |
-|---|---|---|
-| Unknown `v` | **Reject**, exit code 6 | The version is a hard boundary |
-| Unknown `type` / unknown field | **Ignore and log** | The control protocol is not a persistence format and takes no part in data correctness; this is the project's only permitted "lenient read" and must be flagged as an exception in the docs |
-| `seq` gap | Warn, do not replay | Stateless; send `info` when a full snapshot is needed |
-
-### 4.6 Exit codes
-
-Reuse the CLI error code table. QZSFS's error code table is **set uniformly by M0** (`QZSFS-DESIGN.md` §11 M0 deliverable); the GUI only maps `code` → message and never defines its own values.
+Exit codes reuse the CLI table from `QZSFS-DESIGN.md` §11; the GUI maps `code` to a message and never
+invents its own values.
 
 ---
 
