@@ -237,7 +237,11 @@ mod tests {
 
         let mut writer = &file;
         writer.write_all(&[0xa5u8; 4096]).expect("写一页");
-        writer.flush().expect("flush");
+        // 必须是 `sync_all`（FlushFileBuffers），不是 `flush`：
+        // Windows 上 `File::flush` 是空操作（本就没有用户态缓冲），数据还在文件缓存里，
+        // NTFS 也还没为本页分配簇 —— 此时 AllocationSize 仍是 0。
+        // Linux 上 `st_blocks` 在 write 返回时就已计入，所以这个差别只在 Windows 现形。
+        file.sync_all().expect("落盘");
 
         if let Alloc::Known(bytes) = allocated_bytes(&file) {
             assert!(bytes >= 4096, "写过一页，分配量不该是 {bytes} B");

@@ -34,14 +34,16 @@ fn scratch(tag: &str) -> Scratch {
 ///
 /// 这里的克制是有理由的：探针要的是 64 MiB，建卷要的是 8.20 GiB。
 /// 明知留不住洞还去建，就是把测试变成事故本身。
-fn host_can_try(scratch: &Scratch) -> bool {
+// Windows 侧这个参数用不到（探针只在 unix 上做，见文件头第 3 条），
+// 用下划线前缀免掉 unused_variables —— 门禁是 `-D warnings`。
+fn host_can_try(_scratch: &Scratch) -> bool {
     #[cfg(unix)]
-    if !qzsfs_testkit::keeps_holes(scratch.dir_path()) {
+    if !qzsfs_testkit::keeps_holes(_scratch.dir_path()) {
         eprintln!(
             "跳过稀疏验收：{} 不保留空洞（探针 set_len 64 MiB 后仍全分配），\
              建卷只会真的占满磁盘，故不建。这条验收要在能留洞的盘上跑\
              （本地 NTFS / ext4），或用 QZ_SCRATCH_DIR 指过去。",
-            scratch.dir_path().display()
+            _scratch.dir_path().display()
         );
         return false;
     }

@@ -2415,6 +2415,7 @@ dependencies = [
  "qzsbox-core",
  "qzsbox-format",
  "qzsfs-format",
+ "qzsfs-testkit",
  "rand_chacha",
  "zeroize",
 ]
@@ -2455,6 +2456,7 @@ dependencies = [
  "qzsfs-device",
  "qzsfs-format",
  "qzsfs-mkfs",
+ "qzsfs-testkit",
  "serde_json",
  "windows",
  "zeroize",
@@ -2465,6 +2467,7 @@ name = "qzsfs-control"
 version = "0.1.0"
 dependencies = [
  "interprocess",
+ "qzsfs-testkit",
  "serde",
  "serde_json",
  "widestring",
@@ -2480,6 +2483,7 @@ dependencies = [
  "qzsfs-format",
  "qzsfs-journal",
  "qzsfs-mkfs",
+ "qzsfs-testkit",
  "zeroize",
 ]
 
@@ -2504,6 +2508,7 @@ name = "qzsfs-device"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "qzsfs-testkit",
  "windows-sys 0.61.2",
 ]
 
@@ -2526,6 +2531,7 @@ dependencies = [
  "qzsfs-device",
  "qzsfs-format",
  "qzsfs-mkfs",
+ "qzsfs-testkit",
  "serde_json",
  "zeroize",
 ]
@@ -2542,6 +2548,7 @@ dependencies = [
  "qzsfs-crypto",
  "qzsfs-format",
  "qzsfs-mkfs",
+ "qzsfs-testkit",
  "serde_json",
  "windows-sys 0.59.0",
 ]
@@ -2565,8 +2572,14 @@ dependencies = [
  "hex",
  "qz-cli-support",
  "qzsfs-crypto",
+ "qzsfs-device",
  "qzsfs-format",
+ "qzsfs-testkit",
 ]
+
+[[package]]
+name = "qzsfs-testkit"
+version = "0.1.0"
 
 [[package]]
 name = "qzsfs-unlock"
@@ -2590,6 +2603,7 @@ dependencies = [
  "qzsfs-device",
  "qzsfs-format",
  "qzsfs-mkfs",
+ "qzsfs-testkit",
  "windows",
  "winfsp",
  "winfsp-sys",

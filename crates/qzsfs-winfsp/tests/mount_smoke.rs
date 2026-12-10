@@ -201,7 +201,9 @@ fn crash_kill_mid_write_recovers() {
     let drive = free_drive();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_qzsfs-winfsp"))
         .arg("--rw")
-        .arg(&image)
+        // `image` 是 `Scratch`：只 Deref 到 `Path`，没有 `AsRef<OsStr>`，
+        // 这里要的是路径本身，所以显式解一层。
+        .arg(&*image)
         .arg(&drive)
         .env(
             "QZSFS_PASSPHRASE",
