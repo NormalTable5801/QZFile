@@ -565,6 +565,9 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
     assert_eq!(unique.len(), keys.len(), "有重复的键：{keys:?}");
 
     let mut expected = vec![
+        // F14 新增（只加不改）：逻辑长度、物理占用、是否稀疏。
+        // "physical usage" 是 M0「Capacity and sparseness」明写要报的数。
+        "allocated_bytes",
         "block_size",
         "body_total_blocks",
         "epoch",
@@ -573,6 +576,7 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
         "free_blocks",
         "free_bytes",
         "free_inodes",
+        "image_bytes",
         "image_uuid",
         "inodes",
         "journal",
@@ -582,6 +586,7 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
         "nominal_bytes",
         "seq",
         "slots_used",
+        "sparse",
         "total_blocks",
         "used_blocks",
         "write_ops",
