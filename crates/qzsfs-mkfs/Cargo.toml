@@ -31,5 +31,5 @@ blake3.workspace = true
 getrandom.workspace = true
 
 [dev-dependencies]
-qzsfs-testkit = { path = "../qzsfs-testkit" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
 hex.workspace = true

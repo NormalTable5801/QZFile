@@ -22,6 +22,6 @@ zeroize.workspace = true
 getrandom = "0.2"
 
 [dev-dependencies]
-qzsfs-testkit = { path = "../qzsfs-testkit" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
 hex.workspace = true

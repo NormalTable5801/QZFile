@@ -37,4 +37,4 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 # 稀疏探针的落脚点：target/scratch，不进 %TEMP%（docs/DISK-USAGE.md）。
-qzsfs-testkit = { path = "../qzsfs-testkit" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }

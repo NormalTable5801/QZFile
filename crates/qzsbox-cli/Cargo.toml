@@ -30,4 +30,4 @@ getrandom.workspace = true
 
 [dev-dependencies]
 # 夹具落 target/scratch，不进 %TEMP%（docs/DISK-USAGE.md）。
-qzsfs-testkit = { path = "../qzsfs-testkit" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }

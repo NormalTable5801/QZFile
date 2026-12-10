@@ -34,4 +34,4 @@ libc = "0.2"
 
 [dev-dependencies]
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
-qzsfs-testkit = { path = "../qzsfs-testkit" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
