@@ -32,7 +32,7 @@ nothing here changes a conclusion in any other document.
 
 ```bash
 grep -nE '\b(discipline|iron rule|red line|land(s|ed|ing)?|member document|leak surface|carrier|traps?|ruler)\b' \
-  docs/*.md README.EN.md | grep -v 'work lands'
+  docs/*.md README.md | grep -v 'work lands'
 ```
 
 Some hits are ordinary English (`work lands in `dev``, `sequential writes land contiguously`). Read each one;

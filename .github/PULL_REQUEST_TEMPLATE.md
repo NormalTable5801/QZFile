@@ -13,5 +13,5 @@
 - [ ] No new `unsafe` (or: discussed in an issue first, linked here)
 - [ ] No new dependency (or: `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` updated in this PR)
 - [ ] Format change? Then SPEC version, both SPEC docs, and golden vectors are updated together
-- [ ] User-visible change: `README.md` and `README.EN.md` both updated
+- [ ] User-visible change: `README.md` and `README.zh-CN.md` both updated
 - [ ] Not a security issue (those do not go through a PR — see `SECURITY.md`)

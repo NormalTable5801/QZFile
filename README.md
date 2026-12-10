@@ -1,225 +1,225 @@
 # QZFile
 
-本地加密存储工具集：把数据装进一个文件，用口令或密钥打开，Windows 与 Linux 各有原生实现。不联网、不驻留、不依赖任何云。
+**English** | [简体中文](README.zh-CN.md)
 
-> 由对计算机有浓厚兴趣的强迫症患者（**真**）开发。计算机的世界做不到绝对安全，但在通往安全的路上，就足够了。
+A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. No network, no daemon, no cloud.
 
-项目只回答一个问题：**数据离开你的控制之后，还剩下什么可以被利用？**
+> Built by an obsessive-compulsive with a deep interest in computers (**genuinely**). The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
 
-## 目录
+The project answers one question only: **once the data leaves your control, what is left that can be exploited?**
 
-- [这是什么](#这是什么)
-- [现状](#现状)
-- [安全边界](#安全边界)
-- [平台](#平台)
-- [构建](#构建)
-- [快速开始](#快速开始)
-- [仓库结构](#仓库结构)
-- [文档](#文档)
-- [开发与验收](#开发与验收)
-- [许可](#许可)
-- [参与](#参与)
+## Contents
 
-## 这是什么
+- [What this is](#what-this-is)
+- [Status](#status)
+- [Security boundary](#security-boundary)
+- [Platforms](#platforms)
+- [Building](#building)
+- [Quick start](#quick-start)
+- [Repository layout](#repository-layout)
+- [Documentation](#documentation)
+- [Development and acceptance](#development-and-acceptance)
+- [Licensing](#licensing)
+- [Contributing](#contributing)
 
-两个独立工具，共用一套密码学纪律，**不共享磁盘格式**——一个是可挂载的卷，一个是一次性拆的信封。
+## What this is
 
-| 成员 | 干什么 | 载体（靠 magic 区分） |
+Two independent tools sharing one set of cryptographic rules but **not a disk format** — one is a mountable volume, the other a single-use envelope.
+
+| Tool | What it does | Container (told apart by magic) |
 |---|---|---|
-| **QZSFS** — QZSafeFileSystem | 把目录装进单个加密卷，挂载后按普通文件系统读写 | `.bin` / `QZSFSBIN` |
-| **QZSBOX** | 把单个文件封成信封，只有收件人私钥能开 | `.bin` / `QZSBOX01` |
+| **QZSFS** — QZSafeFileSystem | Packs a directory into a single encrypted volume; once mounted, read and write it like an ordinary file system | `.bin` / `QZSFSBIN` |
+| **QZSBOX** | Seals a single file into an envelope that only the recipient's private key can open | `.bin` / `QZSBOX01` |
 
-共用的是四条硬纪律：单一 profile（无兼容开关）、语义零降级、未知即拒绝、不自行实现任何密码原语。设计只保留一个方向：为了干净可以砍功能，不为生态做妥协。
+What they share are four hard rules: a single profile (no compatibility switches), zero semantic downgrade, reject anything unknown, and never implement a cryptographic primitive yourself. The design keeps one direction only: cut features in favor of cleanliness, never compromise for the ecosystem.
 
-## 现状
+## Status
 
-版本 `0.1.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。设计已冻结（QZSFS v0.8 / QZSBOX v0.6 / 两份字节级 SPEC v0.1），实现按 [开工计划](docs/KICKOFF-PLAN.md) 推进。
+Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The design is frozen (QZSFS v0.8 / QZSBOX v0.6 / two byte-level SPECs v0.1); implementation proceeds per the [kickoff plan](docs/KICKOFF-PLAN.md).
 
-| 成员 | 状态 | 可用命令 |
+| Member | Status | Available commands |
 |---|---|---|
-| QZSBOX | **可用** | `keygen` `export-pub` `seal` `open` `inspect` |
-| QZSFS | **可用** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
-| GUI | **可用**（`--features gui`） | 建卷 / 挂载 / 体检 / 改密 / QZSBOX 工作台 / 拖放导入 |
+| QZSBOX | **Available** | `keygen` `export-pub` `seal` `open` `inspect` |
+| QZSFS | **Available** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
+| GUI | **Available** (`--features gui`) | Create volume / mount / doctor / change passphrase / QZSBOX workbench / drag-and-drop import |
 
-双挂载后端都在真机上验收过：Windows WinFsp（盘符 + 1 GiB 读写）、Linux FUSE3（挂载点，另用 QEMU 真内核补跑过一轮冒烟）。`cargo test --workspace` 227 条通过、4 条忽略（需真机挂载的 `#[ignore]` 用例）。
+Both mount backends have been accepted on real machines: Windows WinFsp (drive letter plus 1 GiB read/write), Linux FUSE3 (mount point, plus one extra smoke round on a real QEMU kernel). `cargo test --workspace` passes 227 cases with 4 ignored (the `#[ignore]` cases that need a real mount).
 
-**已知未实现**，会明确拒绝或直接报错，不假装支持：
+**Known unimplemented**, explicitly rejected or failing outright, with no pretense of support:
 
-- `rekey`、`lease break`、`fsck -y`
-- 整镜像回滚检测（格式里留了 `epoch` / `mount_count` 字段，宿主侧比对没写）
-- 跨机写的租约（布局里留了租约块，holder / 心跳 / 接管没有）
-- 单目录多级 B+tree——现状是单层多块，一个目录最多 255 块（≈ 1 MiB 目录项）
-- `mlock` / `SeLockMemoryPrivilege` 内存页锁定
+- `rekey`, `lease break`, `fsck -y`
+- Whole-image rollback detection (the format reserves `epoch` / `mount_count`; the host-side comparison is not written)
+- Cross-machine write leases (the layout reserves a lease block; holder / heartbeat / takeover do not exist)
+- Multi-level B+tree per directory — currently a single level over multiple blocks, at most 255 blocks per directory (≈ 1 MiB of directory entries)
+- `mlock` / `SeLockMemoryPrivilege` page locking
 
-每次真跑的判据与数字不单独存档，看 `git log`。
+Criteria and numbers from each real run are not archived separately; see `git log`.
 
-## 安全边界
+## Security boundary
 
-**承诺**：内容机密性 + 完整性。
+**Promised**: content confidentiality plus integrity.
 
-- 数据：AES-256-GCM 块层；文件名用 AES-256-SIV 确定性加密，查找键先做 ASCII 折叠再加密（大小写不敏感落在这里）
-- 位置绑定：块 AAD = `block_id ‖ class`，目录项额外绑 `parent_inode ‖ dir_generation`——换块号、换类别、把条目搬到别的目录都解不开
-- 拒绝口径：未知版本、未定义 feature 位、非零保留位、`capsule_type=2`，一律拒绝，没有"宽容读"分支
-- 口令：不写成命令行参数（会进 `ps` 与 shell 历史），只走 `--passphrase-fd` / `--passphrase-file` / 环境变量；GUI 里没有口令输入框，一律 spawn 独立 `qzsfs-unlock`，两个子进程之间只连一根管道
+- Data: AES-256-GCM at the block layer; file names encrypted deterministically with AES-256-SIV, with the lookup key ASCII-folded before encryption (case-insensitivity lives here)
+- Position binding: block AAD = `block_id ‖ class`; directory entries additionally bind `parent_inode ‖ dir_generation` — swapping a block number, changing a class, or moving an entry into another directory all fail to decrypt
+- Rejection policy: unknown version, undefined feature bits, non-zero reserved bits, `capsule_type=2` — all rejected, with no "lenient read" branch
+- Passphrase: never a command-line argument (it would land in `ps` and the shell history); only `--passphrase-fd` / `--passphrase-file` / environment variables. The GUI has no passphrase field: it always spawns a separate `qzsfs-unlock`, connected to the child by a single pipe
 
-**不承诺**：
+**Not promised**:
 
-- **来源认证**。QZSBOX v1 只做机密性，**不签名**：能打开只说明内容完整、未被篡改，不说明是谁发的。冒名投递、公钥被换，技术上没有对策，只能带外核对指纹
-- **抗回滚**。整镜像被换成旧副本，目前检测不到
-- **抗勒索 / 抗删除**。没有第二份副本；`destroy` 清空密钥槽后数据不可恢复
-- **隐藏卷**（deniable）。一期不做，也不预留格式位
-- **平台等价**。防截屏只在 Windows 且只挡口令小窗；禁 dump 在 Linux 是 `Applied`，Windows 只到 `Mitigated`
+- **Origin authentication.** QZSBOX v1 provides confidentiality only and **does not sign**: a successful open proves the content is intact and untampered, not who sent it. Against impersonation or a swapped public key there is no technical countermeasure — verify fingerprints out of band
+- **Rollback resistance.** A whole image swapped for an older copy is currently undetectable
+- **Ransomware / deletion resistance.** There is no second copy; `destroy` wipes the key slots and the data is unrecoverable
+- **Hidden (deniable) volumes.** Not in this phase, and no format bits reserved
+- **Platform equivalence.** Screenshot protection exists on Windows only and covers the passphrase window only; dump suppression is `Applied` on Linux but only `Mitigated` on Windows
 
-14 条威胁的对策、落点、当前状态见 [威胁模型](docs/THREAT-MODEL.md)。
+Countermeasures, enforcement points, and current status for the 14 threats are in the [threat model](docs/THREAT-MODEL.md).
 
-## 平台
+## Platforms
 
-| 平台 | 挂载后端 | 形态 | 验收 |
+| Platform | Mount backend | Form | Acceptance |
 |---|---|---|---|
-| Windows 11 22H2+ | WinFsp 2.x | 盘符（如 `Q:`） | 真机 W1–W10 |
-| Ubuntu 22.04+ | FUSE3 | 挂载点 | 真机 + QEMU 真内核 |
-| Arch / KDE Plasma 6 | FUSE3 | 挂载点 | 参考平台，同源 |
+| Windows 11 22H2+ | WinFsp 2.x | Drive letter (e.g. `Q:`) | Real machine, W1–W10 |
+| Ubuntu 22.04+ | FUSE3 | Mount point | Real machine + real QEMU kernel |
+| Arch / KDE Plasma 6 | FUSE3 | Mount point | Reference platform, same code |
 
-GUI 是 egui/eframe + OpenGL（无 GPU 时靠 llvmpipe 软渲染），X11 / Wayland 都编进去了。**中文字体不内嵌**（省 20 MB），运行时按 `NotoSansCJK` → `wqy-microhei` → `DejaVuSans` 找；都没有仍能开窗，但中文显示成方框，日志里留痕。
+The GUI is egui/eframe + OpenGL (llvmpipe software rendering without a GPU) with both X11 and Wayland compiled in. **CJK fonts are not embedded** (saves 20 MB); at runtime it looks for `NotoSansCJK` → `wqy-microhei` → `DejaVuSans`, and still opens a window when none is found, but CJK text renders as boxes and the log records it.
 
-## 构建
+## Building
 
-前置：Rust **1.98**（`rust-toolchain.toml` 固定，edition 2024）。
+Prerequisite: Rust **1.98** (pinned by `rust-toolchain.toml`, edition 2024).
 
-Windows 另需 **msvc 三元组 + WinFsp 运行时**。三元组要敲两条，少一条会在仓库外炸：
+Windows additionally needs the **msvc target plus the WinFsp runtime**. The target takes two commands; skipping one breaks outside the repository:
 
 ```powershell
-rustup set default-host x86_64-pc-windows-msvc   # 影响将来安装的工具链
-rustup default 1.98.0                            # 影响当前默认工具链
+rustup set default-host x86_64-pc-windows-msvc   # affects toolchains installed later
+rustup default 1.98.0                            # affects the current default toolchain
 ```
 
-Linux 需 `fuse3`（`libfuse3-dev`）；跑 GUI 再加中文字体：`fonts-noto-cjk`（Debian 系）/ `noto-fonts-cjk`（Arch）。
+Linux needs `fuse3` (`libfuse3-dev`); for the GUI add CJK fonts: `fonts-noto-cjk` (Debian family) / `noto-fonts-cjk` (Arch).
 
 ```bash
 cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs
-cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
+cargo build --release -p qzsfs-gui --features gui    # the GUI requires the feature
 ```
 
-两条顺序上的坑：
+Two ordering pitfalls:
 
-- **先测试，最后编 GUI**。`cargo test --workspace` 会构建不带 `gui` 的 bin target，把上一步的 exe 覆盖成约 129 KB 的桩（桩双击会弹框说"没有编译 GUI"，不静默闪退）
-- 换行与编码转换由 `.gitattributes` 全局禁止（`* -text`），别改 `core.autocrlf`
+- **Test first, build the GUI last.** `cargo test --workspace` builds the bin target without `gui` and overwrites the previous exe with a ~129 KB stub (double-clicking the stub shows "GUI not compiled" rather than exiting silently)
+- Line-ending and encoding conversion are globally disabled by `.gitattributes` (`* -text`); do not change `core.autocrlf`
 
-打包：`scripts/package-zip.ps1`（Windows）、`scripts/package-deb.sh`、`scripts/package-appimage.sh`、`packaging/PKGBUILD`（Arch）。自己装或对外发布都行；对外发布时按[许可](#许可)同时提供对应源码。
+Packaging: `scripts/package-zip.ps1` (Windows), `scripts/package-deb.sh`, `scripts/package-appimage.sh`, `packaging/PKGBUILD` (Arch). Install them on your own machine or publish them — if you publish, ship the corresponding source alongside, see [licensing](#licensing).
 
-没有预编译安装包，也不会发布到 crates.io（workspace 全部 `publish = false`）：从源码构建，或用上面这几个脚本打成 deb / PKGBUILD / zip 再装。
+There are no prebuilt installers and no crates.io publication (every workspace crate is `publish = false`): build from source, or use the scripts above to produce a deb / PKGBUILD / zip yourself.
 
-## 快速开始
+## Quick start
 
-QZSFS——建卷、挂载、体检：
+QZSFS — create, mount, check:
 
 ```bash
-qzsfs create  vault.bin --size 8G          # 默认 8 GiB；64 MiB–16 TiB，4 KiB 对齐
-qzsfs mount   vault.bin --rw               # 不写挂载点：挂到临时目录，卸载后自清
-qzsfs mount   vault.bin /mnt/vault --rw    # Linux：指定路径（不存在会替你建）
-qzsfs mount   vault.bin Q: --rw            # Windows：指定盘符（不写则自动挑一个空闲的）
-qzsfs status                               # 当前挂着的卷（含控制会话）
-qzsfs unmount /mnt/vault                   # 或 Q:；Ctrl-C 同样走这条收尾路径，别用 kill
-qzsfs fsck    vault.bin                    # 只读一致性扫描，有问题退出码 6
+qzsfs create  vault.bin --size 8G          # default 8 GiB; 64 MiB–16 TiB, 4 KiB aligned
+qzsfs mount   vault.bin --rw               # no mount point: mounts to a temp dir, cleaned up on unmount
+qzsfs mount   vault.bin /mnt/vault --rw    # Linux: explicit path (created for you if missing)
+qzsfs mount   vault.bin Q: --rw            # Windows: explicit drive letter (auto-picks a free one otherwise)
+qzsfs status                               # currently mounted volumes (including control sessions)
+qzsfs unmount /mnt/vault                   # or Q:; Ctrl-C takes the same shutdown path, so don't use kill
+qzsfs fsck    vault.bin                    # read-only consistency scan, exit code 6 on problems
 ```
 
-QZSBOX——两把钥匙，一个信封：
+QZSBOX — two keys, one envelope:
 
 ```bash
-qzsbox keygen     --out me.key                      # 生成身份（X25519 + Ed25519）
-qzsbox export-pub --key me.key                      # 把公钥交给对方
+qzsbox keygen     --out me.key                      # generate an identity (X25519 + Ed25519)
+qzsbox export-pub --key me.key                      # hand the public key to the other side
 qzsbox seal       --to peer.pub --in secret.zip --out secret.bin
 qzsbox open       --key me.key --in secret.bin --out secret.zip
-qzsbox inspect    secret.bin                        # 不解密看头：收件人指纹、大小、块数
+qzsbox inspect    secret.bin                        # inspect the header without decrypting: recipient fingerprint, size, block count
 ```
 
-口令三种给法，**不接受命令行明文**：`--passphrase-fd <n>`（读一帧 `[u32 LE len][bytes]`）、`--passphrase-file <文件>`（取首行）、环境变量 `QZSFS_PASSPHRASE` / `QZSBOX_PASSPHRASE`。完整命令面见 `qzsfs help` / `qzsbox help`；退出码 0–9 与 errno 映射见 [错误码表](docs/ERRORS.md)。
+Three ways to supply a passphrase, **never plaintext on the command line**: `--passphrase-fd <n>` (reads one frame `[u32 LE len][bytes]`), `--passphrase-file <file>` (first line), environment variables `QZSFS_PASSPHRASE` / `QZSBOX_PASSPHRASE`. The full command surface is in `qzsfs help` / `qzsbox help`; exit codes 0–9 and the errno mapping are in the [error code table](docs/ERRORS.md).
 
-## 仓库结构
+## Repository layout
 
 ```
 crates/
-  qzsfs-format/    磁盘结构、序列化、边界检查访问器、版本升级
-  qzsfs-crypto/    KDF、AEAD、SIV、HKDF、密钥槽、zeroize
-  qzsfs-device/    BlockDevice trait：文件镜像 / 内存 / 只读包装
-  qzsfs-journal/   WAL 写入、提交、重放、checkpoint
-  qzsfs-core/      路径解析、inode、目录块、extent、分配器、缓存、fsck
-  qzsfs-fuse/      Linux FUSE3 后端（cfg(unix)）
-  qzsfs-winfsp/    Windows WinFsp 后端（cfg(windows)）
-  qzsfs-control/   控制通道：AF_UNIX / 命名管道
-  qzsfs-cli/       qzsfs 命令行
-  qzsfs-mkfs/      确定性建卷（测试与 golden 专用）
-  qzsfs-gui/       egui 前端（--features gui）
-  qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
-  qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
+  qzsfs-format/    on-disk structures, serialization, bounds-checked accessors, version upgrades
+  qzsfs-crypto/    KDF, AEAD, SIV, HKDF, key slots, zeroize
+  qzsfs-device/    BlockDevice trait: file image / memory / read-only wrapper
+  qzsfs-journal/   WAL writes, commit, replay, checkpoint
+  qzsfs-core/      path resolution, inodes, directory blocks, extents, allocator, cache, fsck
+  qzsfs-fuse/      Linux FUSE3 backend (cfg(unix))
+  qzsfs-winfsp/    Windows WinFsp backend (cfg(windows))
+  qzsfs-control/   control channel: AF_UNIX / named pipe
+  qzsfs-cli/       the qzsfs command line
+  qzsfs-mkfs/      deterministic volume creation (tests and goldens only)
+  qzsfs-gui/       egui front end (--features gui)
+  qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
+  qz-cli-support/  argv plumbing (the only place that reads process arguments)
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（17 份，见下）
-scripts/           门禁、验收、打包、冒烟
+docs/              design documents (17, see below)
+scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 ```
 
-16 个 crate，按 [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md) 的边界划分：core 不认识操作系统，两个后端只做协议翻译。
+16 crates, divided along the boundaries in [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md): core knows nothing about operating systems, and the two backends only translate protocols.
 
-## 文档
+## Documentation
 
-| 文件 | 内容 |
+| File | Content |
 |---|---|
-| [项目大纲](docs/PROJECT-OUTLINE.md) | 定位、精神、家族结构、边界账 |
-| [QZSFS 方案设计](docs/QZSFS-DESIGN.md) | 磁盘格式、密钥层级、Strict Profile、里程碑与验收 |
-| [QZSBOX 方案设计](docs/QZSBOX-DESIGN.md) | 胶囊格式、加密流程、v1 不做签名的能力边界 |
-| [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
-| [QZSBOX 字节级 SPEC](docs/QZSBOX-SPEC.md) | 胶囊布局、头与槽、Meta/Body、密钥派生、解析顺序 |
-| [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、四张账、泄露面、威胁 → 落点 → 状态 |
-| [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
-| [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、篡改矩阵、欠账 |
-| [开工计划](docs/KICKOFF-PLAN.md) | 阶段顺序与理由、待决项、负向验收 |
-| [UI 技术选型评估](docs/UI-ASSESSMENT.md) | 运行形态、安全不变量 I1–I6、控制协议 |
-| [控制通道 v1](docs/CONTROL-CHANNEL-V1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
-| [双系统开发](docs/DUAL-PLATFORM.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |
-| [依赖与环境清单](docs/DEPENDENCIES.md) | 工具链、系统依赖、crate 白名单、协作规则 |
-| [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
-| [跨平台整改计划](docs/CROSS-PLATFORM-REMEDIATION.md) | F1–F13 的对等整改、负向验收、不做清单 |
-| [性能](docs/PERF.md) | 基准口径与实测数字 |
-| [用语表](docs/GLOSSARY.md) | `docs/` 使用的英文用词，以及两条行文规则 |
+| [Project outline](docs/PROJECT-OUTLINE.md) | Positioning, spirit, family structure, boundary ledger |
+| [QZSFS design](docs/QZSFS-DESIGN.md) | Disk format, key hierarchy, Strict Profile, milestones and acceptance |
+| [QZSBOX design](docs/QZSBOX-DESIGN.md) | Capsule format, encryption flow, capability boundary of v1 without signatures |
+| [QZSFS byte-level SPEC](docs/SPEC.md) | Constants, layout, superblock, key slots, block layer, inode, journal, mount order |
+| [QZSBOX byte-level SPEC](docs/QZSBOX-SPEC.md) | Capsule layout, header and slots, Meta/Body, key derivation, parse order |
+| [Threat model](docs/THREAT-MODEL.md) | Attacker model, four ledgers, what can leak, threat → enforcement point → status |
+| [Error code table](docs/ERRORS.md) | Family exit codes 0–9, errno mapping, control protocol, message rules |
+| [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, vector and golden registry, tamper matrix, outstanding debt |
+| [Kickoff plan](docs/KICKOFF-PLAN.md) | Phase order and rationale, open decisions, negative acceptance |
+| [UI technology selection](docs/UI-ASSESSMENT.md) | Runtime form, security invariants I1–I6, control protocol |
+| [Control channel v1](docs/CONTROL-CHANNEL-V1.md) | One JSON per line, session directory, state machine |
+| [Dual-platform development](docs/DUAL-PLATFORM.md) | Which side each phase happens on, how code flows, daily commands, six pitfalls |
+| [Dependencies and environment](docs/DEPENDENCIES.md) | Toolchains, system dependencies, crate allowlist, collaboration rules |
+| [WINFSP](docs/WINFSP.md) | Windows backend implementation, W1–W10 acceptance record, license structure |
+| [Cross-platform remediation plan](docs/CROSS-PLATFORM-REMEDIATION.md) | Parity work F1–F13, negative acceptance, do-not-do list |
+| [Performance](docs/PERF.md) | Benchmark methodology and measured numbers |
+| [Glossary](docs/GLOSSARY.md) | The English terms `docs/` uses, and the two writing habits it follows |
 
-社区与合规文件：`CONTRIBUTING.md`（贡献流程与门禁）、`SECURITY.md`（漏洞披露与不在范围内的威胁）、`CHANGELOG.md`（版本记录）、`THIRD-PARTY-NOTICES.md` + `LICENSES/`（第三方许可）。
-
-## 开发与验收
+## Development and acceptance
 
 ```bash
-scripts/gate.sh                                # Linux：fmt + clippy + test + deny
-pwsh scripts/gate.ps1                          # Windows：同一条命令，CI 也调它
-scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden + 10 万文件规模
+scripts/gate.sh                                # Linux: fmt + clippy + test + deny
+pwsh scripts/gate.ps1                          # Windows: the same gate; CI calls it too
+scripts/gate.sh --with-golden --with-scale     # plus the 8 GiB full-image golden and the 100k-file scale run
 ```
 
-测试分六层：单元 / golden 向量 / 真挂载语义 / 崩溃注入 / 性能 / 威胁覆盖。每层跑在哪台机器、判据是什么，见 [测试计划](docs/TEST-PLAN.md)。
+Tests come in six layers: unit / golden vectors / real-mount semantics / crash injection / performance / threat coverage. Which machine each layer runs on and what the criteria are is in the [test plan](docs/TEST-PLAN.md).
 
-还有几条不可用 `cargo test` 替代的人工验收，脚本在 `scripts/`：`mount-readonly-smoke.sh`、`mount-rw-smoke.sh`（Linux 真挂载）、`qemu-smoke.sh`（QEMU 真内核，补 `/dev/fuse`）、`crash-200.sh` / `crash-smoke.ps1`（进程强杀 200 次）、`scripts/powercut/`（QEMU 整机 `kill -9` 200 轮：`prepare.sh` + `run.py`）、`security-check.sh` / `.ps1`、`policy-check.sh`、`bench.sh`。
+A few manual acceptance runs cannot be replaced by `cargo test`; the scripts live in `scripts/`: `mount-readonly-smoke.sh`, `mount-rw-smoke.sh` (real Linux mounts), `qemu-smoke.sh` (real QEMU kernel, standing in for `/dev/fuse`), `crash-200.sh` / `crash-smoke.ps1` (200 forced process kills), `scripts/powercut/` (200 rounds of whole-VM `kill -9` in QEMU: `prepare.sh` + `run.py`), `security-check.sh` / `.ps1`, `policy-check.sh`, `bench.sh`.
 
-一条纪律：**CI 绿 ≠ 两端一致**。跨平台结论只能由两端各跑一遍再比对得出，见 [双系统开发](docs/DUAL-PLATFORM.md)。
+One rule: **green CI ≠ the two sides agree**. A cross-platform conclusion comes only from running both sides and comparing, see [dual-platform development](docs/DUAL-PLATFORM.md).
 
-## 许可
+## Licensing
 
-**GPL-3.0-or-later**：全文在 [LICENSE](LICENSE)，源码文件逐个带 SPDX 头（`GPL-3.0-or-later`）。可以自由使用、修改、再分发，商用也不受限；分发时须以同一许可提供对应源码，且不得附加额外限制。
+**GPL-3.0-or-later**: full text in [LICENSE](LICENSE), and every source file carries an SPDX header (`GPL-3.0-or-later`). Use, modify, and redistribute freely, commercially included; when you distribute, you must pass on the same license and provide the corresponding source, and you may not add further restrictions.
 
-有一处必须说清的区别：**Windows 产物作为一个整体落在 GPL-3.0（v3）**。原因不是 WinFsp 本体——那是运行时前置依赖，不随包分发，本体是 GPLv3 + FLOSS 例外；而是 `winfsp` / `winfsp-sys` 两个 Rust 绑定本身是 GPL-3.0，被静态链进 exe。所以发布 Windows 二进制时，源码归档要同时提供（同一 tag 即可）。Linux / Arch 产物不含这两个 crate，就是纯 or-later。
+One distinction has to be stated: **a Windows artifact is, as a whole, GPL-3.0 (v3)**. Not because of WinFsp itself — that is a runtime prerequisite, never bundled, licensed GPLv3 with a FLOSS exception — but because the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 and are statically linked into the exe. So a Windows release must ship the source archive of the same tag next to it. Linux and Arch artifacts contain neither crate and are plain or-later.
 
-- 第三方组件清单、GPL 义务的落点、Windows 二进制为什么是 v3：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
-- 内置字体的许可原文（Hack / Noto Emoji / Ubuntu Light / emoji-icon-font）：[LICENSES/](LICENSES/)，随二进制分发时须一并保留
-- 安全策略与漏洞披露渠道：[SECURITY.md](SECURITY.md)
+- Third-party inventory, where each GPL obligation applies, and why the Windows binary is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- License texts for the embedded fonts (Hack / Noto Emoji / Ubuntu Light / emoji-icon-font): [LICENSES/](LICENSES/) — keep them with any binary you redistribute
+- Security policy and disclosure channel: [SECURITY.md](SECURITY.md)
 
-**没有担保，也未经过第三方安全审计。** 格式与测试做得再细，"没人攻破过"也不等于"被密码学者审过"——别把丢了就回不来的数据放进去。
+**No warranty, and no third-party security audit.** A careful format and a thick test suite still do not mean "reviewed by cryptographers" — do not put data you cannot lose into it.
 
-## 参与
+## Contributing
 
-仓库在 [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile)。欢迎 issue 与 PR，也欢迎只来挑设计文档的错。开工前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：
+The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile). Issues and pull requests are welcome, including ones that only poke holes in the design docs. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
 
-- 纪律不谈判：单一 profile、语义零降级、未知即拒绝、不自行实现密码原语
-- `unsafe_code = "deny"` 与 clippy 的 `unwrap_used` / `expect_used` / `panic` 是基线，需要 `unsafe` 的改动先开 issue
-- 门禁只有一条命令：`scripts/gate.sh`（Windows 是 `pwsh scripts/gate.ps1`），CI 跑的就是它
-- 分支：`dev` 是集成线（日常开发都落这里，通常领先 `main`，不保证稳定），`main` 是稳定线（只放发版与热修）；**PR 请对 `dev` 提**
-- 新增依赖 = 一次 review，要同时改 `docs/DEPENDENCIES.md` §3、`deny.toml`、`THIRD-PARTY-NOTICES.md`
+- The rules are not negotiable: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
+- `unsafe_code = "deny"` plus clippy's `unwrap_used` / `expect_used` / `panic` are the baseline; anything needing `unsafe` starts as an issue
+- One gate command: `scripts/gate.sh` (`pwsh scripts/gate.ps1` on Windows) — the same one CI runs
+- Branches: `dev` is the integration line (daily work lands here, normally ahead of `main`, not promised stable); `main` is the stable line (releases and hotfixes only); **open PRs against `dev`**
+- A new dependency is a review: `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` change in the same commit
 
-安全问题是例外：**不要**开公开 issue，按 [SECURITY.md](SECURITY.md) 走私密渠道。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+Security is the exception: **do not** open a public issue, use the private channel in [SECURITY.md](SECURITY.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
 
-v0.1.0 的设计、实现与验收由作者完成。此后由维护者维护与决策，外部贡献走同一套门禁，不因为是外部来的而放宽或收紧。
+The v0.1.0 design, implementation, and acceptance work was done by the original author. The project is maintained by [@NormalTable5801](https://github.com/NormalTable5801), and outside contributions go through the same gate as everything else.

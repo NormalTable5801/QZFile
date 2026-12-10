@@ -102,8 +102,8 @@ bug.
 
 ## Documentation
 
-- `docs/` is English. `README.md` is Chinese, `README.EN.md` is its English twin — a user-visible change updates **both**,
-  or the PR is incomplete.
+- `docs/` and `README.md` are English. `README.zh-CN.md` is the Simplified Chinese twin; a user-visible change updates
+  **both**, or the PR is incomplete.
 - `docs/GLOSSARY.md` fixes the English for the terms the documents use. It is a style rule; a PR that changes a term
   across documents should change the glossary in the same commit.
 - Design docs are the specification: if behaviour and `docs/SPEC.md` disagree, that is a bug in one of them, and the PR
