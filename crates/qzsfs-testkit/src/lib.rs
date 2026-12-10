@@ -43,7 +43,12 @@ pub fn scratch_root() -> PathBuf {
         return PathBuf::from(dir).join("scratch");
     }
     // CARGO_MANIFEST_DIR = <workspace>/crates/qzsfs-testkit
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch")
+    //
+    // 这里带 `..`，打印出来会是 `crates/qzsfs-testkit/../../target/scratch`，
+    // 排查时看不出到底是哪块盘。能归一化就归一化（目录还没建时 canonicalize
+    // 会失败，那时保留原样，Create 之后再算）。
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch");
+    root.canonicalize().unwrap_or(root)
 }
 
 /// 一次测试的临时目录：`Drop` 时整目录删除。

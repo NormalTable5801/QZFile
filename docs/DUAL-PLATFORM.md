@@ -63,7 +63,7 @@ One repository, one `main`, no branching strategy (single developer; branches on
 | Permission bits | self-implemented, `nosuid,nodev` | same | Identical on both ends |
 | Case sensitivity | self-implemented ASCII folding, no host dependence | same | Never rely on the file system |
 | Path length | 4096 B limit, self-implemented (no `MAX_PATH`) | same | Same code |
-| Sparse | host sparse support is limited, **not promised** | ext4 supports `SEEK_HOLE` | Acceptance follows the weaker (Windows) side |
+| Sparse | created with `FSCTL_SET_SPARSE` before `SetEndOfFile`; verified by `fsutil sparse queryflag` in `gate.ps1`. Fails on exFAT / some SMB shares → creation **continues** but reports the image as not sparse | `ftruncate` leaves holes natively; verified by `allocated_bytes` in `tests/sparse.rs` | Same user-facing behaviour on both ends: never refuse to create, always report the real physical usage (`create` / `info` / `doctor`) |
 | Symlinks | store the target string, handled by WinFsp callbacks | store the target string, handled by FUSE callbacks | Never call the host's `CreateSymbolicLink` |
 | Large-image tests | disk-limited (D: 35 GB) | ext4 partition, 100k files / 1 GiB write | Linux primary, Windows spot checks |
 | Crash tests | in-process injection | qemu power cut / `dm-flakey` / `kill -9` | Linux primary |
