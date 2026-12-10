@@ -4,17 +4,17 @@
 //! 每帧的编排：先把后台状态收一遍，再按"顶栏 / 左栏 / 底栏 / 中央"画。
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Color32, Key, Layout as ELayout, RichText};
+use eframe::egui::{self, Align, Color32, Layout as ELayout, RichText};
 use egui::containers::{CentralPanel, Panel};
 
-use qzsfs_control::{Command, SessionInfo, list_sessions};
-use qzsfs_gui::control::Attach;
-use qzsfs_gui::state::{Job, same_path};
+use qzsfs_control::list_sessions;
+use qzsfs_gui::state::Job;
 
 use super::Gui;
-use super::util::{default_mountpoint, human, p_hint};
+use super::util::human;
 
 /// 启动窗口。`initial` 是可选的第一条路径（命令行参数或桌面"打开方式"）。
 pub(crate) fn run(initial: Option<String>) -> eframe::Result {

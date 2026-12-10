@@ -3,6 +3,8 @@
 
 //! 后台作业：起一条 `qzsbox` / 握手动作，回来后把结果落到状态上。
 
+use eframe::egui;
+
 use qzsfs_gui::handshake::Tools;
 use qzsfs_gui::state::{Job, JobOutcome};
 

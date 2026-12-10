@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText};
 
-use qzsfs_control::{Command, Stat};
+use qzsfs_control::Command;
 use qzsfs_gui::actions::Action;
 use qzsfs_gui::state::{MountJob, same_path};
 

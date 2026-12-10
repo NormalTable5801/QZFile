@@ -32,8 +32,10 @@ pub(crate) fn p_hint(unix: &'static str, win: &'static str) -> &'static str {
 }
 
 /// 拖进来的文件要落到哪里。
+///
+/// `pub(crate)`：`jobs.rs` 里 `accept_dropped` 要按它分派，拆分出去之后就跨模块了。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DropTarget {
+pub(crate) enum DropTarget {
     /// 卷镜像（magic 说了算）：直接当卷打开，进左栏
     Volume,
     /// `.qzsbox` / 头是 `QZSBOX01` 的 `.bin`：胶囊本体

@@ -3,19 +3,48 @@
 
 //! 卷列表与选中卷的详情。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32, Key, Layout as ELayout, RichText};
+use eframe::egui::{self, Color32, Key, RichText};
 use egui::containers::Panel;
 
 use qzsfs_control::{Command, SessionInfo};
 use qzsfs_gui::control::Attach;
-use qzsfs_gui::state::{VolumeView, same_path};
+// `spawn_*` 住在 `state`：起作业的规则在模型层，这层只负责把按钮变成意图。
+use qzsfs_gui::state::{VolumeView, same_path, spawn_fsck, spawn_passwd, spawn_unlock};
 
 use super::super::Gui;
-use super::super::util::{human, p_hint};
+use super::super::util::{default_mountpoint, human, p_hint};
 
 impl Gui {
+    /// 换选中。顺手把只属于上一个卷的界面草稿清掉。
+    ///
+    /// 挂载点和"读写"是窗口里的草稿，不是卷的属性：沿用上一个卷的 `Q:`，下一次挂载
+    /// 必然撞在已占用的盘符上；沿用"读写"更会把本来只想只读看的卷挂成可写。
+    pub(crate) fn select(&mut self, idx: Option<usize>) {
+        if self.selected == idx {
+            return;
+        }
+        self.selected = idx;
+        self.last_fsck = None;
+        self.mountpoint = default_mountpoint();
+        self.mount_rw = false;
+    }
+
+    /// 这个卷现在是不是挂着（本窗口起的会话、别处起的会话都算）。
+    pub(crate) fn mounted_here(&self, path: &Path) -> bool {
+        if self
+            .mount
+            .as_ref()
+            .is_some_and(|m| m.exit.is_none() && m.mounted() && same_path(&m.image, path))
+        {
+            return true;
+        }
+        self.sessions
+            .iter()
+            .any(|s| same_path(Path::new(&s.image), path))
+    }
+
     /// 列表与标题上的状态字：**挂着就优先说挂着**。
     ///
     /// `Volume::status_text()` 只看“本窗口有没有看过体摘要”，跟“盘符在不在”是
@@ -38,7 +67,6 @@ impl Gui {
         }
         v.status_text()
     }
-
     /// 选中卷的详情。
     pub(crate) fn detail_panel(&mut self, ui: &mut egui::Ui) {
         let Some(idx) = self.selected else {
