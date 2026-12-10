@@ -1,12 +1,19 @@
 # QZFile
 
+[![ci](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml)
+[![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![rust 1.98](https://img.shields.io/badge/rust-1.98-orange.svg?logo=rust)](rust-toolchain.toml)
+[![platform: Windows 11 | Linux](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Linux%20FUSE3-lightgrey.svg)](#platforms)
+[![version 0.1.0](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+
 **English** | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> **Not audited, not for production.** No independent security audit has been performed. Do not store data you cannot afford to lose, and do not keep it as the only copy.
 
 A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. No network, no daemon, no cloud.
 
-> Built by an obsessive-compulsive with a deep interest in computers (**genuinely**). The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
-
-The project answers one question only: **once the data leaves your control, what is left that can be exploited?**
+> Built by an obsessive-compulsive with a deep interest in computers. The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
 
 ## Contents
 
@@ -111,9 +118,9 @@ Two ordering pitfalls:
 - **Test first, build the GUI last.** `cargo test --workspace` builds the bin target without `gui` and overwrites the previous exe with a ~129 KB stub (double-clicking the stub shows "GUI not compiled" rather than exiting silently)
 - Line-ending and encoding conversion are globally disabled by `.gitattributes` (`* -text`); do not change `core.autocrlf`
 
-Packaging: `scripts/package-zip.ps1` (Windows), `scripts/package-deb.sh`, `scripts/package-appimage.sh`, `packaging/PKGBUILD` (Arch). Install them on your own machine or publish them — if you publish, ship the corresponding source alongside, see [licensing](#licensing).
+Packaging: `scripts/package-zip.ps1` (Windows), `scripts/package-deb.sh`, `scripts/package-appimage.sh`, `packaging/PKGBUILD` (Arch). Each turns a local build into a zip / deb / AppImage / Arch package; anything passed on to someone else must carry the corresponding source alongside (see [licensing](#licensing)).
 
-There are no prebuilt installers and no crates.io publication (every workspace crate is `publish = false`): build from source, or use the scripts above to produce a deb / PKGBUILD / zip yourself.
+The project publishes no binaries and no crates.io packages (every workspace crate is `publish = false`): build from source, or use the scripts above to produce a deb / PKGBUILD / zip yourself.
 
 ## Quick start
 
@@ -155,6 +162,7 @@ crates/
   qzsfs-control/   control channel: AF_UNIX / named pipe
   qzsfs-cli/       the qzsfs command line
   qzsfs-mkfs/      deterministic volume creation (tests and goldens only)
+  qzsfs-testkit/   temporary-volume fixtures for tests (dev only, not shipped)
   qzsfs-gui/       egui front end (--features gui)
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qz-cli-support/  argv plumbing (the only place that reads process arguments)
@@ -165,7 +173,7 @@ packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
 ```
 
-16 crates, divided along the boundaries in [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md): core knows nothing about operating systems, and the two backends only translate protocols.
+17 crates, divided along the boundaries in [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md): core knows nothing about operating systems, and the two backends only translate protocols.
 
 ## Documentation
 
@@ -206,9 +214,9 @@ One rule: **green CI ≠ the two sides agree**. A cross-platform conclusion come
 
 **GPL-3.0-or-later**: full text in [LICENSE](LICENSE), and every source file carries an SPDX header (`GPL-3.0-or-later`). Use, modify, and redistribute freely, commercially included; when you distribute, you must pass on the same license and provide the corresponding source, and you may not add further restrictions.
 
-One distinction has to be stated: **a Windows artifact is, as a whole, GPL-3.0 (v3)**. Not because of WinFsp itself — that is a runtime prerequisite, never bundled, licensed GPLv3 with a FLOSS exception — but because the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 and are statically linked into the exe. So a Windows release must ship the source archive of the same tag next to it. Linux and Arch artifacts contain neither crate and are plain or-later.
+One distinction has to be stated: **a Windows build is, as a whole, GPL-3.0 (v3)**. Not because of WinFsp itself — that is a runtime prerequisite, never bundled, licensed GPLv3 with a FLOSS exception — but because the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 and are statically linked into the exe. So a Windows build, once handed to someone else, must carry the source archive of the same commit alongside. Linux and Arch builds contain neither crate and are plain or-later.
 
-- Third-party inventory, where each GPL obligation applies, and why the Windows binary is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- Third-party inventory, where each GPL obligation applies, and why a Windows build is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - License texts for the embedded fonts (Hack / Noto Emoji / Ubuntu Light / emoji-icon-font): [LICENSES/](LICENSES/) — keep them with any binary you redistribute
 - Security policy and disclosure channel: [SECURITY.md](SECURITY.md)
 

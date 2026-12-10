@@ -1,12 +1,20 @@
 # QZFile
 
+[![ci](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml)
+[![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![rust 1.98](https://img.shields.io/badge/rust-1.98-orange.svg?logo=rust)](rust-toolchain.toml)
+[![platform: Windows 11 | Linux](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Linux%20FUSE3-lightgrey.svg)](#平台)
+[![version 0.1.0](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+
 [English](README.md) | **简体中文**
+
+> [!CAUTION]
+> **未经安全审计，不适用于生产环境。** 尚无独立第三方审计。不要存放无法承受丢失的数据，也不要把它作为唯一副本。
 
 本地加密存储工具集：把数据装进一个文件，用口令或密钥打开，Windows 与 Linux 各有原生实现。不联网、不驻留、不依赖任何云。
 
-> 由对计算机有浓厚兴趣的强迫症患者（**真**）开发。计算机的世界做不到绝对安全，但在通往安全的路上，就足够了。
+> 由对计算机有浓厚兴趣的强迫症患者开发。计算机的世界做不到绝对安全，但在通往安全的路上，就足够了。
 
-项目只回答一个问题：**数据离开你的控制之后，还剩下什么可以被利用？**
 
 ## 目录
 
@@ -111,9 +119,9 @@ cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
 - **先测试，最后编 GUI**。`cargo test --workspace` 会构建不带 `gui` 的 bin target，把上一步的 exe 覆盖成约 129 KB 的桩（桩双击会弹框说"没有编译 GUI"，不静默闪退）
 - 换行与编码转换由 `.gitattributes` 全局禁止（`* -text`），别改 `core.autocrlf`
 
-打包：`scripts/package-zip.ps1`（Windows）、`scripts/package-deb.sh`、`scripts/package-appimage.sh`、`packaging/PKGBUILD`（Arch）。自己装或对外发布都行；对外发布时按[许可](#许可)同时提供对应源码。
+打包：`scripts/package-zip.ps1`（Windows）、`scripts/package-deb.sh`、`scripts/package-appimage.sh`、`packaging/PKGBUILD`（Arch）。这几个脚本把本地构建打成 zip / deb / AppImage / Arch 包；转给别人时须按[许可](#许可)同时提供对应源码。
 
-没有预编译安装包，也不会发布到 crates.io（workspace 全部 `publish = false`）：从源码构建，或用上面这几个脚本打成 deb / PKGBUILD / zip 再装。
+项目不发布二进制，也不发布到 crates.io（workspace 全部 `publish = false`）：从源码构建，或用上面这几个脚本打成 deb / PKGBUILD / zip 再装。
 
 ## 快速开始
 
@@ -155,6 +163,7 @@ crates/
   qzsfs-control/   控制通道：AF_UNIX / 命名管道
   qzsfs-cli/       qzsfs 命令行
   qzsfs-mkfs/      确定性建卷（测试与 golden 专用）
+  qzsfs-testkit/   测试用的临时卷夹具（仅开发，不分发）
   qzsfs-gui/       egui 前端（--features gui）
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
@@ -165,7 +174,7 @@ packaging/         PKGBUILD
 src/               README 插图（块级结构，中英各一份）
 ```
 
-16 个 crate，按 [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md) 的边界划分：core 不认识操作系统，两个后端只做协议翻译。
+17 个 crate，按 [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md) 的边界划分：core 不认识操作系统，两个后端只做协议翻译。
 
 ## 文档
 
@@ -208,9 +217,9 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 **GPL-3.0-or-later**：全文在 [LICENSE](LICENSE)，源码文件逐个带 SPDX 头（`GPL-3.0-or-later`）。可以自由使用、修改、再分发，商用也不受限；分发时须以同一许可提供对应源码，且不得附加额外限制。
 
-有一处必须说清的区别：**Windows 产物作为一个整体落在 GPL-3.0（v3）**。原因不是 WinFsp 本体——那是运行时前置依赖，不随包分发，本体是 GPLv3 + FLOSS 例外；而是 `winfsp` / `winfsp-sys` 两个 Rust 绑定本身是 GPL-3.0，被静态链进 exe。所以发布 Windows 二进制时，源码归档要同时提供（同一 tag 即可）。Linux / Arch 产物不含这两个 crate，就是纯 or-later。
+有一处必须说清的区别：**Windows 构建产物作为一个整体落在 GPL-3.0（v3）**。原因不是 WinFsp 本体——那是运行时前置依赖，不随包分发，本体是 GPLv3 + FLOSS 例外；而是 `winfsp` / `winfsp-sys` 两个 Rust 绑定本身是 GPL-3.0，被静态链进 exe。所以把 Windows 构建产物交给别人时，同一 commit 的源码归档要一并提供。Linux / Arch 构建产物不含这两个 crate，就是纯 or-later。
 
-- 第三方组件清单、GPL 义务的落点、Windows 二进制为什么是 v3：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 第三方组件清单、GPL 义务的落点、Windows 构建产物为什么是 v3：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - 内置字体的许可原文（Hack / Noto Emoji / Ubuntu Light / emoji-icon-font）：[LICENSES/](LICENSES/)，随二进制分发时须一并保留
 - 安全策略与漏洞披露渠道：[SECURITY.md](SECURITY.md)
 

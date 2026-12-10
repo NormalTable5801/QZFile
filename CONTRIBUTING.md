@@ -1,6 +1,6 @@
 # Contributing to QZFile
 
-Thanks for looking. The process here is small: no CLA, and the short list of rules below.
+Thanks for looking. The short list of rules below.
 
 Read this file before opening a pull request. If a rule below blocks what you want to do, open an issue before
 writing code.
@@ -103,12 +103,23 @@ bug.
 ## Documentation
 
 - `docs/` and `README.md` are English. `README.zh-CN.md` is the Simplified Chinese twin; a user-visible change updates
-  **both**, or the PR is incomplete.
+  both, or the PR is incomplete.
 - `docs/GLOSSARY.md` fixes the English for the terms the documents use. It is a style rule; a PR that changes a term
   across documents should change the glossary in the same commit.
 - Design docs are the specification: if behaviour and `docs/SPEC.md` disagree, that is a bug in one of them, and the PR
   must say which one it fixed.
 - New dependencies: update `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` in the same commit.
+
+### User-visible strings
+
+- Every string a user reads from a command is English,
+  written to be pasted into a bug report. Machine-readable keys (`info`/`stat`/`fsck --porcelain`, `--progress=jsonl`,
+  the control channel) are lower-case English and never change for style reasons.
+- The GUI (`qzsfs-gui`) has two languages. Static labels, buttons, hover text, and status words live in
+  `crates/qzsfs-gui/src/i18n.rs`, keyed by their Chinese text; a new label goes in that table in the same commit, and
+  `i18n::tests::every_key_is_translated` fails when one is missing. Text produced by an action — command output, error
+  text, log lines, the equivalent CLI line — stays English in both languages, so the log can be compared with a
+  terminal. The language preference is stored in the platform config directory (`settings.json`), not with the volume.
 
 ## Reporting bugs and asking questions
 

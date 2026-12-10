@@ -36,15 +36,24 @@ This is a volunteer-maintained project with no paid on-call:
 | Stage | Target |
 |---|---|
 | Acknowledgement | within 7 days |
-| Initial assessment (in scope / not, severity) | within 30 days |
+| Initial assessment (in scope or not, severity) | within 30 days |
 | Fix or documented mitigation | best effort; security fixes take priority over features |
 
 There is no bug bounty. Credit is given in `CHANGELOG.md` unless you ask otherwise.
 
+After the fix, a GitHub security advisory and a `CHANGELOG.md` entry go out with the release that carries it. You are
+shown the advisory text before it is published, and can ask for publication to wait until you have upgraded.
+
+## Supported versions
+
+`0.1.x` is the only release line, and only the newest tag in it gets fixes. `main` is the stable line; `dev` runs ahead
+of it and carries no support. There is no backport branch: an older tag is fixed by moving to the next one, and a flaw
+in the on-disk format is a new SPEC version with fresh volumes rather than a patch applied to existing images.
+
 ## In scope
 
-- Cryptographic core: AES-256-GCM block layer, AES-256-SIV name encryption, Argon2id KDF, key slots, HKDF derivation,
-  QZSBOX X25519 + AEAD sealing.
+- Cryptographic core: AES-256-GCM block layer, AES-256-SIV name encryption, Argon2id KDF, key slots, HKDF-SHA256
+  derivation, QZSBOX X25519 + XChaCha20-Poly1305 sealing.
 - Format parsing: header, superblock, key slots, capsule header — anything that should be rejected but is accepted
   (unknown version, undefined feature bit, non-zero reserved field, `capsule_type=2`).
 - Position binding / tamper detection: AAD binding of `block_id ‖ class` and directory entries to
@@ -55,6 +64,10 @@ There is no bug bounty. Credit is given in `CHANGELOG.md` unless you ask otherwi
 - Control channel: `AF_UNIX` socket / named pipe authentication, session directory permissions, command injection between
   a mount and its clients.
 - Privilege and filesystem issues on the mount path that lead to data disclosure beyond the mount point.
+- Design flaws: anything in [docs/SPEC.md](docs/SPEC.md), [docs/QZSBOX-SPEC.md](docs/QZSBOX-SPEC.md) or the
+  [threat model](docs/THREAT-MODEL.md) that is wrong, and any guarantee the documents make that the code does not keep.
+- Dependencies: an advisory against a crate in the `deny.toml` allowlist that our code reaches. The crate's own bug is
+  fixed upstream; tell us anyway, because the fix decides what we ship.
 
 ## Out of scope by design
 
