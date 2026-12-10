@@ -25,8 +25,8 @@ The target triple has **only two valid choices**; the classic gnu one currently 
 
 | Triple | Status | Notes |
 |---|---|---|
-| `x86_64-pc-windows-gnu` | ❌ **Unusable** | What the current rustup has. `winfsp-sys`'s `build.rs` recognizes only `msvc` and `gnu + abi=llvm`, and hits `panic("unsupported triple")` on this one |
-| `x86_64-pc-windows-msvc` | ✅ **Recommended** | VS Build Tools 2022 (14.44.35207) + Win SDK 10.0.26100 are already installed; only the Rust side is missing |
+| `x86_64-pc-windows-gnu` | ❌ **Unusable** | The default of a plain rustup install on Windows. `winfsp-sys`'s `build.rs` recognizes only `msvc` and `gnu + abi=llvm`, and hits `panic("unsupported triple")` on this one |
+| `x86_64-pc-windows-msvc` | ✅ **Recommended** | Needs VS Build Tools 2022 with the Desktop C++ workload, plus a Windows SDK (any current 10.0.2xxxx works); the Rust side is one `rustup toolchain install` away |
 | `x86_64-pc-windows-gnullvm` | ⚠️ Fallback | Needs the full LLVM/llvm-mingw stack; little community validation, not the mainline |
 
 ```powershell
@@ -34,7 +34,7 @@ The target triple has **only two valid choices**; the classic gnu one currently 
 rustup toolchain install stable-x86_64-pc-windows-msvc
 rustup default stable-x86_64-pc-windows-msvc
 
-# bindgen needs libclang (currently missing here; MSYS2's clang64 is an empty shell and does not count)
+# bindgen needs libclang; MSYS2's clang64 does not count for this
 winget install LLVM.LLVM
 # set the environment variable once to the bin directory (not the dll)
 setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
@@ -58,7 +58,7 @@ rustup toolchain install nightly --component llvm-tools   # fuzzing only, not in
 |---|---|---|---|
 | Mount backend | **WinFsp 2.1 MSI** (admin, once) | `fuse3 libfuse3-dev` | `fuse3` |
 | Headers/discovery | — | `pkg-config build-essential` | `base-devel pkgconf` |
-| C toolchain | VS 2022 Build Tools (installed) | `gcc` | `base-devel` |
+| C toolchain | VS 2022 Build Tools | `gcc` | `base-devel` |
 | deb baseline packaging | — | **container: `ubuntu:22.04`** (glibc 2.35) | `podman` / `docker` |
 | AppImage packaging | — | `appimagetool` (AppImage build on PATH; without FUSE use `--appimage-extract` or `APPIMAGE_EXTRACT_AND_RUN=1`) | `appimagetool` (AUR) |
 | Crash injection (M4) | WSL2 (`wsl --install`, needs elevation + reboot) | `qemu-system-x86 libvirt-daemon-system` | `qemu-full libvirt` |
@@ -180,14 +180,14 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 
 ## 6. One-time setup checklist
 
-**Windows (this machine)**
+**Windows**
 - [ ] `rustup toolchain install stable-x86_64-pc-windows-msvc` and set it as default
 - [ ] Install LLVM and set `LIBCLANG_PATH`
 - [ ] Install WinFsp 2.1 MSI as administrator; confirm `HKLM\SOFTWARE\WOW6432Node\WinFsp\InstallDir` exists
 - [ ] Enable Developer Mode (symlink prerequisite)
 - [ ] `wsl --install` + reboot (rehearse locally on the FUSE side; optional but strongly recommended)
 
-**Linux (dual-boot partition / @Lro-Steven-aq's machine)**
+**Linux**
 - [ ] `fuse3 libfuse3-dev pkg-config build-essential`
 - [ ] `cargo-deny cargo-audit cargo-nextest`
 - [ ] `qemu-system-x86 libvirt` plus a test VM that can be `virsh destroy`ed (for M4)
