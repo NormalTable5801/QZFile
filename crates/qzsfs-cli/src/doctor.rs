@@ -36,6 +36,11 @@ impl Report {
     fn skip(&self, label: &str, why: &str) {
         println!("  – {label}  跳过：{why}");
     }
+
+    /// 不判红：卷是可用的，只是费盘。但必须被看见。
+    fn warn(&self, label: &str, detail: impl AsRef<str>) {
+        println!("  ⚠ {label}  {}", detail.as_ref());
+    }
 }
 
 /// `qzsfs doctor <镜像> [--passphrase-file 文件]`
@@ -61,6 +66,7 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
         }
     };
     headers(&mut r, &sb_a, &sb_b);
+    sparseness(&mut r, image, &sb_a, &sb_b);
 
     println!("[卷内]");
     let Some(pass) = pass else {
@@ -80,6 +86,62 @@ pub(crate) fn run(image: &Path, pass: Option<Vec<u8>>) -> Result<(), u8> {
     scan(&mut r, &mut vol);
 
     finish(r)
+}
+
+/// 宿主文件的稀疏体检：逻辑长度是标称容量，物理占用只该是元数据区那一块。
+///
+/// 不判红（SMB / exFAT / 旧版建出来的镜像都长这样，卷仍然能用），但必须报：
+/// 8 GiB 的卷占掉 8.20 GiB 磁盘，是用户该知道的事实，不是内部细节。
+fn sparseness(
+    r: &mut Report,
+    image: &Path,
+    sb_a: &[u8; BLOCK_SIZE as usize],
+    sb_b: &[u8; BLOCK_SIZE as usize],
+) {
+    let header = [sb_a, sb_b].iter().find_map(|raw| {
+        PlainHeader::parse(*raw)
+            .ok()
+            .filter(|h| h.validate().is_ok())
+    });
+    let Some(header) = header else {
+        r.skip("稀疏", "明文头不可用，推不出标称容量");
+        return;
+    };
+    let Ok(layout) = Layout::from_total_blocks(header.total_blocks()) else {
+        r.skip("稀疏", "total_blocks 推不出布局");
+        return;
+    };
+    let Ok(file) = std::fs::File::open(image) else {
+        r.skip("稀疏", "打不开镜像");
+        return;
+    };
+    match qzsfs_device::fs::allocated_bytes(&file) {
+        qzsfs_device::fs::Alloc::Known(bytes) => {
+            let nominal = layout.nominal_bytes();
+            // 元数据区实测约 1.6% 标称容量；到一半就说明洞没留住。
+            if bytes.saturating_mul(2) > nominal {
+                r.warn(
+                    "稀疏",
+                    format!(
+                        "物理占用 {} ≈ 标称容量 {}：镜像没有稀疏（SMB / exFAT / 旧版建卷），磁盘会被占满",
+                        human(bytes),
+                        human(nominal)
+                    ),
+                );
+            } else {
+                r.ok(
+                    "稀疏",
+                    format!(
+                        "物理占用 {} / 标称 {}（{:.1}%）",
+                        human(bytes),
+                        human(nominal),
+                        (bytes as f64) * 100.0 / (nominal as f64)
+                    ),
+                );
+            }
+        }
+        qzsfs_device::fs::Alloc::Unsupported => r.skip("稀疏", "本平台读不到分配量"),
+    }
 }
 
 /// 第零段：运行时加固（平台能力，不是这个卷的属性）。

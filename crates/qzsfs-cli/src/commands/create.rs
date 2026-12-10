@@ -61,11 +61,36 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
         human(layout.nominal_bytes()),
         layout.total_blocks
     );
+    // 逻辑长度是格式的一部分；物理占用才是宿主真正付出的一块。
+    // 两者在稀疏生效时差几十倍，在 SMB / exFAT / 旧版建出来的镜像上会一比一——
+    // 用户有权在自己终端里看到这个差别，而不是事后去资源管理器里发现。
+    let alloc = std::fs::File::open(&a.image).map_or(qzsfs_device::fs::Alloc::Unsupported, |f| {
+        qzsfs_device::fs::allocated_bytes(&f)
+    });
+
     println!(
-        "  镜像长度   {}（逻辑长度；稀疏，实际落盘 {} 块）",
-        human(report.image_bytes),
-        report.blocks_written
+        "  镜像长度   {}（逻辑长度 = 标称容量）",
+        human(report.image_bytes)
     );
+    match alloc {
+        qzsfs_device::fs::Alloc::Known(bytes) => println!(
+            "  物理占用   {}（{}；落盘 {} 块）",
+            human(bytes),
+            report.sparse.describe(),
+            report.blocks_written
+        ),
+        qzsfs_device::fs::Alloc::Unsupported => println!(
+            "  物理占用   读不到（{}；落盘 {} 块）",
+            report.sparse.describe(),
+            report.blocks_written
+        ),
+    }
+    if !report.sparse.is_sparse() {
+        eprintln!(
+            "注意：这个位置拿不到稀疏语义，卷可用，但会按标称容量占用磁盘（约 {}）。",
+            human(layout.nominal_bytes())
+        );
+    }
     println!("  卷标       {}", a.label);
     println!("  image_uuid {}", hex(&report.image_uuid));
     println!(
