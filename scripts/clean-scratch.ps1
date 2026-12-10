@@ -1,4 +1,4 @@
-# 清理测试残骸（QZFile 的 Windows 磁盘占用问题，见 docs/DISK-USAGE.md）
+﻿# 清理测试残骸（QZFile 的 Windows 磁盘占用问题，见 docs/DISK-USAGE.md）
 #
 # 只动 target\scratch 里 qzsfs-test-* 这一种目录，别的什么都不碰。
 #

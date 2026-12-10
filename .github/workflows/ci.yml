@@ -61,7 +61,8 @@ jobs:
         shell: pwsh
         run: |
           $scratch = 'D:\scratch'
-          New-Item -ItemType Directory -Force -LiteralPath $scratch | Out-Null
+          # New-Item 没有 -LiteralPath（只有 -Path）；写错会让这一步直接 exit 1。
+          New-Item -ItemType Directory -Force -Path $scratch | Out-Null
           "TMP=$scratch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TEMP=$scratch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "TMP/TEMP -> $scratch"

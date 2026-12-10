@@ -45,7 +45,9 @@ Set-Location (Resolve-Path -LiteralPath $Root).Path
 #   3. 跑完恢复原值并清掉旧残骸，除非 -KeepScratch。
 # ---------------------------------------------------------------------------
 $scratchRoot = Join-Path (Get-Location).Path 'target\scratch'
-New-Item -ItemType Directory -Force -LiteralPath $scratchRoot | Out-Null
+# `New-Item` 没有 `-LiteralPath`（只有 `-Path`），写成 -LiteralPath 会直接
+# "A parameter cannot be found that matches parameter name 'LiteralPath'"（exit 1）。
+New-Item -ItemType Directory -Force -Path $scratchRoot | Out-Null
 
 $origTmp = $env:TMP
 $origTemp = $env:TEMP
