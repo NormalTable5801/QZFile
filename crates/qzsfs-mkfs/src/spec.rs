@@ -96,6 +96,12 @@ pub struct ImageReport {
     /// Windows / SMB / exFAT 上把"实占 = 标称容量"这件事告诉用户的地方。
     /// 不中断建卷：卷是可用的，只是费盘。
     pub sparse: Sparse,
+    /// 稀疏**实测**是否生效（拉长之后问文件系统的已分配量）。
+    ///
+    /// 与 [`Self::sparse`] 的区别是"尝试"和"结果"：`sparse` 说平台调用有没有报错，
+    /// 这个说洞到底留住了没有。宿主是网盘 / SMB / exFAT 时前者是 `Applied`、
+    /// 后者是 `false`——用户看到的必须是后者。
+    pub effective_sparse: bool,
 }
 
 /// 根目录下的一个子目录（只支持一层，够 10 万文件用）。

@@ -68,27 +68,43 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
         qzsfs_device::fs::allocated_bytes(&f)
     });
 
+    // 逻辑长度 = 标称容量 + 固定开销（inode 表、journal、备份布局各占一块地），
+    // 不是"等于标称容量"：8 GiB 卷的差值约 53 606 块 ≈ 209 MiB，说错会让人对着
+    // 资源管理器怀疑自己建错了卷。
     println!(
-        "  镜像长度   {}（逻辑长度 = 标称容量）",
-        human(report.image_bytes)
+        "  镜像长度   {}（标称 {} + 固定开销 {}）",
+        human(report.image_bytes),
+        human(report.layout.nominal_bytes()),
+        human(
+            report
+                .image_bytes
+                .saturating_sub(report.layout.nominal_bytes())
+        )
     );
     match alloc {
         qzsfs_device::fs::Alloc::Known(bytes) => println!(
-            "  物理占用   {}（{}；落盘 {} 块）",
+            "  物理占用   {}（落盘 {} 块）",
             human(bytes),
-            report.sparse.describe(),
             report.blocks_written
         ),
-        qzsfs_device::fs::Alloc::Unsupported => println!(
-            "  物理占用   读不到（{}；落盘 {} 块）",
-            report.sparse.describe(),
-            report.blocks_written
-        ),
+        qzsfs_device::fs::Alloc::Unsupported => {
+            println!("  物理占用   读不到（本平台不报已分配量）")
+        }
     }
-    if !report.sparse.is_sparse() {
+    // 判据是实测（`effective_sparse`），不是"我们调了 mark_sparse"。
+    // 网盘 / SMB / exFAT 上 mark_sparse 会成功、空洞却留不住，
+    // 这里如果按调用结果报"已生效"，就等于把几十 GB 的坑藏起来。
+    if report.effective_sparse {
+        println!("  稀疏       ✓ 生效（{}）", report.sparse.describe());
+    } else {
         eprintln!(
-            "注意：这个位置拿不到稀疏语义，卷可用，但会按标称容量占用磁盘（约 {}）。",
-            human(layout.nominal_bytes())
+            "  稀疏       ⚠ 没生效：宿主不保留空洞，这个卷会按镜像长度（约 {}）占用磁盘。",
+            human(report.image_bytes)
+        );
+        eprintln!("             卷本身可用。想省盘就把镜像放到本地 NTFS / ext4 卷上重建；");
+        eprintln!(
+            "             宿主返回的是「{}」。",
+            report.sparse.describe()
         );
     }
     println!("  卷标       {}", a.label);

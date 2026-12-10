@@ -8,7 +8,7 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use qzsfs_crypto::{BlockAad, BlockClass, ImageKeys, seal_data, seal_meta, seal_superblock};
-use qzsfs_device::fs::{Sparse, mark_sparse};
+use qzsfs_device::fs::{Alloc, Sparse, allocated_bytes, mark_sparse};
 use qzsfs_format::header::{HeaderDraft, off};
 use qzsfs_format::{BLOCK_SIZE, Layout};
 
@@ -102,6 +102,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         image_uuid: material.image_uuid,
         blocks_written: img.written,
         sparse: img.sparse,
+        effective_sparse: img.effective_sparse,
     })
 }
 
@@ -138,6 +139,14 @@ pub(crate) struct Image {
     pub(crate) data_start: u64,
     /// 打开文件时拿到的稀疏语义；随 `ImageReport` 交回调用方。
     pub(crate) sparse: Sparse,
+    /// 稀疏**是否真的生效**（实测，不是"我们调用了"）。
+    ///
+    /// `Sparse::Applied` 只说明平台调用没报错：Linux 上根本不调用任何东西
+    /// （`ftruncate` 理应有洞），Windows 上只是置了个标志位。真正留没留住洞，
+    /// 只有问文件系统自己才知道——`hpvs_fs`、部分 SMB 共享、exFAT 都会在
+    /// `set_len` / `SetEndOfFile` 时直接分配簇，而 `mark_sparse` 一声不吭。
+    /// 这个字段是 `create` / `doctor` 警告用户的唯一依据。
+    pub(crate) effective_sparse: bool,
 }
 
 /// 建卷中途失败时的现场清理：成功才 `defuse()`，否则 `Drop` 把半成品删掉。
@@ -171,6 +180,8 @@ impl Drop for CleanupOnDrop<'_> {
 
 pub(crate) struct Finished {
     pub(crate) written: u64,
+    /// 见 [`Image::effective_sparse`]。
+    pub(crate) effective_sparse: bool,
     /// 从 `Image` 原样带过来：`finish` 之后 `Image` 就没了，
     /// 但报告里必须留下"这个文件到底稀疏没稀疏"。
     pub(crate) sparse: Sparse,
@@ -195,6 +206,7 @@ impl Image {
         self.out.get_ref().sync_all()?;
         Ok(Finished {
             written: self.written,
+            effective_sparse: self.effective_sparse,
             sparse: self.sparse,
         })
     }
@@ -214,12 +226,22 @@ pub(crate) fn open_image(path: &Path, layout: &Layout) -> Result<Image, MkfsErro
     // 这个事实必须随 `ImageReport.sparse` 交回去，由 CLI / doctor 说给用户听。
     let sparse = mark_sparse(&file);
     file.set_len(layout.image_bytes())?;
+    // 实测：拉长之后、写第一个块之前，问一次文件系统"你到底分配了多少"。
+    //
+    // 支持稀疏的宿主此时应当是 0；不支持的宿主已经是满额。1/4 是个宽松的线
+    // （实测空 8 GiB 卷在支持稀疏的 Linux 上占 0，在 hpvs_fs 上占 100%）。
+    // 读不到分配量时退回"平台调用是否成功"这个弱判据，并如实标成 Unknown 语义。
+    let effective_sparse = match allocated_bytes(&file) {
+        Alloc::Known(bytes) => bytes.saturating_mul(4) < layout.image_bytes(),
+        Alloc::Unsupported => sparse.is_sparse(),
+    };
     Ok(Image {
         out: BufWriter::new(file),
         written: 0,
         layout: *layout,
         data_start: layout.data_start,
         sparse,
+        effective_sparse,
     })
 }
 
@@ -566,6 +588,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         image_uuid: material.image_uuid,
         blocks_written: img.written,
         sparse: img.sparse,
+        effective_sparse: img.effective_sparse,
     })
 }
 
