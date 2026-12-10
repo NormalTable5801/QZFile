@@ -10,7 +10,6 @@ use egui::containers::Panel;
 
 use qzsfs_control::{Command, SessionInfo};
 use qzsfs_gui::control::Attach;
-// `spawn_*` 住在 `state`：起作业的规则在模型层，这层只负责把按钮变成意图。
 use qzsfs_gui::state::{VolumeView, same_path, spawn_fsck, spawn_passwd, spawn_unlock};
 
 use super::super::Gui;
@@ -53,8 +52,6 @@ impl Gui {
     /// 判据按规范化后的路径比：用户可能用相对路径打开，会话里记的是另一份写法。
     pub(crate) fn volume_state(&self, v: &VolumeView) -> &'static str {
         if self.mounted_here(&v.path) {
-            // 本窗口正盯着的那个才叫"已挂载"；别处的会话（包括本窗口丢掉记录的那个）
-            // 说清楚是谁在管，免得让人以为可以在本窗口卸载。
             let mine = self
                 .mount
                 .as_ref()
@@ -218,7 +215,6 @@ impl Gui {
                 self.last_fsck = None;
                 self.app.note(true, "已锁定");
             }
-            // 体检扫的是盘上的元数据：挂载中扫到的是一份边写边变的镜像。
             if ui
                 .add_enabled(idle && !mounted, egui::Button::new("体检"))
                 .on_hover_text(if mounted {
@@ -230,7 +226,6 @@ impl Gui {
             {
                 self.job = Some(spawn_fsck(idx, v.path.clone(), self.tools.clone()));
             }
-            // 改口令要两段（旧 + 新）：同一个小窗、两个框、同一个 fd 写两帧。
             if ui
                 .add_enabled(idle, egui::Button::new("改口令"))
                 .on_hover_text("先输旧口令，再输新口令")
@@ -294,7 +289,6 @@ impl Gui {
                 }
                 if let Some(i) = pick {
                     self.select(Some(i));
-                    // 成功提示属于上一个卷，换卷就没意义了；错误留着让人看完。
                     if matches!(self.app.notice, Some((true, _))) {
                         self.app.notice = None;
                     }
@@ -340,7 +334,6 @@ impl Gui {
             });
         }
         if let Some(s) = attach {
-            // 一个窗口只盯一个外部会话：换目标时说清楚，别让人以为前一个停了。
             if let Some(prev) = self
                 .attached
                 .as_ref()

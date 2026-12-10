@@ -67,14 +67,12 @@ pub const SB_HEADER_LEN: usize = 1096;
 /// 超级块加密体长度（含尾部 16 B tag）。
 pub const SB_BODY_LEN: usize = 2984;
 
-// 下面几条是布局的"硬边界"：编译期自检，任何一处手抖都在这里编不过。
 const _: () = assert!(SB_HEADER_LEN + TAG_LEN + SB_BODY_LEN == BLOCK_SIZE as usize);
 const _: () = assert!(72 + KEY_SLOTS * SLOT_LEN == SB_HEADER_LEN);
 const _: () = assert!(NONCES_PER_PAGE * NONCE_LEN as u64 <= BLOCK_SIZE);
 const _: () = assert!(TAGS_PER_PAGE * TAG_LEN as u64 == BLOCK_SIZE);
 
 // ────────────────────────────────────────────────────────────────
-// 容量字符串解析：`8G` / `512M` / `1T` / 纯数字（字节）
 // ────────────────────────────────────────────────────────────────
 
 /// 容量字符串解析失败的原因。**每一种都对应一句不同的提示**，不合并成"参数错"。

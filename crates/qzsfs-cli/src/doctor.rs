@@ -118,7 +118,6 @@ fn sparseness(
     match qzsfs_device::fs::allocated_bytes(&file) {
         qzsfs_device::fs::Alloc::Known(bytes) => {
             let nominal = layout.nominal_bytes();
-            // 元数据区实测约 1.6% 标称容量；到一半就说明洞没留住。
             if bytes.saturating_mul(2) > nominal {
                 r.warn(
                     "稀疏",
@@ -160,7 +159,6 @@ fn harden(r: &mut Report) {
         qzsfs_device::Harden::Failed(why) => r.bad("H3 禁 dump", format!("failed：{why}")),
     }
     if let Some(allowed) = qzsfs_device::harden::dumpable() {
-        // 这一句只在 Linux 上有值：Windows 的 DACL 没有可读回的布尔量。
         r.ok(
             "dumpable",
             if allowed {

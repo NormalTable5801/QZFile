@@ -51,7 +51,6 @@ fn free_drive() -> String {
 #[ignore = "需要 WinFsp 服务与空闲盘符；手动跑，见文件头"]
 fn mount_git_worktree() {
     let _guard = MOUNT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    // W5：git 在挂载卷里 init/add/commit，最容易暴露 rename、锁文件、时间戳问题。
     let image = scratch("git");
     let spec = ImageSpec::empty_64mib();
     build(&image, &spec).unwrap();
@@ -106,7 +105,6 @@ fn mount_git_worktree() {
 #[test]
 #[ignore = "1 GiB 写入约 5 分钟；手动跑，见文件头"]
 fn mount_one_gib_file() {
-    // W2 的完整版：1 GiB 顺序写 + 分块读回校验。卷要 1.5 GiB 才装得下。
     let _guard = MOUNT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let image = scratch("one-gib");
     let spec = ImageSpec {
@@ -169,7 +167,6 @@ fn mount_one_gib_file() {
 
 #[test]
 fn wrong_passphrase_never_mounts() {
-    // W10：错口令必须在开卷阶段失败，不能挂出盘符。
     let image = scratch("badpass");
     let spec = ImageSpec::empty_64mib();
     build(&image, &spec).unwrap();
@@ -192,7 +189,6 @@ fn wrong_passphrase_never_mounts() {
 #[test]
 #[ignore = "需要 WinFsp 服务与空闲盘符；手动跑，见文件头"]
 fn crash_kill_mid_write_recovers() {
-    // W9：挂载进程被强杀后，重新 open_rw 要能重放，fsck 干净。
     let _guard = MOUNT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let image = scratch("crash");
     let spec = ImageSpec::empty_64mib();
@@ -201,8 +197,6 @@ fn crash_kill_mid_write_recovers() {
     let drive = free_drive();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_qzsfs-winfsp"))
         .arg("--rw")
-        // `image` 是 `Scratch`：只 Deref 到 `Path`，没有 `AsRef<OsStr>`，
-        // 这里要的是路径本身，所以显式解一层。
         .arg(&*image)
         .arg(&drive)
         .env(
@@ -225,11 +219,9 @@ fn crash_kill_mid_write_recovers() {
     let payload = vec![0x5Au8; 2 * 1024 * 1024];
     std::fs::write(root.join("inflight.bin"), &payload).expect("写 2 MiB");
 
-    // 模拟断电：直接杀进程，缓存里的脏数据不会落盘。
     child.kill().expect("kill");
     let _ = child.wait();
 
-    // 卷必须能重新打开（自动重放）且 fsck 干净：丢数据可以，坏卷不行。
     let mut vol = Volume::open_rw(&image, &spec.passphrase).expect("重开脏卷");
     let report = vol.fsck().expect("fsck");
     assert!(report.is_clean(), "强杀后 fsck 必须干净: {report:?}");
@@ -248,7 +240,6 @@ fn mount_rw_roundtrip() {
     let host = qzsfs_winfsp::mount(&image, &spec.passphrase, drive.as_ref(), false)
         .unwrap_or_else(|e| panic!("挂载 {drive} 失败: {e}"));
 
-    // 内核视角：建目录、写文件、读回、改名、删。
     let root = PathBuf::from(format!("{drive}\\"));
     std::fs::create_dir(root.join("dir")).unwrap();
     let payload: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
@@ -267,7 +258,6 @@ fn mount_rw_roundtrip() {
     );
     assert!(listing.contains(&"dir".to_string()));
 
-    // W7：改名覆盖同名文件
     std::fs::write(root.join("c.bin"), b"old").unwrap();
     std::fs::rename(root.join("b.bin"), root.join("c.bin")).unwrap();
     assert_eq!(std::fs::read(root.join("c.bin")).unwrap(), payload);
@@ -277,7 +267,6 @@ fn mount_rw_roundtrip() {
             .any(|e| e.unwrap().file_name() == "b.bin")
     );
 
-    // W6：删掉正在被打开的文件。删除要挂起，老句柄还能读
     {
         use std::io::{Read as _, Seek as _, SeekFrom};
         let path = root.join("held.bin");
@@ -295,7 +284,6 @@ fn mount_rw_roundtrip() {
             .any(|e| e.unwrap().file_name() == "held.bin")
     );
 
-    // W2 的缩小版：32 MiB 顺序写 + 读回（64 MiB 卷装不下 64 MiB 文件；1 GiB 留给人工）
     let big: Vec<u8> = (0..32 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
     let t0 = std::time::Instant::now();
     std::fs::write(root.join("big.bin"), &big).unwrap();
@@ -310,7 +298,6 @@ fn mount_rw_roundtrip() {
     std::fs::remove_file(root.join("big.bin")).unwrap();
     std::fs::remove_dir(root.join("dir")).unwrap();
 
-    // 卸载：先停 dispatcher 再解挂。
     drop(host);
 
     let mut vol = Volume::open(&image, &spec.passphrase).unwrap();

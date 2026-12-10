@@ -33,8 +33,6 @@ fn scratch(tag: &str) -> Scratch {
 ///
 /// 这里的克制是有理由的：探针要的是 64 MiB，建卷要的是 8.20 GiB。
 /// 明知留不住洞还去建，就是把测试变成事故本身。
-// Windows 侧这个参数用不到（探针只在 unix 上做，见文件头第 3 条），
-// 用下划线前缀免掉 unused_variables —— 门禁是 `-D warnings`。
 fn host_can_try(_scratch: &Scratch) -> bool {
     #[cfg(unix)]
     if !qzsfs_testkit::keeps_holes(_scratch.dir_path()) {
@@ -71,8 +69,6 @@ fn empty_8gib_image_is_sparse_on_disk() {
     let report = build(&path, &spec).unwrap();
     assert_effective_sparse(&report);
 
-    // 元数据区是整表写下去的（8 GiB 卷约 35 040 块 ≈ 137 MiB），
-    // 所以这里不能假设"只写 8 个块"——那是旧口径。真正的判据是比例。
     assert!(
         report.blocks_written > 0 && report.blocks_written < 100_000,
         "8 GiB 空卷落盘块数异常：{}",
@@ -89,9 +85,6 @@ fn empty_8gib_image_is_sparse_on_disk() {
     let alloc = allocated_bytes(&file);
     match alloc {
         Alloc::Known(bytes) => {
-            // 实测约 137 MiB（元数据整表 ≈ 标称容量的 1.6%）。
-            // 阈值放到 256 MiB：既容得下元数据策略的调整，
-            // 又能把"退化成整个标称容量"（8.20 GiB）当场拦下。
             assert!(
                 bytes < 256 << 20,
                 "8 GiB 空卷逻辑 {logical} B，物理却分配了 {bytes} B——稀疏没生效"
@@ -124,8 +117,6 @@ fn physical_usage_is_orders_of_magnitude_below_nominal() {
     };
 
     assert_eq!(logical, report.image_bytes);
-    // 实测约 1.2 MiB（1.7%）。要求至少拉开 20 倍：足以区分"稀疏生效"
-    // 和"退化成一比一（64 MiB 全占）"两种结局。
     assert!(
         alloc.saturating_mul(20) < logical,
         "64 MiB 空卷逻辑 {logical} B，物理 {alloc} B：稀疏没有生效"

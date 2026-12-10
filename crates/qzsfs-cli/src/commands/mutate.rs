@@ -172,7 +172,6 @@ fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> 
     }
     let parent = vol.resolve(parent_path).map_err(crate::exit_of)?;
 
-    // 先占名字（`put_file` 会查重、查权限），带 0 字节数据只是个空壳。
     let ino = vol.put_file(parent, name, &[]).map_err(|e| {
         let code = e.exit_code();
         eprintln!("{e}");
@@ -191,7 +190,6 @@ fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> 
             break;
         }
         if let Err(e) = vol.write_file_at(ino, off, &buf[..n]) {
-            // 写一半失败（ENOSPC 等）：删掉半截文件，别留个"看起来正常"的残骸文件。
             let _ = vol.unlink(parent, name);
             let code = e.exit_code();
             eprintln!("{e}");
@@ -204,7 +202,6 @@ fn put(image: &Path, pass: Vec<u8>, path: &str, local: &Path) -> Result<(), u8> 
         }
     }
 
-    // 源文件在写的过程中被改短/加长：与"声明长度"对不上就别装作成功。
     if off != declared {
         let _ = vol.unlink(parent, name);
         eprintln!("源文件在写入过程中变了（声明 {declared} B，实读 {off} B）");

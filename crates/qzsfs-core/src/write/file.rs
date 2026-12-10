@@ -34,7 +34,6 @@ impl Volume {
         if self.lookup(parent, bytes)?.is_some() {
             return Err(MountError::Exists);
         }
-        // 大文件：先建空文件，再按事务容量分块写。否则一个事务装不下（journal 只有 256 帧）。
         if data.len() as u64 > self.txn_blocks() * BLOCK_SIZE && !stop_after_journal {
             return self.put_large_file(parent, name, data);
         }
@@ -47,14 +46,12 @@ impl Volume {
         let mut inode_pages: std::collections::BTreeMap<u64, Vec<u8>> =
             std::collections::BTreeMap::new();
 
-        // 1. 数据块
         let nblocks = data.len().div_ceil(BS) as u64;
         let need_leaf = nblocks > 4;
         let alloc_n = nblocks + u64::from(need_leaf);
         let run = self.alloc_run(alloc_n, &mut pending)?;
         self.stage_data_blocks(data, nblocks, &run, &mut pending)?;
 
-        // 2. 文件 inode
         let ino = self.stage_file_inode(
             data,
             nblocks,
@@ -64,10 +61,8 @@ impl Volume {
             &mut inode_pages,
         )?;
 
-        // 3. 重装父目录（含父 inode 更新）
         self.add_dir_entry(parent, generation, bytes, ino, &mut pending, inode_pages)?;
 
-        // 4. 记账 + 提交
         self.body.free_inodes -= 1;
         self.body.free_blocks -= alloc_n;
         if stop_after_journal {
@@ -91,7 +86,6 @@ impl Volume {
         while off < data.len() {
             let end = (off + step).min(data.len());
             if let Err(e) = self.write_file_chunk(ino, off as u64, &data[off..end]) {
-                // 写一半失败（比如 ENOSPC）：把半截文件删掉，别留个"看起来正常"的残骸文件。
                 let _ = self.unlink(parent, name);
                 return Err(e);
             }
@@ -160,7 +154,6 @@ impl Volume {
             symlink_inline: [0u8; 60],
         };
         if nblocks == 0 {
-            // 空文件：没有任何 extent。
         } else if need_leaf {
             let leaf_index = run[nblocks as usize];
             let mut leaf = [0u8; BS];
@@ -192,7 +185,6 @@ impl Volume {
         pending: &mut Vec<Pending>,
         inode_pages: std::collections::BTreeMap<u64, Vec<u8>>,
     ) -> Result<(), MountError> {
-        // 父 inode 刚在上面读过，这里再取一次走的是同一份缓存。
         let pnode = self.read_inode(parent)?;
         let mut inode_pages = inode_pages;
         let mut rows = self.rows_of(parent, generation)?;

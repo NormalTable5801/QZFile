@@ -230,7 +230,6 @@ impl Frame {
 }
 
 fn frame_mac(k_mac: &Key, msg: &[u8]) -> [u8; 16] {
-    // HMAC 接受任意长度密钥，这里不可能失败；真失败也只能是"密钥全空"这种不可达情况。
     let Ok(mut mac) = <Hmac<Sha256> as Mac>::new_from_slice(k_mac.as_bytes()) else {
         return [0u8; 16];
     };
@@ -273,7 +272,6 @@ pub fn committed_writes(frames: &[Frame]) -> Vec<Write> {
         if let Some(want) = expect_seq
             && f.seq != want
         {
-            // 序号断了：丢掉手里这一组，从这一帧重新起头。
             pending.clear();
             in_txn = false;
         }

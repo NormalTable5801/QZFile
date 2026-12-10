@@ -134,7 +134,6 @@ impl Tree {
         let ino = Self::qz_ino(fuse_ino)?;
         let node = self.vol.read_inode(ino)?;
         let mut attr = to_attr(Self::fuse_ino(ino), &node);
-        // 脏数据还在内存里，`stat` 也得看到它。否则内核按旧 size 截断读。
         if let Some(end) = self.cache.dirty_end(ino)
             && end > attr.size
         {
@@ -470,7 +469,6 @@ impl Filesystem for Tree {
     }
 
     fn open(&mut self, _req: &Request<'_>, _ino: u64, flags: i32, reply: ReplyOpen) {
-        // 只读卷：带写意图的 open 直接 EROFS，不要放进来再在 write 上失败。
         let write = libc::O_WRONLY | libc::O_RDWR | libc::O_APPEND | libc::O_TRUNC | libc::O_CREAT;
         if flags & write != 0 && !self.is_writable() {
             reply.error(libc::EROFS);
@@ -561,7 +559,6 @@ impl Filesystem for Tree {
         _flags: Option<u32>,
         reply: ReplyAttr,
     ) {
-        // 支持 chmod / chown / utimes / truncate；别的（flags、crtime）不静默接受。
         let result = (|| -> Result<FileAttr, MountError> {
             if let Some(mode) = mode {
                 self.chmod(ino, mode)?;

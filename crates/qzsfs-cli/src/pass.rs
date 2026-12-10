@@ -40,8 +40,6 @@ pub(crate) fn open_pass_fd(fd: i32) -> Result<Box<dyn std::io::Read>, u8> {
         eprintln!("--passphrase-fd 不能是负数：{fd}");
         return Err(1);
     }
-    // fd 0 直接用标准流：调用方塞的是管道（Unix socketpair / Windows 匿名管道），
-    // `/proc/self/fd` 对 socket 打不开，标准流这条路两边都吃得下。
     if fd == 0 {
         return Ok(Box::new(std::io::stdin()));
     }

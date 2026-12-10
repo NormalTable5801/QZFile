@@ -186,7 +186,6 @@ impl Volume {
         let (uuid, slot_index, dek) =
             unlock_superblocks(&sb_a, &sb_b, ha.as_ref(), hb.as_ref(), passphrase)?;
 
-        // 两份头的 uuid 必须一致，否则 B 的体解不开（k_meta 的派生盐不同），直接拒。
         if let Some(b) = hb.as_ref()
             && b.image_uuid() != uuid
         {
@@ -197,7 +196,6 @@ impl Volume {
         let (seq, body, header_total_blocks, sb_block) =
             pick_superblock(&sb_a, &sb_b, ha.as_ref(), hb.as_ref(), &keys)?;
 
-        // 布局算术比对：体里每个区域都必须等于 §2 的公式算出来的值。
         let layout = Layout::from_total_blocks(header_total_blocks)
             .map_err(|_| MountError::Layout("total_blocks 无法推出布局"))?;
         check_layout(&layout, &body)?;
@@ -206,7 +204,6 @@ impl Volume {
             check_clean(&body)?;
         }
 
-        // 记下胜出那一块的原始字节：写回时保留密钥槽与 uuid，只改 seq / nonce / 体。
         let sb_raw = if sb_block == 0 { sb_a } else { sb_b };
 
         Ok(Self {
@@ -253,7 +250,6 @@ impl Volume {
             return Err(MountError::Format("数据块序号越界"));
         }
         let ct = self.read_block(self.body.data_start + index)?;
-        // 页内是**索引**，不是字节偏移：nonce 12 B 一格、tag 16 B 一格。
         let (nb, no) = self.layout.nonce_slot(index);
         let mut nonce = [0u8; 12];
         self.read_at(nb * BLOCK_SIZE + no * 12, &mut nonce)?;
@@ -297,7 +293,6 @@ impl Volume {
         for logic in 0..node.data_blocks() {
             let phys = self.map_block(&node, logic)?;
             let Some(phys) = phys else {
-                // 空洞在目录里意味着"块丢了"，不是"空块"。
                 return Err(MountError::Format("目录有空洞"));
             };
             let plain = self.read_data_block(phys)?;
@@ -323,8 +318,6 @@ impl Volume {
         if !node.is_dir() {
             return Err(MountError::Format("不是目录"));
         }
-        // 目录项的 AAD 用的是**目录块头里的 dir_generation**，不是 inode.generation
-        // （后者防 ABA，与 §7.1 的 AAD 无关）。所以先开第一块拿到它，再算查找键。
         let phys = self
             .map_block(&node, 0)?
             .ok_or(MountError::Format("目录首块是空洞"))?;
@@ -391,7 +384,6 @@ impl Volume {
         if node.is_dir() {
             return Err(MountError::Format("是目录，不是文件"));
         }
-        // 短符号链接的目标内联在 inode 里，没有数据块。
         if node.is_symlink() && node.size <= 60 {
             return Ok(node.symlink_inline[..node.size as usize].to_vec());
         }
@@ -436,7 +428,6 @@ impl Volume {
         let mut out = vec![0u8; (end - offset) as usize];
         let first = offset / BLOCK_SIZE;
         let last = (end - 1) / BLOCK_SIZE;
-        // extent 只收一次：一页一次 map_block 会把整棵 extent 树重读几十遍。
         let extents = self.collect_extents(&node)?;
         for logic in first..=last {
             let Some(phys) = extents
@@ -459,9 +450,6 @@ impl Volume {
 
     /// 逻辑块 → 数据区序号；没有覆盖就是洞。
     pub fn map_block(&mut self, node: &Inode, logic: u64) -> Result<Option<u64>, MountError> {
-        // 单个逻辑块 → 物理块。`collect_extents` 保证按 `logic` 升序，
-        // 所以先按"最后一个起点 ≤ logic 的 extent"二分，再判是否覆盖：
-        // 顺序读时这是 O(log n)，而旧实现是每次 O(extent 数)。
         let extents = self.collect_extents(node)?;
         let at = extents.partition_point(|e| u64::from(e.logic) <= logic);
         if at == 0 {

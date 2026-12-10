@@ -15,8 +15,6 @@
 //! 这里只放"协议 + 会话目录"，不放任何挂载逻辑。`qzsfs-fuse` 用它，`qzsfs` CLI
 //! 用它，GUI 也用它，三边共用同一份定义，避免"各写一套 JSON"。
 
-// 平台范围只有一个答案：Windows 与 Linux。第三种目标必须在这里红，
-// 而不是"编译通过、然后走 Windows 分支的语义"（F1 / 整改计划 §2）。
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
@@ -171,8 +169,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Windows 侧还没有会话目录（命名管道版是 G2 之后的活）：`prune_stale` 那边
-    // 判"进程是否还活着"靠 POSIX 语义，这里不假装它成立。
     #[cfg(unix)]
     #[test]
     fn session_roundtrip_and_prune() {
@@ -193,7 +189,6 @@ mod tests {
         assert_eq!(find_by_mountpoint(&dir, "/mnt/x"), Some(info.clone()));
         assert_eq!(find_by_id(&dir, "4242"), Some(info.clone()));
 
-        // 死 pid 会被清掉；本进程的不会
         let mut dead = info.clone();
         dead.session = "999999-1".to_string();
         dead.pid = 999_999;
@@ -223,7 +218,6 @@ mod tests {
         };
         let line = serde_json::to_string(&ev).unwrap();
         assert!(line.starts_with(r#"{"ev":"progress""#), "{line}");
-        // 不认识的 ev 让客户端忽略，而不是解析失败
         let err = serde_json::from_str::<Event>(r#"{"ev":"cache_hit","rate":0.5}"#).unwrap_err();
         assert!(err.to_string().contains("unknown variant"), "{err}");
     }
@@ -234,15 +228,12 @@ mod tests {
         let (_keep, dir) = tmpdir("control-sock");
         let path = dir.join("s.sock");
         let listener = Listener::bind(&path).unwrap();
-        // 第二个 bind 必须报占用，而不是把第一个的 socket 删掉
         let err = match Listener::bind(&path) {
             Err(e) => e,
             Ok(_) => panic!("第二个 bind 不该成功"),
         };
         assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
 
-        // 后端：一直服务到有人发 Unmount。注意 bind 时那次"探活连接"也会进 backlog，
-        // 它会以 EOF 收场，不能因此就把监听器关掉。
         let handle = std::thread::spawn(move || {
             loop {
                 let Ok(mut conn) = listener.accept() else {
@@ -270,7 +261,6 @@ mod tests {
                             return;
                         }
                         Ok(Some(_)) => {}
-                        // 客户端不打招呼就走（fetch_stat 问完即断）是正常的
                         Ok(None) | Err(_) => break,
                     }
                 }

@@ -40,13 +40,11 @@ fn opens_and_reads_everything_mkfs_wrote() {
     assert_eq!(vol.body.total_blocks, 16_384);
     assert_eq!(vol.layout.data_start, vol.body.data_start);
     assert_eq!(vol.body.free_inodes, vol.body.inode_count - 4);
-    // free_blocks 只数数据区：数据区块数 − 已用数据块（目录 1 + 文件 1/3/1）
     assert_eq!(
         vol.body.free_blocks,
         (vol.body.total_blocks - vol.body.data_start) - 6
     );
 
-    // 根目录
     let root = vol.body.root_inode;
     let mut names: Vec<String> = vol
         .read_dir(root)
@@ -66,7 +64,6 @@ fn opens_and_reads_everything_mkfs_wrote() {
         ]
     );
 
-    // 按名解析 + 读内容
     assert_eq!(vol.resolve("/").unwrap(), root);
     assert_eq!(vol.resolve("/hello.txt").unwrap(), 1);
     let ino_hello = vol.resolve("/hello.txt").unwrap();
@@ -80,19 +77,16 @@ fn opens_and_reads_everything_mkfs_wrote() {
     let ino_long = vol.resolve(&long).unwrap();
     assert_eq!(vol.read_file(ino_long).unwrap(), vec![7u8; 4096]);
 
-    // 大小写不敏感（fold 只折 ASCII），以及路径里的 . / ..
     assert_eq!(vol.resolve("/HELLO.TXT").unwrap(), 1);
     assert_eq!(vol.resolve("/./hello.txt").unwrap(), 1);
     assert_eq!(vol.resolve("/zeros.bin/..").unwrap(), root);
 
-    // 越界与不存在
     assert!(matches!(vol.resolve("/nope"), Err(MountError::NotFound)));
     assert!(matches!(
         vol.read_inode(999_999),
         Err(MountError::Format(_))
     ));
 
-    // inode 字段
     let ino = vol.read_inode(1).unwrap();
     assert!(ino.is_file());
     assert_eq!(ino.size, "你好，QZSFS\n".len() as u64);
@@ -129,7 +123,6 @@ fn tampered_data_block_is_auth_error() {
     let data_start = vol_probe.layout.data_start;
     drop(vol_probe);
 
-    // 改第一个文件的数据块（数据区序号 1）里的一个字节
     let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     f.seek(SeekFrom::Start((data_start + 1) * 4096 + 17))
         .unwrap();
@@ -151,8 +144,6 @@ fn header_tamper_fails_over_to_b_then_refuses() {
     let spec = spec_with_files();
     build(&path, &spec).unwrap();
 
-    // 只改 A 的 total_blocks（偏移 40 在明文头里，属于 AAD）：
-    // A 的 tag 必然对不上，于是 B 顶上：seq 从 1 掉到 0，布局仍是 16384。
     let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     f.seek(SeekFrom::Start(40)).unwrap();
     f.write_all(&1u64.to_le_bytes()).unwrap();
@@ -162,7 +153,6 @@ fn header_tamper_fails_over_to_b_then_refuses() {
     assert_eq!(vol.seq, 0, "A 坏了之后必须是 B 生效");
     assert_eq!(vol.body.total_blocks, 16_384);
 
-    // 再把 B 的头也改坏：两块候选都不成立 → 拒（不是"挑一个信"）
     let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     f.seek(SeekFrom::Start(4096 + 40)).unwrap();
     f.write_all(&1u64.to_le_bytes()).unwrap();
@@ -183,7 +173,6 @@ fn both_headers_broken_is_format_error() {
     let spec = spec_with_files();
     build(&path, &spec).unwrap();
 
-    // 两块超级块的 magic 全砸掉 → 没有任何候选头
     let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     for block in [0u64, 1] {
         f.seek(SeekFrom::Start(block * 4096)).unwrap();

@@ -40,7 +40,6 @@ fn rfc7748_x25519_section_6_1() {
     let bob_pk = unhex32("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
     let shared = unhex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
 
-    // 先用公开的基点半程核一遍 dalek 自己（这一步不经过我们的封装）
     assert_eq!(
         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(alice_sk)).to_bytes(),
         alice_pk
@@ -50,7 +49,6 @@ fn rfc7748_x25519_section_6_1() {
         bob_pk
     );
 
-    // 再核我们的封装：两个方向必须得到同一个 K
     let k_ab = x25519_shared(&alice_sk, &bob_pk).unwrap();
     let k_ba = x25519_shared(&bob_sk, &alice_pk).unwrap();
     assert_eq!(k_ab.as_bytes(), &shared);
@@ -126,9 +124,6 @@ fn rfc8439_chacha20poly1305_section_2_8_2() {
     );
     let expected_tag = unhex("1ae10b594f09e26a7e902ecbd0600691");
 
-    // 明文 114 B，密文同样 114 B：前 112 B 逐字节对 RFC 的第 000..112 行，
-    // 尾部 2 B 是 `61 16`（原文该行在 096 偏移处被排版截断，所以单独列出）。
-    // 这两字节同样被 tag 覆盖，写错的话 tag 比对会立刻失败。
     assert_eq!(&out[..112], expected_ct_prefix.as_slice());
     assert_eq!(&out[112..114], &[0x61, 0x16]);
     assert_eq!(&out[114..], expected_tag.as_slice());
@@ -176,7 +171,6 @@ fn blake3_empty_input_official_vector() {
         "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     );
 
-    // 全零前缀的 AAD 前 32 B 必须等于这个摘要的字节
     let aad = chunk_aad(b"", 0, false);
     assert_eq!(&aad[..32], blake3::hash(b"").as_bytes());
 }
@@ -195,16 +189,13 @@ fn slot_wrap_roundtrip_follows_spec_section_8() {
     let ephemeral_pk =
         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(ephemeral_sk)).to_bytes();
 
-    // 发送方：ss = X25519(eph_sk, recipient_pk)
     let ss_write = x25519_shared(&ephemeral_sk, &recipient_pk).unwrap();
     let k_wrap_write = derive_wrap_key(&ss_write, &recipient_pk, &ephemeral_pk);
 
-    // 收件人：ss = X25519(recipient_sk, eph_pk)，必须算出同一把 k_wrap
     let ss_read = x25519_shared(&recipient_sk, &ephemeral_pk).unwrap();
     let k_wrap_read = derive_wrap_key(&ss_read, &recipient_pk, &ephemeral_pk);
     assert_eq!(k_wrap_write.as_bytes(), k_wrap_read.as_bytes());
 
-    // 包裹 32 B 文件密钥
     let file_key = Key::from_bytes([0x9c; 32]);
     let wrap_nonce = [0x2d; 24];
     let aad = b"header(64) || recipient_tag(8) || eph_pub(32)";
@@ -214,7 +205,6 @@ fn slot_wrap_roundtrip_follows_spec_section_8() {
     let unwrapped = open(&k_wrap_read, &wrap_nonce, aad, &wrapped).unwrap();
     assert_eq!(unwrapped, file_key.as_bytes());
 
-    // 第三者（另一把私钥）解不开：
     let stranger_ss = x25519_shared(&[0x01; 32], &ephemeral_pk).unwrap();
     let stranger_key = derive_wrap_key(&stranger_ss, &recipient_pk, &ephemeral_pk);
     assert_eq!(
@@ -222,7 +212,6 @@ fn slot_wrap_roundtrip_follows_spec_section_8() {
         qzsbox_core::BoxError::Auth
     );
 
-    // 同一把 file_key 派生的两个子密钥互不相同（域隔离的端到端确认）
     assert_ne!(
         derive_chunk_key(&file_key).as_bytes(),
         derive_meta_key(&file_key).as_bytes()

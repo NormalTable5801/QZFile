@@ -194,7 +194,6 @@ impl<'a> PlainHeader<'a> {
             return Err(SbError::NonZeroReserved);
         }
         let flags = self.feature_flags();
-        // casefold 位必须为 1（格式自描述），且不允许出现集合外的位
         if flags & FEATURE_CASEFOLD_ASCII == 0 || flags & !FEATURE_KNOWN_MASK != 0 {
             return Err(SbError::UndefinedFeature);
         }
@@ -250,7 +249,6 @@ impl HeaderDraft {
             .copy_from_slice(&self.total_blocks.to_le_bytes());
         out[off::HEADER_LEN..off::HEADER_LEN + 2]
             .copy_from_slice(&(SB_HEADER_LEN as u16).to_le_bytes());
-        // off::RESERVED 保持 0：写入端不提供改它的口子。
         out[off::SB_SEQ..off::SB_SEQ + 8].copy_from_slice(&self.sb_seq.to_le_bytes());
         out[off::SB_NONCE..off::SB_NONCE + 12].copy_from_slice(&self.sb_nonce);
         out

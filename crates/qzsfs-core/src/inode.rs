@@ -136,7 +136,6 @@ impl Inode {
         out[4..8].copy_from_slice(&self.uid.to_le_bytes());
         out[8..12].copy_from_slice(&self.gid.to_le_bytes());
         out[12..20].copy_from_slice(&self.size.to_le_bytes());
-        // 盘上 `blocks` 是 512 B 单位（§6）。
         out[20..28].copy_from_slice(&(self.blocks * (BLOCK_SIZE / 512)).to_le_bytes());
         out[28..36].copy_from_slice(&self.atime.to_le_bytes());
         out[36..44].copy_from_slice(&self.mtime.to_le_bytes());

@@ -17,8 +17,6 @@
 //!    让人知道有个目录要手动清，而不是假装干净。
 
 #![allow(clippy::expect_used, clippy::panic)]
-// 说明：本 crate 只被 `#[cfg(test)]` 与 `tests/` 使用。夹具建不出来就该炸，
-// 在这里做错误恢复只会把问题推到更远的地方。
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -42,11 +40,6 @@ pub fn scratch_root() -> PathBuf {
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
         return PathBuf::from(dir).join("scratch");
     }
-    // CARGO_MANIFEST_DIR = <workspace>/crates/qzsfs-testkit
-    //
-    // 这里带 `..`，打印出来会是 `crates/qzsfs-testkit/../../target/scratch`，
-    // 排查时看不出到底是哪块盘。能归一化就归一化（目录还没建时 canonicalize
-    // 会失败，那时保留原样，Create 之后再算）。
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch");
     root.canonicalize().unwrap_or(root)
 }
@@ -69,11 +62,9 @@ pub fn keeps_holes(dir: &Path) -> bool {
         let verdict = (|| -> std::io::Result<bool> {
             let f = std::fs::File::create(&probe)?;
             f.set_len(64 << 20)?;
-            // 64 MiB 全分配是 131 072 块；留洞时应是 0。
             Ok(f.metadata()?.blocks() * 512 < (32 << 20))
         })();
         let _ = std::fs::remove_file(&probe);
-        // 探针本身建不出来时按"可以试"处理：让真正的断言去说话。
         verdict.unwrap_or(true)
     }
     #[cfg(not(unix))]
@@ -168,7 +159,6 @@ impl Drop for Scratch {
             return;
         }
         if let Err(err) = remove_dir_with_retry(&self.dir) {
-            // 不 panic：测试可能正是因为这个在往下走，再炸一次会盖掉真实原因。
             eprintln!(
                 "临时目录删不掉：{}（{err}）——需要手动清理",
                 self.dir.display()
@@ -238,7 +228,6 @@ fn remove_dir_with_retry(dir: &Path) -> std::io::Result<()> {
         }
         match std::fs::remove_dir_all(dir) {
             Ok(()) => return Ok(()),
-            // 已经不在了就是成功。
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(err) => last = Some(err),
         }

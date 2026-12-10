@@ -17,13 +17,11 @@
 //! - `4` 写管道失败（`EPIPE` 之类）
 //! - `1` 参数错误
 
-// 平台范围：Windows / Linux。第三种目标在这里红，而不是走 Windows 分支的语义。
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
 use std::io::{Read, Write};
 
-// 用 eframe 再导出的 egui，保证和窗口框架同一版本（不额外声明 egui 依赖）。
 use eframe::egui;
 use std::process::ExitCode;
 
@@ -82,8 +80,6 @@ impl Drop for Secret {
 /// Windows 没有 `/proc/self/fd`（G2）：GUI 递过来的写端就是本进程的 **stdout**，
 /// 所以那边只认 `--fd=1`；别的编号直接报错，不猜。
 fn write_to_fd(fd: i32, pass: &[u8]) -> Result<(), String> {
-    // fd 1 直接写标准输出：调用方塞的是匿名管道（Unix `pipe(2)` / Windows `CreatePipe`），
-    // 两个平台的 std 都把标准句柄接在它上面。
     if fd == 1 {
         let stdout = std::io::stdout();
         let mut lock = stdout.lock();
@@ -131,11 +127,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut from_stdin = false;
     let mut title = "解锁".to_string();
     let mut prompt = "口令（ASCII）".to_string();
-    // 按钮与提示里的动词。挂载解锁是"解锁"，QZSBOX 的动作则各不相同
-    // （生成密钥 / 导出公钥 / 开封）同一个窗口，话要说对。
     let mut action = "解锁".to_string();
-    // 1 = 只要一段口令（解锁 / 生成密钥 / 开封）；2 = 要两段（改口令：旧 + 新）。
-    // 两段都写进同一个 fd，按"旧帧、新帧"顺序，CLI 侧就是这么读的。
     let mut frames = 1usize;
 
     let mut i = 0;
@@ -283,9 +275,7 @@ impl UnlockApp {
             self.error = Some("新口令不能为空".to_string());
             return;
         }
-        // 先写旧帧；两段时紧接着写新帧。两帧走同一个 fd，顺序就是写入顺序。
         if let Err(e) = write_to_fd(self.fd, self.secret.as_bytes()) {
-            // 对端已退出（mount / passwd 先崩）：写不进去就是写不进去，不能显示"成功"。
             self.error = Some(format!("写管道失败：{e}"));
             self.outcome = Some(Outcome::WriteFailed);
             return;
@@ -311,9 +301,6 @@ fn password_field(
     want_focus: &mut bool,
 ) -> bool {
     let id = ui.make_persistent_id(id_salt);
-    // 焦点必须用**这个控件自己的 id** 去要。上一版是在 App 的根 `ui` 上
-    // `make_persistent_id("unlock-pass")`，那算出来是另一个 id（子 ui 的 id 不同），
-    // 结果"系统焦点抢到了、egui 焦点没落到框上"，敲字全被丢掉。
     if *want_focus {
         ui.memory_mut(|m| m.request_focus(id));
         *want_focus = false;
@@ -323,7 +310,6 @@ fn password_field(
     if response.clicked() {
         ui.memory_mut(|m| m.request_focus(id));
     }
-    // egui 的"死手开关"：帧内必须登记兴趣，否则帧尾被剥夺焦点。
     ui.memory_mut(|m| m.interested_in_focus(id, ui.layer_id()));
     let focused = ui.memory(|m| m.has_focus(id));
 
@@ -407,7 +393,6 @@ fn deny_capture(frame: &eframe::Frame) {
             return;
         }
     };
-    // 这个 API 没有安全封装（windows-sys 是纯 FFI 绑定）。
     #[allow(unsafe_code)]
     let ok = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
     if ok == 0 {
@@ -417,12 +402,8 @@ fn deny_capture(frame: &eframe::Frame) {
 
 impl eframe::App for UnlockApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        // H2：只试一次，失败也不拦着用户输口令（防截屏是加固，不是正确性）。
         #[cfg(windows)]
         DENY_CAPTURE.call_once(|| deny_capture(frame));
-        // Linux 没有等价的防截屏 API（docs/THREAT-MODEL.md §6 第 4 条），
-        // 这条 `let _` 是为了在 Linux 上把"我知道它没用、也不打算假装用了"写进代码，
-        // 而不是靠 `#[allow(unused_variables)]` 把它藏起来。
         #[cfg(not(windows))]
         let _ = frame;
         if self.outcome.is_some() {
@@ -438,7 +419,6 @@ impl eframe::App for UnlockApp {
         ui.horizontal(|ui| {
             ui.label(&self.prompt);
             let enter = password_field(ui, &mut self.secret, "unlock-pass", &mut self.want_focus);
-            // 两段时第一框回车不提交：第二段还没填，提交只会写半帧就失败。
             if enter && self.frames == 1 {
                 self.submit();
             }
@@ -446,7 +426,6 @@ impl eframe::App for UnlockApp {
         if self.frames == 2 {
             ui.horizontal(|ui| {
                 ui.label("新口令");
-                // 第二个框不复用 `want_focus`：焦点留给旧口令框，新口令框点一下即可。
                 let mut no_focus = false;
                 password_field(ui, &mut self.secret2, "unlock-pass2", &mut no_focus);
             });
@@ -471,14 +450,9 @@ impl eframe::App for UnlockApp {
             }
         });
         if self.outcome.is_some() {
-            // 收尾就在这一帧发出去，并且**自己排下一帧**：egui 只在有输入时才重绘，
-            // 少这一句窗口会一直挂在屏幕上，直到别的事件把它叫醒（Xvfb 上实测 8 s）。
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             ui.ctx().request_repaint();
         }
-        // 系统键盘焦点另外抢，而且要抢几帧：首帧窗口可能还没被窗口管理器映射出来，
-        // 早发的那次 `Focus` 会被丢掉。抢不到的用户就会把口令打进主窗口的输入框里
-        // （Xvfb 上实测过一次：明文落在"镜像路径"那栏）。H4 要挡的正是这种事。
         if self.focus_tries < 20 && !ui.ctx().input(|i| i.focused) {
             self.focus_tries += 1;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -490,9 +464,6 @@ impl eframe::App for UnlockApp {
 
 fn install_cjk_font(ctx: &egui::Context) {
     use std::sync::Arc;
-    // 先 Linux 发行版常见路径，再 Windows 自带字体（G2：Windows 上不给会变方块）。
-    // 单 face 的 .ttf 排在 .ttc 前面：ttc 是字体集合，解析器只取第 0 个 face，
-    // 取错了就是"中文全变方块"或"字宽全错"，能避开就避开。
     const CANDIDATES: &[&str] = &[
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",

@@ -29,8 +29,6 @@ use qzsfs_testkit::Scratch;
 ///
 /// 目录落在 `target/scratch`，不是 `%TEMP%`。
 fn session_dir(tag: &str) -> (Scratch, std::path::PathBuf) {
-    // 这里必须用短路径形态：socket 路径受 `sun_path`（108 字节）限制，
-    // 仓库检出路径一深，`target/scratch/...` 就会报 SUN_LEN。
     let keep = Scratch::short_dir(tag);
     qzsfs_control::ensure_dir(keep.dir_path()).unwrap();
     let dir = keep.dir_path().to_path_buf();
@@ -42,7 +40,6 @@ fn attach_polls_stat_and_unmounts() {
     let (_keep, dir) = session_dir("gui-control-attach");
     let sock = dir.join("fake.sock");
 
-    // 假后端：accept 一次，回 ready，然后按命令回 stat / bye。
     let listener = Listener::bind(&sock).unwrap();
     let server = std::thread::spawn(move || {
         let mut conn = listener.accept().unwrap();
@@ -95,7 +92,6 @@ fn attach_polls_stat_and_unmounts() {
     let mut attach = Attach::connect(&info).expect("连不上假后端");
     assert_eq!(attach.session, "fake-1");
 
-    // 首帧 Ready + 一次 Ping 的 Stat，最多等 3 s（线程启动 + 200 ms 读超时）。
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut stat = None;
     while Instant::now() < deadline && stat.is_none() {
@@ -110,7 +106,6 @@ fn attach_polls_stat_and_unmounts() {
     assert!(stat.mounted);
     assert_eq!(stat.uptime_secs, 7);
 
-    // 卸载 → bye → 客户端标记关闭
     assert!(attach.send(Command::Unmount));
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && !attach.closed() {

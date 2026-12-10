@@ -27,7 +27,6 @@ impl Volume {
         let ino = self.alloc_inode(&mut pending)?;
         let block = self.alloc_run(1, &mut pending)?[0];
 
-        // 新目录自己那块：`.` 与 `..`
         let child_gen = 1u32;
         let mut rows = vec![
             self.dir_row(ino, child_gen, b".", ino)?,
@@ -96,7 +95,6 @@ impl Volume {
         self.apply_dir(parent, &pnode, generation, rows, &mut pending, &mut pages)?;
 
         if node.nlink > 1 {
-            // 还有别的目录项（硬链接）：只减 nlink，inode 与数据块都留着。
             let mut nm = node;
             nm.nlink -= 1;
             nm.ctime = self.now_ft();
@@ -213,8 +211,6 @@ impl Volume {
         let gen_a = self.dir_gen(parent, &pnode)?;
 
         if node.is_dir() {
-            // 目录块 AAD 绑的是**目录自己的 inode 号**，位置变了也不用重封；
-            // 跨父移动只需改 `..` 这一条，再更新两侧父目录的项与 nlink。
             if parent == new_parent {
                 let mut rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
                 rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);

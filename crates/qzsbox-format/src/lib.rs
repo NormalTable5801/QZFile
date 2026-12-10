@@ -69,7 +69,6 @@ pub const FILE_KEY_LEN: usize = 32;
 /// Header + Slot：解任何东西之前必须先读到的明文前缀。
 pub const PREFIX_LEN: usize = HEADER_LEN + SLOT_LEN;
 
-// 布局硬边界：任一处手抖都在这里编不过。
 const _: () = assert!(HEADER_LEN == 64);
 const _: () = assert!(SLOT_LEN == 8 + 32 + 24 + 48);
 const _: () = assert!(PREFIX_LEN == 176);

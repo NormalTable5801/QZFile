@@ -88,14 +88,11 @@ mod imp {
     use std::os::unix::fs::MetadataExt;
 
     pub(super) fn mark_sparse(_file: &File) -> Sparse {
-        // `ftruncate` 在 ext4 / xfs / btrfs 上天然留洞：长度变了，但只分配写到过的块。
-        // 不需要额外动作，也不该假装"打了一个标记"。
         Sparse::Applied
     }
 
     pub(super) fn allocated_bytes(file: &File) -> Alloc {
         match file.metadata() {
-            // st_blocks 的单位固定是 512 B，与 st_blksize 无关。
             Ok(meta) => Alloc::Known(meta.blocks().saturating_mul(512)),
             Err(_) => Alloc::Unsupported,
         }
@@ -114,8 +111,6 @@ mod imp {
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
 
-    // 文件系统明确表示"我不支持这个"的两个 errno。其余一律算 Failed：
-    // 拒绝访问、句柄无效之类是环境问题，不该被说成"平台没有这个能力"。
     const ERROR_INVALID_FUNCTION: i32 = 1;
     const ERROR_NOT_SUPPORTED: i32 = 50;
 
@@ -170,7 +165,6 @@ mod imp {
 }
 
 #[cfg(test)]
-// 与仓库其它测试文件同一条口径：断言失败就该炸，不在这里做错误恢复。
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{Alloc, Sparse, allocated_bytes, mark_sparse};
@@ -209,7 +203,6 @@ mod tests {
             return;
         }
         let sparse = mark_sparse(&file);
-        // 平台没有能力时这个用例不该假装通过：显式分叉，让 CI 上看得出是哪一档。
         match sparse {
             Sparse::Applied => {}
             other => panic!("本平台未拿到稀疏语义：{other:?}"),
@@ -237,10 +230,6 @@ mod tests {
 
         let mut writer = &file;
         writer.write_all(&[0xa5u8; 4096]).expect("写一页");
-        // 必须是 `sync_all`（FlushFileBuffers），不是 `flush`：
-        // Windows 上 `File::flush` 是空操作（本就没有用户态缓冲），数据还在文件缓存里，
-        // NTFS 也还没为本页分配簇 —— 此时 AllocationSize 仍是 0。
-        // Linux 上 `st_blocks` 在 write 返回时就已计入，所以这个差别只在 Windows 现形。
         file.sync_all().expect("落盘");
 
         if let Alloc::Known(bytes) = allocated_bytes(&file) {

@@ -33,7 +33,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     }
     let layout = Layout::from_total_blocks(spec.total_blocks).map_err(MkfsError::Layout)?;
 
-    // 先把分配算清楚（不落盘），因为 write_ops 要进超级块。
     let file_blocks: Vec<u64> = spec
         .files
         .iter()
@@ -57,8 +56,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         &spec.label,
         write_ops,
         spec.created_at,
-        // free_blocks 只数**数据区**：位图覆盖的正是 data_start..total_blocks，
-        // 元数据区与超级块是固定开销，不参与"还剩多少块可写"。
         layout.total_blocks - layout.data_start - used_data_blocks,
         layout.inode_count - inodes_used,
     )?;
@@ -68,7 +65,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     write_lease(&mut img, keys, spec, &layout)?;
     write_bitmaps(&mut img, keys, spec, &layout, inodes_used, used_data_blocks)?;
 
-    // inode 0 = 根目录，1..=n = 各文件；数据区序号 0 留给根目录。
     let mut extents: Vec<(u64, u64)> = Vec::new(); // (phys, len)
     let mut cursor = 1u64;
     for len in &file_blocks {
@@ -121,7 +117,6 @@ pub(crate) fn write_data_block(
     let (ct, tag) = seal_data(&keys.k_data, &nonce, aad, plain)?;
     let layout_data_start = img.data_start;
     img.put(layout_data_start + index, &ct)?;
-    // nonce_slot / tag_slot 给的是"页块号 + 页内**索引**"，字节偏移要乘 12 / 16。
     let (nb, no) = img.layout.nonce_slot(index);
     img.put_raw(nb * BLOCK_SIZE + no * 12, &nonce)?;
     let (tb, to) = img.layout.tag_slot(index);
@@ -172,7 +167,6 @@ impl<'a> CleanupOnDrop<'a> {
 impl Drop for CleanupOnDrop<'_> {
     fn drop(&mut self) {
         if self.armed {
-            // 删不掉也只能算了：原始错误已经在往上抛，这里再 panic 会盖掉它。
             let _ = std::fs::remove_file(self.path);
         }
     }
@@ -219,18 +213,8 @@ pub(crate) fn open_image(path: &Path, layout: &Layout) -> Result<Image, MkfsErro
         .create(true)
         .truncate(true)
         .open(path)?;
-    // 顺序是硬的：先置稀疏，再拉长。
-    //
-    // 反过来（先 set_len 再置位）在 NTFS 上不会归还已经分配的簇，等于白做。
-    // 失败不中止建卷：卷本身仍然可用，只是物理占用会等于标称容量——
-    // 这个事实必须随 `ImageReport.sparse` 交回去，由 CLI / doctor 说给用户听。
     let sparse = mark_sparse(&file);
     file.set_len(layout.image_bytes())?;
-    // 实测：拉长之后、写第一个块之前，问一次文件系统"你到底分配了多少"。
-    //
-    // 支持稀疏的宿主此时应当是 0；不支持的宿主已经是满额。1/4 是个宽松的线
-    // （实测空 8 GiB 卷在支持稀疏的 Linux 上占 0，在 hpvs_fs 上占 100%）。
-    // 读不到分配量时退回"平台调用是否成功"这个弱判据，并如实标成 Unknown 语义。
     let effective_sparse = match allocated_bytes(&file) {
         Alloc::Known(bytes) => bytes.saturating_mul(4) < layout.image_bytes(),
         Alloc::Unsupported => sparse.is_sparse(),
@@ -593,7 +577,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
 }
 
 #[cfg(test)]
-// 与仓库其它测试同一条口径：断言失败就该炸。
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::CleanupOnDrop;

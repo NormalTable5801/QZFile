@@ -42,8 +42,6 @@ pub fn seal_name(k_name: &Key, aad: &[u8], name: &[u8]) -> Result<Vec<u8>, QsErr
     }
     let mut padded = vec![0u8; SIV_MIN_PLAINTEXT];
     padded[..name.len()].copy_from_slice(name);
-    // 不裁剪：短名固定输出 32 B（tag 16 + 密文 16），与 §7.1 的
-    // `16·⌈(name_len+16)/16⌉` 在 n < 16 时给出的 32 B 完全一致。
     siv.encrypt([aad], &padded).map_err(|_| QsError::Format)
 }
 
@@ -67,7 +65,6 @@ pub fn open_name(
     if sealed.len() < SIV_TAG_LEN + SIV_MIN_PLAINTEXT {
         return Err(QsError::Format);
     }
-    // 短名：密文补回 16 B 再解，解出来按 name_len 截断。
     let plain = siv
         .decrypt([aad], &sealed[..SIV_TAG_LEN + SIV_MIN_PLAINTEXT])
         .map_err(|_| QsError::Auth)?;

@@ -230,7 +230,6 @@ impl<'a> Scan<'a> {
                         self.report
                             .push("node-not-in-bitmap", format!("extent 节点块 {n} 未置位"));
                     }
-                    // owners 的键是**绝对块号**（与 extent 循环一致），节点拿到的是数据区序号。
                     let abs = self.vol.body.data_start + n;
                     if let Some(prev) = self.owners.insert(abs, ino) {
                         self.report.push(
@@ -249,13 +248,9 @@ impl<'a> Scan<'a> {
 
     /// extent 表与它认领的块：覆盖范围、`size` 与块数、越界、重复归属。
     fn check_extents(&mut self, ino: u64, node: &Inode) {
-        // 短符号链接把目标内联在 inode 里，一个数据块都不占；`data_blocks()`
-        // 是按 `size` 取整算的（5 B → 1 块），不能拿它当 extent 应有长度。
         let inline_only =
             node.is_symlink() && node.inline_extents.is_empty() && node.extent_root == 0;
         let blocks = if inline_only { 0 } else { node.data_blocks() };
-        // 普通文件的 `size` 必须落在它占的最后一块里：`size` 与 `blocks` 一旦各说各话，
-        // 读端会读到不该读的尾巴、写端会算错扩缩块数。
         if node.is_file() {
             let lo = blocks.saturating_sub(1) * qzsfs_format::BLOCK_SIZE;
             let hi = blocks * qzsfs_format::BLOCK_SIZE;
@@ -289,7 +284,6 @@ impl<'a> Scan<'a> {
         let data_start = self.vol.body.data_start;
         for ext in &extents {
             for i in 0..ext.len {
-                // extent 里的 phys 是**数据区序号**（0 = 第一个数据块），不是绝对块号
                 let idx = u64::from(ext.phys) + u64::from(i);
                 let phys = data_start + idx;
                 self.report.data_blocks_owned += 1;
@@ -343,8 +337,6 @@ impl<'a> Scan<'a> {
                         format!("目录 {d} 的 {name:?} 指向不存在的 inode {}", e.inode),
                     );
                 }
-                // 同一目录里两个同名条目：查找会命中第一个，另一个永远读不到，
-                // 也就永远删不掉。名字按字节比（大小写敏感）。
                 if !seen.insert(e.name.clone()) {
                     self.report
                         .push("dir-duplicate-name", format!("目录 {d} 里有两个 {name:?}"));
@@ -359,7 +351,6 @@ impl<'a> Scan<'a> {
                     }
                     ".." => {
                         self.dotdots.insert(d, e.inode);
-                        // `..` 必须还指向一个目录；指到文件/不存在的 inode 都算坏
                         if !self.inodes.get(&e.inode).is_some_and(Inode::is_dir) {
                             self.report.push(
                                 "dotdot-wrong",
@@ -371,7 +362,6 @@ impl<'a> Scan<'a> {
                         *self.refs.entry(e.inode).or_default() += 1;
                         if self.inodes.get(&e.inode).is_some_and(Inode::is_dir) {
                             *self.subdirs.entry(d).or_default() += 1;
-                            // 一个目录只能有一个父：第二次被别的目录认领就是目录硬链接
                             if let Some(prev) = self.parents.insert(e.inode, d)
                                 && prev != d
                             {
@@ -588,19 +578,13 @@ mod tests {
 
     #[test]
     fn parent_link_rules() {
-        // 正常：父目录 7 里有 9，9 的 `..` 是 7
         assert_eq!(parent_link_issue(9, Some(7), Some(7), 0), None);
-        // 根目录：没有 `..` 可以接受，指自己也可以
         assert_eq!(parent_link_issue(0, None, None, 0), None);
         assert_eq!(parent_link_issue(0, Some(0), None, 0), None);
-        // 根目录 `..` 指别人 → 坏
         assert!(parent_link_issue(0, Some(3), None, 0).is_some());
-        // 非根缺 `..` → 坏
         assert!(parent_link_issue(9, None, Some(7), 0).is_some());
-        // `..` 指错父 → 坏（rename 只改了父目录两边、没改被移目录的 `..` 就是这种）
         let why = parent_link_issue(9, Some(3), Some(7), 0).unwrap();
         assert!(why.contains("真正含它的是 7"), "{why}");
-        // 孤儿目录：没有任何父目录认领
         assert!(parent_link_issue(9, Some(9), None, 0).is_some());
     }
 
@@ -613,26 +597,20 @@ mod tests {
 
     #[test]
     fn extent_coverage_catches_hole_overlap_and_overrun() {
-        // 洞：覆盖 0..4 之后从 5 开始
         let hole = vec![e(0, 4), e(5, 1)];
         assert!(coverage_issue(9, &hole, 6).unwrap().contains("有洞"));
-        // 重叠：第二条从 3 开始
         let overlap = vec![e(0, 4), e(3, 2)];
         assert!(coverage_issue(9, &overlap, 5).unwrap().contains("重叠"));
-        // 越过文件尾
         let over = vec![e(0, 6)];
         assert!(coverage_issue(9, &over, 5).unwrap().contains("越过文件尾"));
-        // 覆盖不足
         let short = vec![e(0, 2)];
         assert!(
             coverage_issue(9, &short, 5)
                 .unwrap()
                 .contains("只覆盖到 2 块")
         );
-        // 长度为 0
         let zero = vec![e(0, 2), e(2, 0), e(2, 3)];
         assert!(coverage_issue(9, &zero, 5).unwrap().contains("长度为 0"));
-        // 空文件却挂着 extent（inline 与叶节点同时非空的典型症状）
         assert!(coverage_issue(9, &[e(0, 1)], 0).is_some());
     }
 }

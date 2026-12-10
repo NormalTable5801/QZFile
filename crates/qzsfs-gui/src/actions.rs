@@ -85,8 +85,6 @@ fn quote_str(s: &str) -> String {
     if s.chars()
         .any(|c| c.is_whitespace() || c == '"' || c == '\'')
     {
-        // 单引号是 POSIX 里唯一不用再关心 `$` / 反引号 / 反斜杠的写法；
-        // 字符串里的单引号按 `'\''` 收尾再开。
         format!("'{}'", s.replace('\'', "'\\''"))
     } else {
         s.to_string()

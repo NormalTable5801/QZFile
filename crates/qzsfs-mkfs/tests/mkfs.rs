@@ -22,7 +22,6 @@ fn scratch(tag: &str) -> Scratch {
 }
 
 fn derive_dek(spec: &ImageSpec) -> Key {
-    // 与 lib 里的 derive 同构：BLAKE3("qzsfs:mkfs:v1:" ‖ label ‖ seed)
     let mut h = blake3::Hasher::new();
     h.update(b"qzsfs:mkfs:v1:");
     h.update(b"dek");
@@ -48,11 +47,9 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(report.image_bytes, std::fs::metadata(&path).unwrap().len());
     assert_eq!(report.image_bytes, report.layout.image_bytes());
     assert_eq!(report.layout.total_blocks, 16_384);
-    // 1 租约 + 1 inode 位图 + 1 块位图 + 274 张 inode 表页（**整表都封**）+ 1 数据 + 1 备份 + 2 超级块
     assert_eq!(report.blocks_written, 281);
     assert_eq!(report.write_ops, 8);
 
-    // 明文头：不用口令也能读
     let sb_a = read_block(&path, report.layout.sb_a);
     let hdr = PlainHeader::parse(&sb_a).unwrap();
     hdr.validate().unwrap();
@@ -60,7 +57,6 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(hdr.image_uuid(), report.image_uuid);
     assert_eq!(hdr.sb_seq(), 1);
 
-    // 用口令解槽，再解体
     let dek = open_slot(&hdr.slot(0).unwrap().try_into().unwrap(), &spec.passphrase).unwrap();
     assert_eq!(dek.as_bytes(), derive_dek(&spec).as_bytes());
     let keys = ImageKeys::derive(&dek, &hdr.image_uuid());
@@ -77,26 +73,22 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(rd(8), l.inode_bitmap_start);
     assert_eq!(rd(112), l.data_start);
     assert_eq!(rd(120), l.total_blocks);
-    // free_blocks 只数数据区：数据区块数 − 1（根目录）
     assert_eq!(rd(128), l.total_blocks - l.data_start - 1);
     assert_eq!(rd(136), l.inode_count - 1);
     assert_eq!(rd(144), 0); // root inode
     assert_eq!(rd(184), 8); // write_ops
     assert_eq!(&body[216..216 + 16], b"qzsfs-empty-8gib");
 
-    // B 也是合法候选，只是 seq 更小
     let sb_b = read_block(&path, report.layout.sb_b);
     let hdr_b = PlainHeader::parse(&sb_b).unwrap();
     assert_eq!(hdr_b.sb_seq(), 0);
     let (_, seq_b) = open_superblock(&keys.k_meta, &sb_b).unwrap();
     assert_eq!(seq_b, 0);
 
-    // 根目录：两条名字解得回来（顺序按密文 key，不比大小）
     let mut names = read_root_names(&path, &spec).unwrap();
     names.sort();
     assert_eq!(names, vec![b".".to_vec(), b"..".to_vec()]);
 
-    // 两张位图都只置了第 0 位（块内封装，必须解密后才看得到明文）
     let ibm = read_block(&path, l.inode_bitmap_start);
     let ibm_plain = qzsfs_crypto::open_meta(
         &keys.k_meta,
@@ -135,7 +127,6 @@ fn same_seed_same_bytes() {
     build(&p2, &spec).unwrap();
     assert_eq!(image_hash(&p1).unwrap(), image_hash(&p2).unwrap());
 
-    // 换 label 就换字节（label 进体、也进 golden 语义）
     let mut other = spec.clone();
     other.label = "另一个卷".to_string();
     let p3 = scratch("det3");
@@ -159,22 +150,18 @@ fn tampering_any_superblock_byte_is_detected() {
     let dek = open_slot(&hdr.slot(0).unwrap().try_into().unwrap(), &spec.passphrase).unwrap();
     let keys = ImageKeys::derive(&dek, &hdr.image_uuid());
 
-    // 改体里的一个字节（total_blocks 之外，避免先撞结构校验）
     let mut bad = sb_a;
     bad[SB_HEADER_LEN + 16 + 100] ^= 1;
     assert!(open_superblock(&keys.k_meta, &bad).is_err());
 
-    // 改明文头的 total_blocks：AAD 变了，tag 必须对不上
     let mut bad2 = sb_a;
     bad2[off::TOTAL_BLOCKS] ^= 1;
     assert!(open_superblock(&keys.k_meta, &bad2).is_err());
 
-    // 只改尾部那份 tag 的副本：两处不一致 → 结构错
     let mut bad3 = sb_a;
     bad3[4095] ^= 1;
     assert!(open_superblock(&keys.k_meta, &bad3).is_err());
 
-    // 落盘一份被改过的超级块，确认读端同样拒绝
     let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     f.seek(SeekFrom::Start(report.layout.sb_a * BLOCK_SIZE))
         .unwrap();
@@ -257,7 +244,6 @@ fn create_image_differs_from_golden_only_in_three_inputs() {
     let ra = create_image(&a, &opts).unwrap();
     let rb = create_image(&b, &opts).unwrap();
 
-    // 1. 种子来自熵源：两次建卷的 uuid 与字节都必须不同
     assert_ne!(ra.image_uuid, rb.image_uuid, "两次建卷的 uuid 必须不同");
     assert_ne!(
         image_hash(&a).unwrap(),
@@ -265,17 +251,14 @@ fn create_image_differs_from_golden_only_in_three_inputs() {
         "两次建卷的字节必须不同"
     );
 
-    // 结构与 golden 路径一致：头能过、槽能解、错口令解不开
     let head = read_block(&a, 0);
     let header = PlainHeader::parse(&head).unwrap();
     header.validate().unwrap();
     let slot: &[u8; qzsfs_crypto::SLOT_LEN] = header.slot(0).unwrap().try_into().unwrap();
-    // 2. 槽参数是 v1（256 MiB / 3 / 4），不是测试小参数
     assert_eq!(slot_params(slot).unwrap(), SlotParams::V1);
     let dek = open_slot(slot, b"pw").unwrap();
     assert!(open_slot(slot, b"wrong").is_err());
 
-    // 3. created_at 写当下（golden 是 0），其余字段来自同一份算术
     let keys = ImageKeys::derive(&dek, &header.image_uuid());
     let (body, seq) = open_superblock(&keys.k_meta, &head).unwrap();
     let body = SuperblockBody::parse(&body).unwrap();

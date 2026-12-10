@@ -49,9 +49,6 @@ impl Conn {
     }
 
     fn read_line(&mut self) -> io::Result<Option<String>> {
-        // 一行最多 64 KiB：协议里最长的一条是 `error.msg`，正常不到 1 KiB。
-        // 不设上限的话，一个坏掉（或被换掉）的对端发一条无换行的长串就能把
-        // 后端的内存吃掉；本机 socket 0600 也不该赌"对端一定讲道理"。
         const MAX_LINE: u64 = 64 * 1024;
         let mut line = String::new();
         let n = (&mut self.reader).take(MAX_LINE).read_line(&mut line)?;
@@ -200,15 +197,6 @@ pub fn fetch_stat(info: &SessionInfo, timeout: std::time::Duration) -> io::Resul
 }
 
 // ── 非 Unix：命名管道（G2b） ──────────────────────────────────────────
-//
-// 同一套 JSONL 协议，载体换成 Windows 命名管道 `\\.\pipe\qzsfs-<会话 id>`。
-// 会话文件里的 `socket` 字段在 Windows 上存的就是这个管道名，所以上层
-// （CLI / GUI / 后端）不需要知道平台差异，它只把 `SessionInfo::socket` 传进来。
-//
-// 这一段与 Unix 那一段是**刻意的两份实现**，不是能合并却没合并：Unix 那条路
-// 已被 `security-check.sh` 钉住（目录 0700 / socket 0600 / `sudo -u nobody` 连不上），
-// 动它要重跑一整套验收；Windows 这边换载体必然换语义（没有文件、没有 chmod、
-// accept 不能 select），硬套一层抽象只会把两边的差异藏进 if。
 
 #[cfg(windows)]
 use interprocess::TryClone;
@@ -278,7 +266,6 @@ impl Conn {
     }
 
     fn read_line(&mut self) -> io::Result<Option<String>> {
-        // 与 Unix 同一条上限：一行最多 64 KiB，坏掉的对端不能把内存吃掉。
         const MAX_LINE: u64 = 64 * 1024;
         let mut line = String::new();
         let n = (&mut self.reader).take(MAX_LINE).read_line(&mut line)?;

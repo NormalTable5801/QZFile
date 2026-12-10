@@ -58,7 +58,6 @@ impl CapsuleLayout {
             return Err(LayoutError::MetaTooLong);
         }
         let chunk = u64::from(CHUNK_SIZE);
-        // 空文件也要有一条 0 长度记录：认证不能因为"没内容"而缺席
         let n_chunks = plaintext_len.div_ceil(chunk).max(1);
 
         let meta_off = PREFIX_LEN as u64;
@@ -121,7 +120,6 @@ impl CapsuleLayout {
         if i >= self.n_chunks {
             return None;
         }
-        // 前 i 块都是满块（末块才可能短），因此偏移是线性的
         Some(self.body_off + i * (u64::from(CHUNK_SIZE) + TAG_LEN as u64))
     }
 

@@ -58,10 +58,8 @@ fn allocator_appends_contiguously() {
     let pb = vol.phys_of(&nb).unwrap();
     assert_eq!(pa.len(), 16);
     assert_eq!(pb.len(), 16);
-    // 每个文件自己连续，且第二个文件紧接在第一个后面
     assert!(pa.windows(2).all(|w| w[1] == w[0] + 1), "a 不连续：{pa:?}");
     assert!(pb.windows(2).all(|w| w[1] == w[0] + 1), "b 不连续：{pb:?}");
-    // 中间可能夹一个 extent 叶节点，但整体必须紧邻，不能回到卷头去重扫
     assert!(pb[0] > pa[15], "b 跑到了 a 前面：{pa:?} {pb:?}");
     assert!(pb[0] - pa[15] <= 4, "a 和 b 之间隔了太多块");
     assert!(vol.fsck().unwrap().issues.is_empty());
@@ -77,7 +75,6 @@ fn freed_hole_is_reused_first() {
     let na = vol.read_inode(a).unwrap();
     let pa = vol.phys_of(&na).unwrap();
     vol.unlink(0, "a.bin").unwrap();
-    // 新文件应落回刚腾出来的那段，而不是卷尾
     let c = vol.put_file(0, "c.bin", &vec![3u8; 8 * BS]).unwrap();
     let nc = vol.read_inode(c).unwrap();
     let pc = vol.phys_of(&nc).unwrap();
@@ -90,7 +87,6 @@ fn freed_hole_is_reused_first() {
 #[test]
 fn put_multi_block_file_uses_extent_leaf() {
     let (path, spec) = fixture("big");
-    // 5 块 = 20480 B，超过 4 条 inline extent，必须走 extent 叶节点
     let data: Vec<u8> = (0..20_480u32).map(|i| (i % 251) as u8).collect();
     {
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
@@ -123,9 +119,7 @@ fn ranged_read_matches_whole_file_and_fills_holes() {
         let end = (off as usize + len).min(data.len());
         assert_eq!(got, whole[off as usize..end], "偏移 {off} 长度 {len}");
     }
-    // 越过文件尾 → 空
     assert!(vol.read_file_range(ino, 20_000, 100).unwrap().is_empty());
-    // 中间挖洞：写远端再读中间，洞必须是零
     vol.write_file_at(ino, 3 * 4096, &[9u8; 4096]).unwrap();
     vol.truncate(ino, 4096).unwrap();
     let mid = vol.read_file_range(ino, 0, 8 * 4096).unwrap();
@@ -157,9 +151,7 @@ fn crash_at_commit_point_is_replayed_by_rw_open() {
         vol.crash_at = Some(1); // commit 已落盘，home 一个字都没写
         vol.put_file(0, "x.bin", &data).unwrap();
     }
-    // 只读开卷必须拒开脏卷（重放要写盘）
     assert!(Volume::open(&path, &spec.passphrase).is_err());
-    // 读写开卷自动重放，文件必须完整出现
     let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
     assert_eq!(vol.read_file(1).unwrap(), data);
     assert!(vol.fsck().unwrap().issues.is_empty());
@@ -175,7 +167,6 @@ fn crash_after_journal_is_recovered() {
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
         vol.put_file_inner(0, "c.txt", &data, true).unwrap();
     }
-    // 脏卷：只读打开必须被拒；读写打开自动重放
     assert!(matches!(
         Volume::open(&path, &spec.passphrase),
         Err(MountError::Layout(_))
@@ -185,7 +176,6 @@ fn crash_after_journal_is_recovered() {
         assert_eq!(vol.resolve("/c.txt").unwrap(), 1);
         assert_eq!(vol.body.journal_head, vol.body.journal_tail);
     }
-    // 恢复后内容在
     {
         let mut vol = Volume::recover(&path, &spec.passphrase).unwrap();
         assert_eq!(vol.resolve("/c.txt").unwrap(), 1);
@@ -194,7 +184,6 @@ fn crash_after_journal_is_recovered() {
         assert_eq!(vol.body.state & STATE_NEEDS_RECOVERY, 0);
         assert!(vol.fsck().unwrap().issues.is_empty());
     }
-    // 再开一次，说明恢复是幂等的：建卷 1 个 inode（根），put 之后再恢复，仍只用 2 个
     let vol = Volume::open(&path, &spec.passphrase).unwrap();
     assert_eq!(vol.body.free_inodes, vol.body.inode_count - 2);
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
@@ -259,7 +248,6 @@ fn big_directory_uses_extent_leaf_and_shrinks_back() {
         );
     }
     {
-        // 全删掉：目录应缩回 inline（extent 叶节点要还回去，否则 fsck 记泄漏）
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
         let dir = vol.resolve("/many").unwrap();
         for name in &names {
@@ -284,10 +272,8 @@ fn rename_directory_across_parents_rewrites_aad() {
         let x = vol.mkdir(0, "x").unwrap();
         let f_ino = vol.put_file(a, "f.txt", b"inside a").unwrap();
         moved = a;
-        // 同目录改名
         vol.rename(0, "a", 0, "b").unwrap();
         assert_eq!(vol.resolve("/b/f.txt").unwrap(), f_ino);
-        // 跨目录移动：目录块 AAD 绑的是它自己的 inode，所以只有 `..` 要改
         vol.rename(0, "b", x, "moved").unwrap();
         assert!(matches!(vol.resolve("/b"), Err(MountError::NotFound)));
         let f = vol.resolve("/x/moved/f.txt").unwrap();
@@ -306,7 +292,6 @@ fn rename_directory_across_parents_rewrites_aad() {
         .find(|e| e.name == b"..")
         .unwrap();
     assert_eq!(dotdot.inode, vol.resolve("/x").unwrap(), ".. 要指向新父");
-    // 根目录原本 nlink=2，mk a / mk x 各 +1，搬走 a 之后剩 3
     assert_eq!(vol.read_inode(0).unwrap().nlink, 3, "旧父的 nlink 要减回去");
     let report = vol.fsck().unwrap();
     assert!(
@@ -446,7 +431,6 @@ fn write_at_only_touches_the_blocks_it_covers() {
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
         ino = vol.put_file(0, "p.bin", &data).unwrap();
         let free_before = vol.body.free_blocks;
-        // 不跨块的块内改写：一个块都不该新分配
         let at = 5 * 4096 + 100;
         vol.write_file_at(ino, at, b"XY").unwrap();
         assert_eq!(vol.body.free_blocks, free_before, "原地改写不该分配新块");
@@ -459,12 +443,10 @@ fn write_at_only_touches_the_blocks_it_covers() {
             &data[at as usize + 2..],
             "除目标字节外一个字节都不能变"
         );
-        // 跨块改写
         let at2 = 7 * 4096 - 3;
         vol.write_file_at(ino, at2, b"abcdef").unwrap();
         let got = vol.read_file(ino).unwrap();
         assert_eq!(&got[at2 as usize..at2 as usize + 6], b"abcdef");
-        // 跳过一段再写：洞按 0 读，大小到新尾
         let at3 = 20 * 4096 + 7;
         vol.write_file_at(ino, at3, b"tail").unwrap();
         let got = vol.read_file(ino).unwrap();
@@ -485,20 +467,17 @@ fn write_at_only_touches_the_blocks_it_covers() {
 #[test]
 fn truncate_and_write_at_survive_extent_tree_files() {
     let (path, spec) = fixture("bigtrunc");
-    // 20 块 = 81920 B，先走 extent 叶节点
     let data: Vec<u8> = (0..20 * 4096u32).map(|i| (i % 253) as u8).collect();
     let ino;
     {
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
         ino = vol.put_file(0, "big.bin", &data).unwrap();
         assert_ne!(vol.read_inode(ino).unwrap().extent_root, 0);
-        // 缩到 3 块：叶节点要还回去，回到 inline
         vol.truncate(ino, 3 * 4096).unwrap();
         let node = vol.read_inode(ino).unwrap();
         assert_eq!(node.data_blocks(), 3);
         assert_eq!(node.extent_root, 0, "缩回 4 块以内必须清掉叶节点");
         assert_eq!(vol.read_file(ino).unwrap(), data[..3 * 4096]);
-        // 再扩到 9 块：重新建叶节点，新块是 0
         vol.truncate(ino, 9 * 4096).unwrap();
         let node = vol.read_inode(ino).unwrap();
         assert_eq!(node.data_blocks(), 9);
@@ -506,13 +485,10 @@ fn truncate_and_write_at_survive_extent_tree_files() {
         let got = vol.read_file(ino).unwrap();
         assert_eq!(&got[..3 * 4096], &data[..3 * 4096]);
         assert!(got[3 * 4096..].iter().all(|b| *b == 0), "扩出来的必须是 0");
-        // 偏移写到第 7 块（走 extent 树也要能写）
         let tail = vol.write_file_at(ino, 7 * 4096, b"tail").unwrap();
         assert_eq!(tail, 7 * 4096 + 4);
         let got = vol.read_file(ino).unwrap();
         assert_eq!(&got[7 * 4096..7 * 4096 + 4], b"tail");
-        // 缩到 8 块：仍 > 4 块，叶节点必须留着**且在位图里**（先还再复用会
-        // 让 inode 指着一个已清位的块，fsck 报 node-not-in-bitmap）。
         vol.truncate(ino, 8 * 4096).unwrap();
         let node = vol.read_inode(ino).unwrap();
         assert_eq!(node.data_blocks(), 8);
@@ -521,7 +497,6 @@ fn truncate_and_write_at_survive_extent_tree_files() {
             vol.fsck().unwrap().issues.is_empty(),
             "缩到 8 块后叶节点必须还在位图里"
         );
-        // 缩到 0：块全还，inode 不留 extent
         vol.truncate(ino, 0).unwrap();
         let node = vol.read_inode(ino).unwrap();
         assert_eq!(node.data_blocks(), 0);
@@ -542,7 +517,6 @@ fn truncate_and_write_at_survive_extent_tree_files() {
 #[test]
 fn multi_megabyte_file_is_written_in_chunks() {
     let (path, spec) = fixture("chunked");
-    // 2 MiB = 512 块，远超一个事务能装的 128 块
     let data: Vec<u8> = (0..2 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
     let ino;
     {
@@ -556,13 +530,11 @@ fn multi_megabyte_file_is_written_in_chunks() {
             data,
             "分块写的内容必须逐字节一致"
         );
-        // 追加一大段（同样跨事务）
         let extra: Vec<u8> = (0..1024 * 1024u32).map(|i| (i % 97) as u8).collect();
         vol.write_file_at(ino, data.len() as u64, &extra).unwrap();
         let got = vol.read_file(ino).unwrap();
         assert_eq!(got.len(), data.len() + extra.len());
         assert_eq!(&got[data.len()..], &extra[..]);
-        // 一次扩到 4 MiB（跨事务扩）
         vol.truncate(ino, 4 * 1024 * 1024).unwrap();
         assert_eq!(vol.read_inode(ino).unwrap().size, 4 * 1024 * 1024);
     }
@@ -609,18 +581,15 @@ fn chmod_chown_utimes_link_and_symlink() {
         assert_eq!((node.atime, node.mtime), (1_234_567, 7_654_321));
         assert_eq!(vol.read_file(ino).unwrap(), b"body", "改元数据不能碰数据");
 
-        // 硬链接：两条目录项指向同一个 inode
         vol.link(0, "g.txt", ino).unwrap();
         assert_eq!(vol.resolve("/g.txt").unwrap(), ino);
         assert_eq!(vol.read_inode(ino).unwrap().nlink, 2);
         vol.unlink(0, "g.txt").unwrap();
         assert_eq!(vol.read_inode(ino).unwrap().nlink, 1);
         assert_eq!(vol.read_file(ino).unwrap(), b"body");
-        // 目录不能建硬链接
         let d = vol.mkdir(0, "d").unwrap();
         assert!(matches!(vol.link(0, "d2", d), Err(MountError::Format(_))));
 
-        // 短目标内联、长目标走数据块
         let s1 = vol.symlink(0, "s1", "f.txt").unwrap();
         let s2 = vol.symlink(0, "s2", &long_target).unwrap();
         assert_eq!(vol.read_dir(0).unwrap().len(), 6);
@@ -639,7 +608,6 @@ fn chmod_chown_utimes_link_and_symlink() {
         assert_eq!(vol.readlink(s2).unwrap(), long_target.as_bytes());
     }
     {
-        // 删长符号链接要把它的数据块还回去，否则 fsck 记泄漏
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
         let s2 = vol.resolve("/s2").unwrap();
         vol.unlink(0, "s2").unwrap();
@@ -664,7 +632,6 @@ fn too_big_file_is_no_space() {
         vol.put_file(0, "huge.bin", &huge),
         Err(MountError::NoSpace)
     ));
-    // 失败的写入不能留下半截 inode：卷仍然干净
     let report = vol.fsck().unwrap();
     assert!(report.issues.is_empty(), "{:?}", report.issues);
     std::fs::remove_dir_all(path.parent().unwrap()).ok();

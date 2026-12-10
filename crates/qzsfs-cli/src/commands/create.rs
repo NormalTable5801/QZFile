@@ -61,16 +61,10 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
         human(layout.nominal_bytes()),
         layout.total_blocks
     );
-    // 逻辑长度是格式的一部分；物理占用才是宿主真正付出的一块。
-    // 两者在稀疏生效时差几十倍，在 SMB / exFAT / 旧版建出来的镜像上会一比一——
-    // 用户有权在自己终端里看到这个差别，而不是事后去资源管理器里发现。
     let alloc = std::fs::File::open(&a.image).map_or(qzsfs_device::fs::Alloc::Unsupported, |f| {
         qzsfs_device::fs::allocated_bytes(&f)
     });
 
-    // 逻辑长度 = 标称容量 + 固定开销（inode 表、journal、备份布局各占一块地），
-    // 不是"等于标称容量"：8 GiB 卷的差值约 53 606 块 ≈ 209 MiB，说错会让人对着
-    // 资源管理器怀疑自己建错了卷。
     println!(
         "  镜像长度   {}（标称 {} + 固定开销 {}）",
         human(report.image_bytes),
@@ -91,9 +85,6 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
             println!("  物理占用   读不到（本平台不报已分配量）")
         }
     }
-    // 判据是实测（`effective_sparse`），不是"我们调了 mark_sparse"。
-    // 网盘 / SMB / exFAT 上 mark_sparse 会成功、空洞却留不住，
-    // 这里如果按调用结果报"已生效"，就等于把几十 GB 的坑藏起来。
     if report.effective_sparse {
         println!("  稀疏       ✓ 生效（{}）", report.sparse.describe());
     } else {
@@ -134,7 +125,6 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
     let mut label: Option<String> = None;
     let mut force = false;
     let mut pass: Option<Vec<u8>> = None;
-    // H4：GUI 递过来的管道编号。建卷也要接，否则 GUI 的"新建卷"必失败。
     let mut pass_fd: Option<i32> = None;
     let mut i = 0;
     while i < args.len() {
@@ -177,9 +167,6 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
             }
         }
     }
-    // 口令来源三条，与 `parse_common` 同一顺序：文件 / fd（H4 管道） / 环境变量。
-    // 建卷也要走 `--passphrase-fd`：GUI 触发的每一次带口令动作都是这条通道，
-    // 少了它，GUI 的"新建卷"会在 KDF 之前就被 CLI 判成"未知参数"退出。
     if pass.is_none()
         && let Some(fd) = pass_fd
     {

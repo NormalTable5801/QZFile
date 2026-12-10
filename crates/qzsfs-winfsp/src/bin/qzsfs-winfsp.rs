@@ -23,7 +23,6 @@
 //! 处理器只置位，主循环看到之后 `drop(host)` 摘盘符，和 `qzsfs unmount` 走同一条路。
 //! 在此之前 Ctrl-C 是直接终止进程：写回缓存来不及刷、盘符留着、日志一个字都没有。
 
-// 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
@@ -84,8 +83,6 @@ mod imp {
         // `windows_core::BOOL`，靠类型标注做强制转换，别让编译器去猜。
         let handler: PHANDLER_ROUTINE = Some(on_console_ctrl);
         unsafe {
-            // 先清掉从 `qzsfs mount` 继承来的"忽略 Ctrl-C"：那个旗标会被子进程继承，
-            // 不清的话处理器根本不会被调用（父进程要的是自己别先死，不是儿子也别收尾）。
             let _ = SetConsoleCtrlHandler(None, false);
             let _ = SetConsoleCtrlHandler(handler, true);
         }
@@ -321,7 +318,6 @@ mod imp {
         }
         let image = PathBuf::from(image);
 
-        // 会话参数：两个分支（真挂载 / --control-only）共用。
         let mut opts = StartOptions::new(&image, Path::new(mount_point), !read_only)
             .with_backend("qzsfs-winfsp");
         if let Some(id) = &session_id {
@@ -424,14 +420,11 @@ mod imp {
         want_control: bool,
         passphrase: &[u8],
     ) -> ExitCode {
-        // DLL 必须在第一次 FFI 之前就位；拿不到就别往下走，否则整个进程静默消失。
         if let Err(e) = ensure_winfsp_loaded() {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
 
-        // H3：先于开卷收紧本进程的 dump 面。Windows 侧是"收紧进程 DACL"的缓解，
-        // **不是** `PR_SET_DUMPABLE` 的等价物，结果照实打出来，不静默当成功。
         let h3 = qzsfs_device::harden::deny_dump();
         match h3 {
             qzsfs_device::Harden::Applied | qzsfs_device::Harden::Mitigated => {}
@@ -448,13 +441,11 @@ mod imp {
         let host = match mount(image, passphrase, mount_point, read_only) {
             Ok(h) => h,
             Err(e) => {
-                // 光印 Display 只有"挂载失败: NTRESULT"这种没信息量的话，Debug 才带 NTSTATUS。
                 eprintln!("挂载失败: {e}（{e:?}）");
                 return ExitCode::from(5);
             }
         };
 
-        // 会话要在挂载成功之后才建：挂不上就不该留下"看起来活着"的会话。
         let session = if want_control {
             match Session::start(opts) {
                 Ok(s) => {
@@ -463,7 +454,6 @@ mod imp {
                     Some(s)
                 }
                 Err(e) => {
-                    // 控制通道起不来不降级成"假装有"：说清楚，然后继续挂载。
                     eprintln!("控制通道起不来（挂载继续）：{e}");
                     None
                 }
@@ -493,7 +483,6 @@ mod imp {
         if shutdown_requested() {
             println!("收到 Ctrl-C：按 unmount 的路径摘盘符");
         }
-        // 摘盘符：host 一 drop，WinFsp 就把挂载点放掉。
         session.shared.set_mounted(false);
         drop(host);
         session.emit(&Event::Bye {

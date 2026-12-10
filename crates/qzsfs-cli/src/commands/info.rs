@@ -83,8 +83,6 @@ fn header_kv(
             format!("0x{:016x}", header.feature_flags()),
         ),
         ("slots_used", used_slots.to_string()),
-        // 下面三个是新增键（只加不改，老的解析方不受影响）。
-        // `allocated_bytes` 在平台读不到分配量时给 unknown，不假装成 0。
         ("image_bytes", image_len.to_string()),
         (
             "allocated_bytes",
@@ -137,8 +135,6 @@ fn body_kv(vol: &Volume) -> Vec<(&'static str, String)> {
             },
         ),
         ("write_ops", vol.body.write_ops.to_string()),
-        // 事务粒度由 journal 容量决定（`txn_blocks()`），脚本要按它判"已提交部分"的边界，
-        // 不能再把 128 块那个上限常量当粒度硬编码。
         ("journal_frames", vol.body.journal_frames.to_string()),
         ("journal_blocks", vol.body.journal_blocks.to_string()),
     ]
@@ -160,8 +156,6 @@ fn print_header(header: &PlainHeader<'_>, used_slots: usize, image_len: u64, all
         "密钥槽         已用 {used_slots} / {}",
         qzsfs_format::KEY_SLOTS
     );
-    // 这一行是给"磁盘怎么突然满了"这个问题准备的第一现场：
-    // 标称容量和物理占用必须摆在一起，否则用户永远只看得到那个大的数。
     match alloc {
         Alloc::Known(bytes) => {
             println!(

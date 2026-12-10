@@ -26,7 +26,6 @@ impl Gui {
 
         let ready = self.tools.qzsbox_ready();
         if !ready {
-            // 缺这个二进制时按钮全是灰的：不说一声，用户只会以为界面卡了。
             ui.label(
                 RichText::new(format!(
                     "找不到 {}：这一栏的动作都用不了",
@@ -35,8 +34,6 @@ impl Gui {
                 .color(Color32::from_rgb(0xc0, 0x39, 0x2b)),
             );
         }
-        // 跑着的时候别让人再点第二个动作：`start_box` 会拒绝，但那只是"点了才说"，
-        // 更好的做法是按钮直接灰掉，用户一眼就知道现在在等。
         let idle = self.job.is_none();
         ui.checkbox(&mut self.box_force, "输出文件已存在时覆盖")
             .on_hover_text("不勾时遇到同名文件直接报错");
@@ -105,7 +102,6 @@ impl Gui {
                         if !std::path::Path::new(&key).exists() {
                             self.app.notice = Some((false, format!("{key} 不存在")));
                         } else {
-                            // 记下这把钥匙：公钥回来时才知道该把它挂在谁名下。
                             self.box_pub_pending = Some(key.clone());
                             self.start_box(
                                 "导出公钥",
@@ -115,8 +111,6 @@ impl Gui {
                         }
                     }
                 });
-                // 公钥只对"导出它的那把私钥"有效：换了私钥路径就不再显示，
-                // 免得复制出去一把对不上的公钥。
                 if let Some((_, pubkey)) = self
                     .box_pub
                     .clone()
@@ -245,8 +239,6 @@ impl Gui {
                         self.app.notice =
                             Some((false, "私钥 / 胶囊 / 输出 三个都要给".to_string()));
                     } else if self.out_blocked(&out) {
-                        // 输出已存在又没勾覆盖：先拦下来。放过去的话，小窗会先弹出来
-                        // 等口令，用户输完才被告知目标已存在，白输一遍。
                         self.app.notice = Some((
                             false,
                             format!("{out} 已存在；勾「输出文件已存在时覆盖」，或换个输出路径"),
@@ -280,7 +272,6 @@ impl Gui {
                     .hint_text(p_hint("/path/to/x.qzsbox", "D:\\x.qzsbox"))
                     .desired_width(300.0),
             );
-            // 检视也要跑 `qzsbox inspect`：缺这个二进制时跟上面几段一样灰掉。
             if ui.add_enabled(ready, egui::Button::new("读取")).clicked() {
                 let path = self.qzsbox_path.trim().to_string();
                 if path.is_empty() {
@@ -289,7 +280,6 @@ impl Gui {
                     match run_qzsbox_inspect(&self.tools, &path) {
                         Ok(text) => {
                             self.app.log.push(format!("qzsbox inspect {path}"));
-                            // 连文件一起记：路径改了就不再显示旧字段表。
                             self.qzsbox_out = Some((path, text));
                         }
                         Err(e) => {
@@ -300,7 +290,6 @@ impl Gui {
                 }
             }
         });
-        // 字段表只属于"读的那一刻那个文件"：输入框改过就不画，免得对错了胶囊。
         let inspected = self
             .qzsbox_out
             .as_ref()
@@ -350,8 +339,6 @@ impl Gui {
     }
 
     fn box_msg_panel(&mut self, ui: &mut egui::Ui) {
-        // 最近一次动作的原话放在整块面板**底下**：它可能有三四行（生成密钥会
-        // 打印路径、指纹、下一步命令），放中间会把下面的折叠头挤得跳来跳去。
         if let Some(msg) = self.box_msg.clone() {
             ui.add_space(6.0);
             ui.separator();

@@ -242,7 +242,6 @@ impl<'a> Header<'a> {
         if self.format_ver() != FORMAT_VER {
             return Err(QbError::UnsupportedVersion);
         }
-        // v1 不支持的签名信封：这一步返回，后面不再有"忽略 trailer"的可能
         let ty = self.capsule_type()?;
         if ty != CapsuleType::Plain {
             return Err(QbError::UnsupportedCapsuleType);
@@ -296,7 +295,6 @@ impl HeaderDraft {
             .copy_from_slice(&self.plaintext_len.to_le_bytes());
         out[off::SLOT_COUNT..off::SLOT_COUNT + 2].copy_from_slice(&SLOT_COUNT_V1.to_le_bytes());
         out[off::META_LEN..off::META_LEN + 2].copy_from_slice(&self.meta_len.to_le_bytes());
-        // reserved 恒 0：写入端不提供改它的口子
         out
     }
 }
@@ -387,7 +385,6 @@ mod tests {
             (off::KDF_ID, 2, QbError::UnknownKdf),
             (off::SLOT_COUNT, 2, QbError::BadSlotCount),
             (off::RESERVED, 1, QbError::NonZeroReserved),
-            // chunk_size = 65536 是 LE 的 00 00 01 00：改最低位那个 0 不改变数值
             (off::CHUNK_SIZE + 2, 2, QbError::BadChunkSize),
         ];
         for (at, val, want) in cases {
@@ -405,7 +402,6 @@ mod tests {
         let mut p = prefix();
         p[off::CAPSULE_TYPE] = CAPSULE_TYPE_SIGNED;
         let h = Header::parse(&p).unwrap();
-        // 类型字节本身认得出来：拒绝发生在 validate，不是"看不懂这个字节"
         assert_eq!(h.capsule_type().unwrap(), CapsuleType::Signed);
         assert_eq!(h.validate().unwrap_err(), QbError::UnsupportedCapsuleType);
         assert_eq!(QbError::UnsupportedCapsuleType.exit_code(), 6);

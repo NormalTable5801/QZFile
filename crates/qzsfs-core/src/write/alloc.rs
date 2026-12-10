@@ -36,8 +36,6 @@ impl Volume {
         };
         let bits = self.blk_bits()?;
         let mut best: Option<u64> = None;
-        // 从上次的位置往后找，找不到再回头扫前半段。顺序写时这就是"接着上一块放"，
-        // 文件在盘上是连续的；旧实现每次从 0 开始，写满卷是 O(n²) 的扫描。
         'search: for (lo, hi) in [(hint, total), (0, hint)] {
             let mut run = 0u64;
             let mut run_start = 0u64;

@@ -80,7 +80,6 @@ pub fn seal_slot(
     slot[OFF_P_COST..OFF_P_COST + 4].copy_from_slice(&params.p_cost.to_le_bytes());
     slot[OFF_SALT..OFF_SALT + SALT_LEN].copy_from_slice(salt);
 
-    // wrap_nonce = salt[0..12]（§4.1）
     let nonce = Nonce::from_slice(&salt[..12]);
     let cipher = Aes256Gcm::new_from_slice(k_wrap.as_bytes()).map_err(|_| QsError::Format)?;
     let sealed = cipher
@@ -141,7 +140,6 @@ pub fn open_slot(slot: &[u8; SLOT_LEN], password: &[u8]) -> Result<Key, QsError>
     let kek = argon2id(password, &salt, params)?;
     let k_mac = hkdf32(kek.as_bytes(), &salt, b"qzsfs:v1:slot-mac");
 
-    // 先验 slot_hmac：槽被人改过时连 GCM 都不必跑（也是"参数被改"的唯一拦口）。
     let expect = hmac16(&k_mac, &slot[..HMAC_COVER]);
     if !ct_eq(&expect, &slot[OFF_HMAC..OFF_HMAC + 16]) {
         return Err(QsError::Unlock);

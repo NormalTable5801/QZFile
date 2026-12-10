@@ -272,7 +272,6 @@ fn print_report(plan: &Plan, m: &Measured, total: Duration) {
     );
     println!("  总计     {}", dur(total));
 
-    // 卷被删掉了；建卷报告只用来说明"预算有没有写满"
     if m.blocks_written > 0 {
         println!("  write_ops {}（建卷时）", m.write_ops);
     }
@@ -280,7 +279,6 @@ fn print_report(plan: &Plan, m: &Measured, total: Duration) {
 
 fn random_passphrase() -> Vec<u8> {
     let mut b = [0u8; 16];
-    // 一次性口令：跑完就删卷，取不到随机数也无所谓，但不要静默用常量。
     if getrandom::fill(&mut b).is_err() {
         b = [0u8; 16];
     }

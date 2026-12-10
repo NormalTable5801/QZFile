@@ -19,7 +19,6 @@
 //! 为什么允许 `unsafe`：`prctl` 与 `SetSecurityInfo` 都没有安全封装，标准库也不提供。
 //! 参数是常量或本进程句柄，不涉及外部指针的生命周期。每处 `unsafe` 都附 SAFETY。
 
-// 平台范围：Windows / Linux。第三种目标在这里红，而不是走 Windows 分支的语义。
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
@@ -205,7 +204,6 @@ pub mod harden {
 
 #[cfg(test)]
 mod tests {
-    // 只有 Linux 那条测试用到它；Windows 上不带 cfg 会被算成未使用的 import。
     use super::Harden;
     #[cfg(any(target_os = "linux", windows))]
     use super::harden;
@@ -213,8 +211,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn deny_dump_turns_the_flag_off() {
-        // 测试进程自己会被改掉，所以先记原值，结束时尽量还原，
-        // 免得同一个线程里后续测试依赖 dumpable 的行为。
         let before = harden::dumpable();
         let result = harden::deny_dump();
         assert_eq!(result, Harden::Applied, "Linux 上 prctl 必须成功");
@@ -235,10 +231,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn deny_dump_reports_mitigated_and_has_no_boolean_probe() {
-        // Windows 上没有可读回的布尔量：`dumpable()` 必须是 None，
-        // 否则调用方会把"没做"读成"允许"。
         assert_eq!(harden::dumpable(), None);
-        // 成功也只是"缓解"：这一档不许报成 applied。
         assert_eq!(harden::deny_dump(), Harden::Mitigated);
     }
 
@@ -325,16 +318,13 @@ mod tests {
 
         eprintln!("进程对象 DACL：{sddl}");
         assert!(!sddl.is_empty(), "拿不到 SDDL 就无法断言加固结果");
-        // 受保护 DACL：不继承父目录/父对象的 ACE。
         assert!(sddl.starts_with("D:P"), "必须是受保护 DACL：{sddl}");
-        // 这些是"其他普通用户"能看到我们的入口；一个都不许留。
         for sid in [";;;WD)", ";;;BU)", ";;;AU)", ";;;AN)", ";;;IU)"] {
             assert!(
                 !sddl.contains(sid),
                 "DACL 里不该出现 {sid}：{sddl}（H3 只对当前用户/SYSTEM/Administrators 开放）"
             );
         }
-        // 至少要有 SYSTEM 与 Administrators 两条，否则连正常维护都做不了。
         assert!(sddl.contains(";;;SY)"), "缺 SYSTEM：{sddl}");
         assert!(sddl.contains(";;;BA)"), "缺 Administrators：{sddl}");
     }

@@ -51,7 +51,6 @@ pub const JOURNAL_MAX_FRAMES: u64 = 4096;
 pub const JOURNAL_FRAMES_DIVISOR: u64 = 64;
 
 const fn div_ceil(n: u64, d: u64) -> u64 {
-    // n/d 向上取整，不做溢出加法
     n / d + if n.is_multiple_of(d) { 0 } else { 1 }
 }
 
@@ -309,7 +308,6 @@ mod tests {
 
     #[test]
     fn max_size_is_exactly_two_pow_32_blocks() {
-        // 16 TiB = 2^32 块 = 单密钥累计加密次数的硬上限：允许，但写满即到边界
         let l = Layout::from_size_bytes(16 << 40).unwrap();
         assert_eq!(l.total_blocks, 1u64 << 32);
         l.check_contiguous().unwrap();

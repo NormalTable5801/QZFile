@@ -78,8 +78,6 @@ pub(crate) fn classify_drop(
         .unwrap_or_default();
     match ext.as_str() {
         "qzsbox" => DropTarget::Capsule,
-        // `.bin` 是卷镜像的默认后缀：magic 认不出时按卷处理，让 `qzsfs` 去说
-        // "这不是 QZSFS 镜像"，比塞进"开封"框更像话。
         "bin" => DropTarget::Volume,
         "pub" => DropTarget::RecipientPub,
         _ if key_slot_empty => DropTarget::PrivateKey,
@@ -114,7 +112,6 @@ mod drop_tests {
             classify_drop(Path::new("/x/a.qzsbox"), false, None),
             DropTarget::Capsule
         );
-        // 后缀是 `.bin`，但头是 QZSBOX 的 magic：仍然是胶囊
         assert_eq!(
             classify_drop(Path::new("/x/a.BIN"), false, Some(qzsbox_format::MAGIC)),
             DropTarget::Capsule
@@ -123,12 +120,10 @@ mod drop_tests {
 
     #[test]
     fn volume_image_is_not_a_capsule() {
-        // 卷镜像的后缀也是 `.bin`：magic 说了算，拖进来就该进卷列表
         assert_eq!(
             classify_drop(Path::new("/x/vault.bin"), false, Some(qzsfs_format::MAGIC)),
             DropTarget::Volume
         );
-        // 认不出 magic 的 `.bin` 也按卷处理，由 qzsfs 去说"不是 QZSFS 镜像"
         assert_eq!(
             classify_drop(Path::new("/x/vault.bin"), false, None),
             DropTarget::Volume
@@ -145,12 +140,10 @@ mod drop_tests {
 
     #[test]
     fn unknown_ext_uses_key_slot_emptiness() {
-        // 私钥框空的：先当私钥（这是用户刚打开面板最可能拖的东西）
         assert_eq!(
             classify_drop(Path::new("/x/me.key"), true, None),
             DropTarget::PrivateKey
         );
-        // 私钥框已有内容：当明文
         assert_eq!(
             classify_drop(Path::new("/x/me.key"), false, None),
             DropTarget::Plaintext

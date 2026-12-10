@@ -108,7 +108,6 @@ impl QzWinFs {
         let mut cache = self.cache();
         let before = cache.has_dirty(ino);
         cache.buffer_write(vol, ino, offset, data)?;
-        // 统计口径保持原样：只有"真的调了 write_file_at"才算一次 cache flush。
         let after = cache.has_dirty(ino);
         if before && !after {
             debug::CACHE_FLUSHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -119,7 +118,6 @@ impl QzWinFs {
 
 impl Drop for QzWinFs {
     fn drop(&mut self) {
-        // 卸载兜底：尽力把脏数据写回去，错误没法报给谁，只能忽略。
         let mut vol = self.lock();
         let _ = self.flush_all_with(&mut vol);
         if std::env::var_os("QZSFS_WINFSP_DEBUG").is_some() {
@@ -193,12 +191,6 @@ fn split_path(path: &str) -> Option<(String, String)> {
     }
 }
 
-// 时间不换算：core 的 inode 里 `atime/mtime/ctime/crtime` 本来就是
-// **100 ns since 1601**（与 Windows `FILETIME` 同一把尺），直接搬进 `FileInfo`
-// 就是对的。这里曾经按"Unix 秒"再换算一次，结果是秒数被当成 FILETIME 再乘 1e7，
-// 饱和成 u64::MAX：`Test-Path`、资源管理器、VS Code 都会报
-// "Not a valid Win32 FileTime"。FUSE 侧的 `filetime()` 走的是反方向，没这个问题。
-
 fn attributes(node: &Inode) -> u32 {
     if node.is_dir() {
         FILE_ATTRIBUTE_DIRECTORY
@@ -270,7 +262,6 @@ fn security_descriptor() -> Vec<u8> {
 impl FileSystemContext for QzWinFs {
     type FileContext = Handle;
 
-    // 这条是 WinFsp 的 C 接口：它给一块可写的 `c_void` 缓冲，长度由它自己保证。
     #[allow(unsafe_code)]
     fn get_security_by_name(
         &self,
@@ -356,7 +347,6 @@ impl FileSystemContext for QzWinFs {
 
     fn cleanup(&self, context: &Self::FileContext, file_name: Option<&U16CStr>, flags: u32) {
         let mut vol = self.lock();
-        // 关句柄先把这个 inode 的脏数据落掉。
         let _ = self.flush_with(&mut vol, context.ino);
         if flags & FSP_CLEANUP_DELETE == 0 {
             return;
@@ -366,7 +356,6 @@ impl FileSystemContext for QzWinFs {
         let Some((parent_path, leaf)) = split_path(&path) else {
             return;
         };
-        // 删除/改名要让所有目录项看到最新状态。
         let _ = self.flush_all_with(&mut vol);
         let Ok(parent) = vol.resolve(&parent_path) else {
             return;
@@ -376,7 +365,6 @@ impl FileSystemContext for QzWinFs {
         } else {
             vol.unlink(parent, &leaf)
         };
-        // 已经删掉（比如同名两次 cleanup）不算错
         let _ = result;
     }
 
@@ -384,7 +372,6 @@ impl FileSystemContext for QzWinFs {
         debug::FLUSH_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut vol = self.lock();
         let Some(handle) = context else {
-            // 整卷 flush：把缓存里所有 inode 都落盘。
             self.flush_all_with(&mut vol).map_err(map_err)?;
             return Ok(());
         };
@@ -485,10 +472,8 @@ impl FileSystemContext for QzWinFs {
         _last_change_time: u64,
         file_info: &mut FileInfo,
     ) -> Result<()> {
-        // core 只存 atime/mtime；创建时间（creation_time）没有对应字段，忽略。
         let _ = creation_time;
         let mut vol = self.lock();
-        // 传进来的就是 FILETIME，与 core 同一单位，别再"换回 Unix 秒"。
         let atime = (last_access_time != 0).then_some(last_access_time);
         let mtime = (last_write_time != 0).then_some(last_write_time);
         vol.utimes(context.ino, atime, mtime).map_err(map_err)?;
@@ -535,7 +520,6 @@ impl FileSystemContext for QzWinFs {
             return Ok(0);
         }
         let mut vol = self.lock();
-        // 缓存层负责"先落盘、再看预读窗口、再取一窗"。
         let data = self
             .cache()
             .read(&mut vol, context.ino, offset, want)
@@ -655,7 +639,6 @@ mod tests {
     fn split_handles_root_and_trailing_slash() {
         assert_eq!(split_path("/a/b"), Some(("/a".into(), "b".into())));
         assert_eq!(split_path("/a"), Some(("/".into(), "a".into())));
-        // 目录路径带尾分隔符：父目录仍是 "/"
         assert_eq!(split_path("/a/b/"), Some(("/a".into(), "b".into())));
         assert_eq!(split_path("/a/"), Some(("/".into(), "a".into())));
         assert_eq!(split_path("/"), None);
@@ -691,7 +674,6 @@ mod tests {
         assert_eq!(info.last_write_time, node.mtime);
         assert_eq!(info.change_time, node.ctime);
         assert_eq!(info.creation_time, node.crtime);
-        // 9999-12-31 的 FILETIME 上限：超过它 .NET 会判成非法
         const MAX_FILETIME: u64 = 2_650_467_743_999_999_999;
         assert!(info.last_write_time <= MAX_FILETIME);
     }

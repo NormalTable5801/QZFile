@@ -11,7 +11,6 @@
 //! 只打印 Header(64) + Slot(112)；Slot 的 `wrapped_file_key` 与正文 tag 是
 //! 密码学产物，等阶段 3 用固定密钥生成后再钉。
 
-// 只给开发者手动运行的生成器：参数错了就应该立刻炸。
 #![allow(clippy::panic, clippy::expect_used)]
 
 use qzsbox_format::{HeaderDraft, PREFIX_LEN, SlotDraft};

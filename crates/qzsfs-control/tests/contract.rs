@@ -32,9 +32,6 @@ fn json<T: serde::Serialize>(v: &T) -> String {
 }
 
 // ── 1. golden：字节级固件 ──────────────────────────────────────────────
-//
-// 这些字符串就是"协议长什么样"。改动任何字段名/顺序/标签，这里会先红，
-// 逼人想清楚"这对 CLI 与 GUI 是不是破坏性变更"。
 
 #[test]
 fn command_golden_bytes() {
@@ -129,7 +126,6 @@ fn no_secret_shaped_fields_anywhere() {
 fn split_line_is_reassembled() {
     let (mut client, server) = pair();
     let mut conn = qzsfs_control::Conn::from_stream(server).expect("conn");
-    // 一半一半地写：`{"cmd":"pi` + `ng"}\n`
     client.write_all(b"{\"cmd\":\"pi").expect("write half");
     client.flush().expect("flush");
     client.write_all(b"ng\"}\n").expect("write rest");
@@ -157,8 +153,6 @@ fn truncated_tail_is_an_error() {
     let mut conn = qzsfs_control::Conn::from_stream(server).expect("conn");
     client.write_all(b"{\"cmd\":\"ping\"}").expect("write");
     client.flush().expect("flush");
-    // 必须关掉写端：不关就是"对端还在等下一段"，读端有理由继续等。
-    // 关掉之后读到的是一条没有换行的残帧。这才是要判的错。
     drop(client);
     let err = conn.recv_command().expect_err("没有换行就该报错");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
@@ -168,7 +162,6 @@ fn truncated_tail_is_an_error() {
 fn oversized_line_is_rejected() {
     let (mut client, server) = pair();
     let mut conn = qzsfs_control::Conn::from_stream(server).expect("conn");
-    // 70 KiB 没有换行：必须被 64 KiB 上限拦住，而不是先吃掉 70 KiB 内存。
     let blob = vec![b'a'; 70 * 1024];
     client.write_all(&blob).expect("write");
     client.flush().expect("flush");
@@ -189,8 +182,6 @@ fn bad_json_is_an_error_not_a_panic() {
 fn unknown_event_is_an_error_so_callers_must_decide() {
     let (mut client, server) = pair();
     let mut conn = qzsfs_control::Conn::from_stream(server).expect("conn");
-    // 将来的版本可能加新事件；v1 的实现必须"报错让调用方忽略"，
-    // 而不是把未知事件当成某条已知事件（那会静默丢语义）。
     client
         .write_all(b"{\"ev\":\"hologram\",\"x\":1}\n")
         .expect("write");

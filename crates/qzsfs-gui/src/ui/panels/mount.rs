@@ -17,8 +17,6 @@ use super::super::util::p_hint;
 impl Gui {
     /// 挂载面板：三种状态（没挂 / 本窗口挂着 / 附加看外部会话）各画各的。
     pub(crate) fn mount_panel(&mut self, ui: &mut egui::Ui, image: PathBuf, unlocked: bool) {
-        // 退出以后也要留着这一行（用户得看见"后端为什么退了"），
-        // 所以判据只认"是不是这个卷"，不认活没活着。
         let mine_here = self
             .mount
             .as_ref()
@@ -91,8 +89,6 @@ impl Gui {
             return;
         }
 
-        // 一个窗口只盯一个挂载会话。别的卷正挂着时不许再起一个：起第二个会把前一个的
-        // 记录冲掉，盘还挂着，GUI 却没了卸载入口（只剩左栏那条"外部会话"）。
         self.mount_idle_panel(ui, image, unlocked);
     }
 
@@ -196,7 +192,6 @@ impl Gui {
                 if st.cancel_requested {
                     ui.label(RichText::new("取消已受理").weak());
                 }
-                // 挂着的叫"卸载"（真去 umount），只开着会话的叫"结束会话"（让它自己退）。
                 let label = if st.mounted { "卸载" } else { "结束会话" };
                 if ui.button(label).clicked()
                     && let Some(a) = self.attached.as_ref()

@@ -11,7 +11,6 @@
 //!
 //! 三个秘密 + 收件人密钥全部写死，所以整条 192 B（含末 16 B tag）可复现。
 
-// 只给开发者手动运行的生成器：参数错了就应该立刻炸。
 #![allow(clippy::panic, clippy::expect_used)]
 
 use std::io::Cursor;

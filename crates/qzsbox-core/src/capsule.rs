@@ -210,8 +210,6 @@ pub fn seal_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
     // ── 1. meta 段：先算长度，因为它要进头
     let meta_bytes = meta.map(|m| m.to_json().into_bytes());
     let meta_plain_len = meta_bytes.as_ref().map_or(0usize, Vec::len);
-    // 头里的 meta_len 是**区段长度**（JSON 密文 + 16 B tag），不是 JSON 长度：
-    // 只有这样才能与 SPEC §2 的总长公式 `176 + meta_len + body` 自洽（参见 §13 B5）。
     let meta_len = if meta_plain_len == 0 {
         0
     } else {
@@ -284,7 +282,6 @@ pub fn seal_with_progress<R: Read, W: Write, F: FnMut(u64, u64)>(
         progress(written, plaintext_len);
     }
 
-    // 声明长度必须与实读一致；源更长说明文件在过程中被追加过
     if written != plaintext_len {
         return Err(BoxError::SourceChanged);
     }
@@ -645,7 +642,6 @@ mod tests {
 
     #[test]
     fn empty_meta_section_is_not_allowed() {
-        // meta_len = 0 时不存在 meta 段；把 meta_len 改成 1 会同时破坏长度与 AAD
         let mut bytes = seal_bytes(b"abc", None);
         bytes[26] = 1;
         let err = open(

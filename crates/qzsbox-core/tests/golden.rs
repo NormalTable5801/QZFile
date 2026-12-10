@@ -137,7 +137,6 @@ fn empty_capsule_golden_is_192_bytes_and_reproducible() {
 
     assert_eq!(out, g.bytes, "重新生成的 192 B 必须与 golden 逐字节相同");
 
-    // 反向：golden 本身要能解开成空文件
     let mut plain = Vec::new();
     let summary = open(
         &mut Cursor::new(&g.bytes),
@@ -150,7 +149,6 @@ fn empty_capsule_golden_is_192_bytes_and_reproducible() {
     assert_eq!(summary.plaintext_len, 0);
     assert!(summary.meta.is_none());
 
-    // inspect 不需要任何密钥，也要算出同样的总长
     let info = inspect(&g.bytes[..PREFIX_LEN], g.bytes.len() as u64).unwrap();
     assert_eq!(info.total_len, 192);
     assert_eq!(info.n_chunks, 1);

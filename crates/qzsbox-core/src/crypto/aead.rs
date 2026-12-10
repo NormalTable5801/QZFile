@@ -101,18 +101,15 @@ mod tests {
 
     #[test]
     fn chunk_nonce_layout() {
-        // 第 0 块是 24 个零：这也是"零 nonce 只在第 0 块出现一次"的由来
         assert_eq!(chunk_nonce(0), [0u8; NONCE_LEN]);
 
         let n1 = chunk_nonce(1);
         assert_eq!(&n1[..16], &[0u8; 16]);
         assert_eq!(&n1[16..], &[0, 0, 0, 0, 0, 0, 0, 1]);
 
-        // 序号是大端：第 256 块在倒数第二个字节上
         let n256 = chunk_nonce(256);
         assert_eq!(&n256[16..], &[0, 0, 0, 0, 0, 0, 1, 0]);
 
-        // 最大序号也不溢出
         let nmax = chunk_nonce(u64::MAX);
         assert_eq!(&nmax[16..], &[0xff; 8]);
     }
@@ -126,12 +123,10 @@ mod tests {
         assert_eq!(&aad[32..40], &7u64.to_be_bytes());
         assert_eq!(aad[40], 0);
 
-        // 末块标记必须改变 AAD：这是防截断的落点
         let last = chunk_aad(prefix, 7, true);
         assert_eq!(last[40], 1);
         assert_ne!(aad, last);
 
-        // 序号不同、前缀不同，AAD 都必须不同
         assert_ne!(aad, chunk_aad(prefix, 8, false));
         assert_ne!(aad, chunk_aad(b"other-prefix", 7, false));
     }
@@ -179,7 +174,6 @@ mod tests {
             BoxError::Auth
         );
 
-        // 截断到不足一个 tag：必须在进 AEAD 之前就被挡掉
         assert_eq!(
             open(&key, &nonce, aad, &sealed[..TAG_LEN - 1]).unwrap_err(),
             BoxError::Auth
@@ -193,20 +187,17 @@ mod tests {
         let aad = chunk_aad(b"prefix", 5, true);
         let sealed = seal(&key, &nonce, &aad, b"block body").unwrap();
 
-        // 换 AAD（例如把末块标记从 1 改成 0）→ 失败
         let moved_flag = chunk_aad(b"prefix", 5, false);
         assert_eq!(
             open(&key, &nonce, &moved_flag, &sealed).unwrap_err(),
             BoxError::Auth
         );
 
-        // 换 nonce → 失败
         assert_eq!(
             open(&key, &chunk_nonce(6), &aad, &sealed).unwrap_err(),
             BoxError::Auth
         );
 
-        // 换密钥（同一个 file_key 的另一个派生）→ 失败
         let wrong_key = derive_meta_key(&file_key());
         assert_eq!(
             open(&wrong_key, &nonce, &aad, &sealed).unwrap_err(),

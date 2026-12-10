@@ -80,7 +80,6 @@ fn inspect_reports_golden_without_any_key() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // ERRORS §4.2：type=1 必须固定打印这句
     assert!(text.contains("匿名投递：无法验证来源"), "{text}");
     assert!(text.contains("192 B"), "{text}");
 
@@ -100,7 +99,6 @@ fn inspect_reports_golden_without_any_key() {
 
 #[test]
 fn inspect_below_prefix_is_code_6() {
-    // SPEC §9 第 1 步：不足 176 B 是"连头都不完整"，码 6，不是"文件坏了"（码 3）
     let path = Scratch::file("qzb-trunc", "trunc.qzb");
     let mut bytes = golden_capsule();
     bytes.truncate(100);
@@ -112,7 +110,6 @@ fn inspect_below_prefix_is_code_6() {
 
 #[test]
 fn inspect_length_mismatch_is_code_3() {
-    // 前缀完整但长度对不上：这才是"文件坏了"
     let path = Scratch::file("qzb-len", "len.qzb");
     let mut bytes = golden_capsule();
     bytes.push(0);
@@ -124,7 +121,6 @@ fn inspect_length_mismatch_is_code_3() {
 
 #[test]
 fn inspect_rejects_signed_capsule_type() {
-    // type=2：v1 必须在解析阶段就拒绝（码 6），不继续解密
     let path = Scratch::file("qzb-type2", "type2.qzb");
     let mut bytes = golden_capsule();
     bytes[9] = 2;
@@ -136,7 +132,6 @@ fn inspect_rejects_signed_capsule_type() {
 
 #[test]
 fn passphrase_is_required_for_keyed_commands() {
-    // 没有 --passphrase-file、也没有环境变量：必须停在用法错误，而不是去猜口令
     let out = qzsbox()
         .env_remove("QZSBOX_PASSPHRASE")
         .args(["export-pub", "--key", "/nonexistent.key"])

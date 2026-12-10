@@ -99,7 +99,6 @@ mod tests {
     #[test]
     fn checksum_typo_is_rejected() {
         let mut enc = encode_enc(&ENC).unwrap();
-        // 改最后一个字符：bech32 校验和必须挡住
         let last = enc.pop().unwrap();
         enc.push(if last == 'q' { 'p' } else { 'q' });
         assert!(decode_enc(&enc).is_err());

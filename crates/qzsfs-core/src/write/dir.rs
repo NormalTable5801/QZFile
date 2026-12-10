@@ -127,8 +127,6 @@ impl Volume {
         let old_blocks = node.data_blocks();
         let blocks = self.pack_dir(ino, generation, rows)?;
         let n = blocks.len() as u64;
-        // 目录 > 4 块时没有 inline 位置了，改用一个 extent 叶节点；叶节点 255 条封顶，
-        // 但每次重装都是"每块一条（连续合并）"，所以目录最多 255 块 ≈ 1 MiB 目录项。
         let need_leaf = n > 4;
         if n > 255 {
             return Err(MountError::Format(
@@ -145,7 +143,6 @@ impl Volume {
         let keep = old_blocks.min(n);
         let mut phys: Vec<u64> = old_phys[..keep as usize].to_vec();
         let mut surplus: Vec<u64> = old_phys[keep as usize..].to_vec();
-        // 旧 extent 叶节点整块还掉；目录缩回 ≤ 4 块时它就彻底消失。
         if node.extent_root != 0 {
             surplus.push(node.extent_root);
         }
@@ -176,7 +173,6 @@ impl Volume {
         nm.inline_extents.clear();
         if let Some(leaf_index) = leaf_index {
             let mut leaf = [0u8; BS];
-            // 物理块连续的合并成一条 extent，省叶节点条目。
             let mut entries: Vec<(u32, u32, u32)> = Vec::new();
             let mut i = 0usize;
             while i < phys.len() {
@@ -232,7 +228,6 @@ impl Volume {
                 bits[byte] &= !(1 << (*i % 8));
             }
         }
-        // 刚腾出来的洞优先复用，别让连续写一路往卷尾跑。
         if let Some(lo) = idxs.iter().min() {
             self.alloc_hint = self.alloc_hint.min(*lo);
         }

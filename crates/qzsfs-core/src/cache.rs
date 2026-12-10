@@ -170,7 +170,6 @@ impl WriteCache {
         if let Some(data) = hit {
             return Ok(data);
         }
-        // 一次多读一窗：顺序读时后 31 次都命中，不用每次都去解 extent、解密。
         let len = want.max(READ_AHEAD);
         let buf = vol.read_file_range(ino, offset, len)?;
         let got = buf.len().min(want);
@@ -193,8 +192,6 @@ mod tests {
     #[test]
     fn dirty_ranges_merge_and_split_on_distance() {
         let mut c = WriteCache::new();
-        // 没有 Volume 时不能调 buffer_write（它要落盘），所以只测纯计算部分：
-        // `dirty_end` / `has_dirty` 与"窗口失效"。
         c.dirty.insert(
             7,
             Dirty {
@@ -211,7 +208,6 @@ mod tests {
 
     #[test]
     fn constants_match_the_write_path_transaction() {
-        // 1 MiB 是写路径一次事务能装的量；改这个值等于改事务粒度，必须同步改文档。
         assert_eq!(WRITE_BACK_CAP, 1 << 20);
         assert_eq!(READ_AHEAD, 32 * BLOCK_SIZE as usize);
     }

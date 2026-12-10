@@ -11,7 +11,6 @@
 //! 入口在 `main.rs`（取参数、转交 [`run`]、把错误变成退出码）；本文件是可测的那部分。
 //! 这样 `tests/` 之外也能直接对 [`run`] 做单元测试，不必起子进程。
 
-// 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
@@ -140,8 +139,6 @@ impl Args {
                     index += 1;
                     continue;
                 }
-                // `--passphrase-fd=0` 与 `--passphrase-fd 0` 都要认：
-                // GUI / 脚本习惯前者，人敲习惯后者。带 `=` 时**不能**再吃下一个 token。
                 if let Some((key, value)) = arg.split_once('=') {
                     values.insert(key.to_string(), value.to_string());
                     index += 1;
@@ -204,8 +201,6 @@ fn passphrase(args: &Args) -> Result<Vec<u8>, BoxError> {
         if fd < 0 {
             return Err(BoxError::Usage("--passphrase-fd 要一个非负整数".into()));
         }
-        // 只有 fd 0 能直接当读端；1/2 是写端，要按路径重开（`Stdout` 没实现 `Read`）。
-        // Windows 没有 /proc/self/fd（G2）：GUI 递过来的匿名管道接在 stdout 上，也就是 0。
         let mut reader: Box<dyn Read> = if fd == 0 {
             Box::new(std::io::stdin())
         } else {
@@ -282,7 +277,6 @@ fn cmd_export_pub(args: &Args) -> Result<(), BoxError> {
             fingerprint(tag)
         );
     } else {
-        // 两行就是全部：指纹绑两者，只给一半等于没给（SPEC §11）
         println!("{enc}");
         println!("{sign}");
         eprintln!("指纹：{}", fingerprint(tag));
@@ -338,7 +332,6 @@ fn cmd_seal(args: &Args) -> Result<(), BoxError> {
             &secrets,
             |done, total| progress.report(done, total),
         )?;
-        // 胶囊本身不携带"明文权限"：mode 是给 open 之后的那个文件用的。
         Ok(None)
     })?;
     progress.finish(plaintext_len);
@@ -369,12 +362,10 @@ fn cmd_open(args: &Args) -> Result<(), BoxError> {
                 progress.report(done, total)
             })?;
         plaintext_len = summary.plaintext_len;
-        // 权限位跟着明文走：胶囊里记的是封之前的 mode，解封之后还原它。
         Ok(summary.meta.as_ref().map(|m| m.mode))
     })?;
     progress.finish(plaintext_len);
 
-    // ERRORS §4.1 的固定文案：只说认证，不说来源
     println!("认证通过：内容完整、未被篡改（{plaintext_len} B）");
     Ok(())
 }
@@ -386,8 +377,6 @@ fn cmd_inspect(args: &Args) -> Result<(), BoxError> {
         .map(PathBuf::from)
         .ok_or_else(|| BoxError::Usage("inspect 需要胶囊路径".into()))?;
 
-    // 只读到前缀长度为止：短于 176 B 时不能让 I/O 先报错，
-    // 否则 §9 第 1 步的"码 6（连头都不完整）"就变成了码 2。
     let mut file = File::open(&path)?;
     let actual_len = file.metadata()?.len();
     let mut prefix = Vec::with_capacity(PREFIX_LEN);
@@ -464,8 +453,6 @@ fn file_mode(metadata: &fs::Metadata) -> u16 {
         use std::os::unix::fs::PermissionsExt;
         (metadata.permissions().mode() & 0o777) as u16
     }
-    // Windows 没有 POSIX 模式位：取一个固定 644，落盘时 `set_permissions` 也不会用到它。
-    // 写 `cfg(windows)` 而不是 `cfg(not(unix))`。后者会把未知平台当成 Windows（F1）。
     #[cfg(windows)]
     {
         let _ = metadata;
@@ -506,8 +493,6 @@ where
     match result {
         Ok((len, _)) => {
             fs::rename(&temp, target)?;
-            // 目录项也要落盘，否则掉电后可能只剩临时名。
-            // 这一句失败不算错：有些文件系统（如部分 FUSE）不支持对目录 fsync。
             if let Some(parent) = target.parent()
                 && let Ok(dir) = File::open(parent)
             {
@@ -602,7 +587,6 @@ fn temp_path(target: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "out".into());
-    // 带时间戳：pid 会被复用，光靠 pid 撞不出名字，却会撞上"上一次同一个 pid 留下的垃圾"。
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());

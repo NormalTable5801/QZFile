@@ -16,7 +16,6 @@
 //!   > crates/qzsfs-format/tests/data/empty-8gib.header.hex
 //! ```
 
-// 测试里失败就该直接 panic：这里断言的是"字节必须相等"，没有可恢复路径。
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use qzsfs_format::{HeaderDraft, Layout, PlainHeader, SB_HEADER_LEN};

@@ -56,7 +56,6 @@ impl Volume {
         self.rewrite_headers(&|header: &mut [u8; BLOCK_SIZE as usize]| {
             header[off::KEY_SLOTS..off::KEY_SLOTS + KEY_SLOTS * SLOT_LEN].fill(0);
         })?;
-        // 内存里也不留。之后的写路径即便被误调用，也只能产出再也解不开的块。
         self.dek = Key::from_bytes([0u8; 32]);
         Ok(())
     }

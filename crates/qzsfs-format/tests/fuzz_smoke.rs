@@ -45,11 +45,9 @@ impl Rng {
 #[test]
 fn header_parse_never_panics_on_random_bytes() {
     let mut rng = Rng::new(0xC0FF_EE00_1234_5678);
-    // 长度从 0 扫到 2 KiB：既覆盖"太短"，也覆盖"够长但全垃圾"。
     for len in (0..=2048).step_by(7) {
         let buf = rng.bytes(len);
         if let Ok(h) = PlainHeader::parse(&buf) {
-            // 解析成功也不许在后续访问上炸
             let _ = h.validate();
             let _ = h.block_size();
             let _ = h.total_blocks();
@@ -65,7 +63,6 @@ fn header_parse_never_panics_on_bitflips() {
     for round in 0..200 {
         let len = 512 + (round % 7) * 64;
         let mut buf = rng.bytes(len);
-        // 每个 round 翻 1–4 个 bit，模拟"文件被改了一个字节"
         for _ in 0..=(round % 4) {
             let i = (rng.next_u64() as usize) % len;
             let bit = 1u8 << ((rng.next_u64() as usize) % 8);
@@ -90,7 +87,6 @@ fn body_parse_never_panics_on_random_bytes() {
 
 #[test]
 fn body_parse_roundtrips_then_survives_a_flip() {
-    // 先拿一个"能过"的体，再改一个字节，确认是 Err 而不是 panic。
     let mut rng = Rng::new(0x00AA_55FF_1234_0001);
     let mut raw = [0u8; BODY_PLAIN_LEN];
     raw.copy_from_slice(&rng.bytes(BODY_PLAIN_LEN));
@@ -98,6 +94,5 @@ fn body_parse_roundtrips_then_survives_a_flip() {
     let mut flipped = raw;
     flipped[0] ^= 0x01;
     let second = SuperblockBody::parse(&flipped);
-    // 不假设哪一个成功（格式细节不归本测试管），只要求两次都不崩
     let _ = (first.is_ok(), second.is_ok());
 }

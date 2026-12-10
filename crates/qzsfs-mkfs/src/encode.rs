@@ -41,8 +41,6 @@ pub(crate) fn encode_body(
         root_inode: ROOT_INODE,
         epoch: 0,
         state: 0,
-        // head / tail 是"下一条待写帧的 seq"。建卷时 `last_seq = 1`，
-        // 所以第一笔事务从 2 开始：两者必须对齐，否则崩溃恢复会从 0 开始读到空槽。
         journal_head: 2,
         journal_tail: 2,
         last_seq: 1,
@@ -64,7 +62,6 @@ pub(crate) fn encode_root_inode() -> [u8; 256] {
     i[20..28].copy_from_slice(&(BLOCK_SIZE / 512).to_le_bytes()); // blocks，512 B 单位
     i[60..64].copy_from_slice(&0u32.to_le_bytes()); // flags
     i[64..68].copy_from_slice(&1u32.to_le_bytes()); // generation
-    // inline_extent[0] = { logic 0, phys 0, len 1 }
     i[68..72].copy_from_slice(&0u32.to_le_bytes());
     i[72..76].copy_from_slice(&0u32.to_le_bytes());
     i[76..80].copy_from_slice(&1u32.to_le_bytes());
@@ -93,7 +90,6 @@ pub(crate) fn encode_dir(
 ) -> Result<Page, MkfsError> {
     let mut aad = [0u8; 12];
     aad[..8].copy_from_slice(&parent.to_le_bytes());
-    // dir_generation = 0（与 inode 的 generation 分开：前者给目录项 AAD，后者防 ABA）
 
     let mut rows = Vec::new();
     for (name, ino) in entries {

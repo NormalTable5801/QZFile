@@ -118,7 +118,6 @@ fn name_roundtrip_and_tamper() {
     bad[last] ^= 1;
     assert_eq!(open_name(&key, &ad, &bad, name.len()), Err(QsError::Auth));
 
-    // 换 AAD（父目录不同）也必须解不开
     let mut other_ad = [0u8; 12];
     other_ad[0] = 1;
     assert_eq!(
@@ -171,17 +170,14 @@ fn slot_wrong_password_and_tamper_are_unlock() {
 
     assert_eq!(open_slot(&slot, b"pw "), Err(QsError::Unlock));
 
-    // 改 salt → hmac 先炸
     let mut s1 = slot;
     s1[16] ^= 0xff;
     assert_eq!(open_slot(&s1, b"pw"), Err(QsError::Unlock));
 
-    // 改 KDF 参数（m_cost 加倍）→ hmac 也覆盖它
     let mut s2 = slot;
     s2[4] = s2[4].wrapping_add(1);
     assert_eq!(open_slot(&s2, b"pw"), Err(QsError::Unlock));
 
-    // 只改 hmac 尾字节
     let mut s3 = slot;
     s3[119] ^= 1;
     assert_eq!(open_slot(&s3, b"pw"), Err(QsError::Unlock));
@@ -242,7 +238,6 @@ fn data_block_roundtrip_and_tamper() {
         Err(QsError::Auth)
     );
 
-    // AAD 只绑块号与类别：换块号必须解不开（`epoch` 已不在 AAD 里，见 §6.5.1 方案 A）
     let mut other_block = aad;
     other_block.block_id += 1;
     assert_eq!(

@@ -51,9 +51,7 @@ fn change_passphrase_switches_slots_and_keeps_data() {
         vol.change_passphrase(NEW).unwrap();
     }
 
-    // 旧口令：解不开（码 5）
     assert!(matches!(Volume::open(&path, OLD), Err(MountError::Unlock)));
-    // 新口令：解得出，而且原本的文件还在
     let mut vol = Volume::open(&path, NEW).unwrap();
     let root = vol.resolve("/").unwrap();
     let ino = vol.resolve("/seed.txt").unwrap();
@@ -92,9 +90,7 @@ fn destroy_clears_every_slot_and_keeps_format_valid() {
         vol.destroy_keys().unwrap();
     }
 
-    // 结构仍然合法：明文头能解析、能报容量（`qzsfs info` 的路径）
     assert_eq!(slot_bytes_used(&path), 0, "销毁后槽区必须全零");
-    // 任何口令都解不开
     assert!(matches!(Volume::open(&path, OLD), Err(MountError::Unlock)));
     assert!(matches!(Volume::open(&path, NEW), Err(MountError::Unlock)));
     assert!(matches!(Volume::open(&path, b""), Err(MountError::Unlock)));
@@ -108,7 +104,6 @@ fn empty_new_passphrase_is_rejected() {
         vol.change_passphrase(b""),
         Err(MountError::Format(_))
     ));
-    // 拒绝之后旧口令必须还能用（不能留下半个改完的槽）
     drop(vol);
     assert!(Volume::open(&path, OLD).is_ok());
 }

@@ -19,7 +19,6 @@ impl Volume {
             return Err(MountError::NotFound);
         }
         let node = self.read_inode(ino)?;
-        // 表槽位被抹成 0 = 这个 inode 没被分配（删过），别当成"模式为 0 的文件"。
         if node.mode == 0 {
             return Err(MountError::NotFound);
         }
@@ -216,7 +215,6 @@ impl Volume {
                 self.file.read_exact(&mut raw)?;
                 match Frame::decode(&raw, &self.keys.k_mac) {
                     Ok(f) => frames.push(f),
-                    // 尾部残缺（崩在写帧中间）：丢掉，剩下已提交的照样重放。
                     Err(_) => break,
                 }
             }
@@ -233,7 +231,6 @@ impl Volume {
         }
         self.body.journal_tail = head.max(tail);
         self.body.journal_head = self.body.journal_tail;
-        // 序列号推到已重放事务的 commit 之后，下一次 commit 不会复用旧 seq。
         self.body.last_seq = self.body.journal_tail.saturating_sub(1);
         self.body.state &= !STATE_NEEDS_RECOVERY;
         self.write_superblock()?;

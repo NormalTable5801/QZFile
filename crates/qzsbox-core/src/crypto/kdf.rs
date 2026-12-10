@@ -32,8 +32,6 @@ pub const INFO_CHUNK: &[u8] = b"qzsbox:v1:chunk";
 /// 元数据加密用的 info（SPEC §8，B1 补齐）。
 pub const INFO_META: &[u8] = b"qzsbox:v1:meta";
 
-// HKDF-SHA256 单次展开上限是 255 · HashLen = 8160 B；越界属于编程错误，
-// 与其在运行时返回半个密钥，不如让它在编译期就过不去。
 const _: () = assert!(KEY_LEN <= 255 * 32);
 
 /// 32 B 对称密钥。
@@ -67,7 +65,6 @@ impl Key {
 
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // 不打印任何密钥字节，连长度之外的线索也不给
         f.write_str("Key(<已隐藏>)")
     }
 }
@@ -111,9 +108,7 @@ pub fn x25519_shared(
     let public = PublicKey::from(*recipient_public);
     let shared = secret.diffie_hellman(&public);
 
-    // 按字节 OR 起来判断全零：不带提前退出的分支，避免时序侧信道（RFC 7748 §6.1 的建议）
     if shared.as_bytes().iter().fold(0u8, |acc, byte| acc | byte) == 0 {
-        // 小阶点：出口与认证失败同为 3，不单列一种错误
         return Err(BoxError::Auth);
     }
     Ok(Key(*shared.as_bytes()))
@@ -185,7 +180,6 @@ mod tests {
         let a = derive_wrap_key(&shared, &RECIPIENT, &EPHEMERAL);
         let b = derive_wrap_key(&shared, &RECIPIENT, &EPHEMERAL);
         assert_eq!(a.as_bytes(), b.as_bytes());
-        // 与输入都不相同，确认真的过了一遍 KDF
         assert_ne!(a.as_bytes(), shared.as_bytes());
     }
 
@@ -218,7 +212,6 @@ mod tests {
 
     #[test]
     fn small_order_public_key_is_rejected() {
-        // 全零点是小阶点，X25519 输出全零
         let err = x25519_shared(&[0x33; KEY_LEN], &[0u8; KEY_LEN]).unwrap_err();
         assert_eq!(err, BoxError::Auth);
     }

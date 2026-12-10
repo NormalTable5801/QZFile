@@ -107,7 +107,6 @@ fn check(text: &str) {
 
     assert_eq!(&built[..], &g.bytes[..], "明文前缀与 golden 不一致");
 
-    // 用读取端再核一次：格式自洽，且长度算术给出 192 B 的最小胶囊
     let h = Header::parse(&built).unwrap();
     h.validate().unwrap();
     let l = CapsuleLayout::new(h.plaintext_len(), h.meta_len()).unwrap();

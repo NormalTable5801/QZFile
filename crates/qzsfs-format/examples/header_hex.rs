@@ -13,7 +13,6 @@
 //! golden 的输入，`tests/golden.rs` 按它们重建同一份草稿：输入与字节放在一起，
 //! 就不会出现"改了生成器、却不知道文件对应哪组输入"的情况。
 
-// 只给开发者手动运行的生成器：参数错了就应该立刻炸，不需要错误处理路径。
 #![allow(clippy::panic, clippy::expect_used)]
 
 use qzsfs_format::{HeaderDraft, Layout, SB_HEADER_LEN};

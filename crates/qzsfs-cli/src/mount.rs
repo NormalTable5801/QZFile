@@ -124,7 +124,6 @@ fn reject_duplicate(image: &Path) -> Result<(), u8> {
             return Err(7);
         }
     }
-    // 没有控制通道的老后端只能看内核那一层（Linux）。Windows 没有可读的挂载表。
     for (mnt, src, _) in qzsfs_control::kernel_mounts() {
         if canonical(Path::new(&src)) == me {
             eprintln!("{} 已经挂在 {mnt}（内核挂载表里看得见）", image.display());
@@ -306,7 +305,6 @@ fn prepare_drive(requested: Option<&Path>) -> Result<PreparedMount, u8> {
                     }
                     PathBuf::from(drive)
                 }
-                // 目录挂载点原样转发：语义由 WinFsp 决定，这里不替它建目录。
                 None => p.to_path_buf(),
             }
         }
@@ -432,8 +430,6 @@ pub(crate) fn mount(
     if let Some(f) = pass_file {
         cmd.arg("--passphrase-file").arg(f);
     }
-    // 控制通道默认开：没有它，`status`/`cancel`/GUI 只能看到内核那一层。
-    // 载体按平台选（Linux socket / Windows 命名管道），参数名一样。
     if let Some(id) = session_id {
         cmd.arg(format!("--session-id={id}"));
     }
@@ -445,8 +441,6 @@ pub(crate) fn mount(
         }
     }
     if let Some(n) = pass_fd {
-        // H4：只转发编号，不读内容（读了后端就没得读）。
-        // fd 是本进程从 GUI 继承来的，后端再继承一层；CLOEXEC 由 GUI 那侧负责清。
         cmd.arg(format!("--passphrase-fd={n}"));
     }
 
@@ -481,8 +475,6 @@ pub(crate) fn mount(
         Some(c) if (0..=255).contains(&c) => Err(c as u8),
         _ => {
             eprintln!("后端被信号终止");
-            // Windows 上"没有退出码"最常见的一种是 delay-load 找不到 WinFsp 的 DLL：
-            // 进程被系统直接带走，一个字都留不下。这里替他点一句，省得对着 2 发呆。
             #[cfg(windows)]
             eprintln!(
                 "（Windows：若后端是 winfsp 的，多半是找不到 winfsp-x64.dll：\
@@ -589,8 +581,6 @@ pub(crate) fn cancel(target: Option<&str>) -> Result<(), u8> {
     let picked: Vec<_> = if target == Some("--all") || target.is_none() {
         list_sessions(&dir)
     } else {
-        // 先按会话 id 找，找不到再按挂载点找：`Q:` 这种盘符既不是 `/` 开头、
-        // 也不像 id，靠"先 id 后挂载点"两条路都吃得下。
         let t = target.unwrap_or_default();
         find_by_id(&dir, t)
             .or_else(|| find_by_mountpoint(&dir, t))
@@ -650,9 +640,6 @@ pub(crate) fn unmount(mountpoint: &Path) -> Result<(), u8> {
         && let Ok(mut conn) = qzsfs_control::connect(&info)
     {
         let _ = conn.send_command(&qzsfs_control::Command::Unmount);
-        // "卸载成功"的判据是**挂载点没了**，不是"后端说了一声 bye"。
-        // QEMU 客户机实测：后端可能因为写回还没落地而晚一两秒回 bye，
-        // 早先按 bye 判会让 CLI 报"没回 bye"，转头又去 fusermount 撞一遍墙。
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
             if !qzsfs_control::is_mounted(&mnt) {
@@ -698,7 +685,6 @@ fn unmount_fallback(mountpoint: &Path) -> Result<(), u8> {
 #[cfg(windows)]
 fn unmount_fallback(mountpoint: &Path) -> Result<(), u8> {
     let mnt = mountpoint.to_string_lossy().into_owned();
-    // `net use` 要 `Q:` 而不是 `Q:\`
     let drive: String = mnt.trim_end_matches(['\\', '/']).to_string();
     match Command::new("net")
         .args(["use", &drive, "/delete", "/y"])

@@ -79,7 +79,6 @@ impl Volume {
         )?;
         let mut sealed = [0u8; PAYLOAD_LEN];
         sealed[..BLOCK_SIZE as usize].copy_from_slice(&ct);
-        // PAYLOAD_LEN = 4124 > 4096 + 16：尾部 12 B 只是对齐填充，tag 紧跟密文。
         sealed[BS..BS + 16].copy_from_slice(&tag);
         Ok(Pending {
             target: self.body.data_start + index,

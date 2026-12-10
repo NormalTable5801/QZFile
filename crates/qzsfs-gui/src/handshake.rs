@@ -105,9 +105,6 @@ impl Handshake {
             (Some(0), _) => "成功".to_string(),
             (Some(c), Some(3)) => format!("已取消（退出码 {c}）：口令窗口被关闭"),
             (Some(c), Some(4)) => {
-                // 干活的那个进程先退了，管道另一端已经不存在。**必须带上它的原话**：
-                // 只说"写管道失败"等于把真正的失败原因（未知参数 / 目标已存在 / 容量不合法）
-                // 全丢了，用户看到的是一句和操作对不上的话。
                 let detail = self.cli_stderr.trim();
                 if detail.is_empty() {
                     format!("口令没能送出去（退出码 {c}）：对端已经退出")
@@ -213,7 +210,6 @@ where
     let out_thread = std::thread::spawn(move || {
         let mut text = String::new();
         if let Some(mut pipe) = stdout {
-            // 读失败就当成空输出：真正的错在退出码与 stderr 里说得清。
             let _ = std::io::Read::read_to_string(&mut pipe, &mut text);
         }
         text
@@ -229,7 +225,6 @@ where
     }
     let status = cli_child.wait()?;
     let stdout_text = out_thread.join().unwrap_or_default();
-    // helper 的 stdout 已经交给 CLI 当读端，这里只是在等它退（它的 stderr 是 null）。
     let helper_status = helper_child.wait_with_output()?;
 
     Ok(Handshake {
@@ -337,19 +332,14 @@ fn spawn_pair_for(
     cli_stderr: Stdio,
     frames: usize,
 ) -> io::Result<(std::process::Child, std::process::Child)> {
-    // 匿名管道：Unix 是 `pipe(2)`，Windows 是 `CreatePipe`（句柄可继承）。
-    // 不用"临时文件"或"环境变量"：前者要收拾残局，后者会进子进程的环境块。
     let (cli_end, helper_end) = os_pipe::pipe()?;
 
     let mut cli = Command::new(program);
     cli.args(cli_args).arg("--passphrase-fd=0");
     if frames == 2 {
-        // 同一个 fd 上再读一帧：CLI 按"旧、新"顺序读，helper 按同样顺序写。
         cli.arg("--new-passphrase-fd=0");
     }
-    cli
-        // 通道交给 CLI 当 stdin；`Stdio::from` 把句柄转成子进程的 0 号。
-        .stdin(Stdio::from(cli_end))
+    cli.stdin(Stdio::from(cli_end))
         .stdout(cli_stdout)
         .stderr(cli_stderr);
 
@@ -365,23 +355,14 @@ fn spawn_pair_for(
             "新建卷" => "新卷口令",
             _ => "口令",
         })
-        // 窗口里的按钮与提示都用同一个动词：生成密钥不该写成"解锁"。
         .arg("--action")
         .arg(action);
     if frames == 2 {
-        // 两段：旧口令 + 新口令，helper 里多一个输入框，写完两帧才关窗。
         helper.arg("--frames").arg("2");
     }
-    helper
-        // 写端交给 helper 当 stdout：它只写这一帧（两段时写两帧，顺序=旧、新）。
-        .stdout(Stdio::from(helper_end))
-        .stderr(Stdio::null());
+    helper.stdout(Stdio::from(helper_end)).stderr(Stdio::null());
 
-    // 先起 helper（窗口先出现），再起干活的进程：用户输完之前 CLI 一直阻塞在读帧上。
     let helper_child = helper.spawn()?;
-    // `Command` 在 `spawn` 之后**仍然握着那份 `Stdio`**：不显式丢掉，父进程就一直
-    // 攥着写端，helper 退出后对端也等不到 EOF（实测：helper 成了 zombie，CLI 卡在
-    // 读帧上）。丢掉 = 父进程一个字节都没碰过，也一个端都不留。
     drop(helper);
     let cli_child = cli.spawn()?;
     drop(cli);

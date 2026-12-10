@@ -33,7 +33,6 @@ fn hundred_thousand_files_open_list_read_and_fsck() {
     assert_eq!(vol.body.volume_label, "qzsfs-empty-8gib");
     assert_eq!(vol.body.free_inodes, vol.body.inode_count - 100_041);
 
-    // 根目录 40 个子目录，每个子目录 2500 项（多块 + extent 节点）
     let root = vol.read_dir(0).unwrap();
     assert_eq!(root.len(), 42, "40 个目录 + . + ..");
 
@@ -52,7 +51,6 @@ fn hundred_thousand_files_open_list_read_and_fsck() {
         let n = vol.read_inode(ino).unwrap();
         eprintln!("raw ino {ino}: size {} mode {:o}", n.size, n.mode);
     }
-    // 抽查：每个目录的 f0000.txt 有内容，f0001.txt 是空文件
     for d in [0u64, 7, 39] {
         let p = format!("/d{d:04}/f0000.txt");
         let ino = vol.resolve(&p).unwrap();

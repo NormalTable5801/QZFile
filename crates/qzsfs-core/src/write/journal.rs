@@ -32,9 +32,6 @@ impl Volume {
         let commit_seq = seq;
         buf.extend_from_slice(&Frame::commit(commit_seq).encode(&self.keys.k_mac));
 
-        // 1. journal。**必须逐帧按 seq 定位**：journal 是环形的，一个事务跨过环尾时
-        //    连着往下写会越过 journal 区，直接覆盖后面的 inode 位图 / inode 表
-        //    （64 MiB 下第 33 个文件就会踩到，症状是 inode 表页读出来 Auth）。
         for (i, frame) in buf.chunks(FRAME_LEN).enumerate() {
             let seq = base + i as u64;
             let at = frame_offset(self.body.journal_start, self.body.journal_frames, seq);
@@ -42,34 +39,26 @@ impl Volume {
         }
         self.file.sync_all()?;
 
-        // 2. 提交点：先让超级块承认"这个事务在 journal 里已经完整"。
-        //    没有这一步，崩在 home 写到一半时超级块仍是旧的（head == tail），
-        //    开卷会以为 journal 是空的，位图/超级块计数就对不上了（断电 200 次
-        //    验收里第 151 次就是这么炸的）。tail 不动，head 推到 commit 之后。
         let old_tail = self.body.journal_tail;
         self.body.journal_head = commit_seq + 1;
         self.body.journal_tail = old_tail;
         self.write_superblock()?;
         #[cfg(test)]
         if self.crash_at == Some(1) {
-            // 模拟"commit 已落盘、home 一个字都没写"的瞬间掉电
             self.crash_at = None;
             return Ok(());
         }
 
-        // 3. home
         for p in &pending {
             self.apply_write(p)?;
         }
         self.file.sync_all()?;
 
-        // 4. 收尾超级块：head = tail = commit 之后
         self.body.last_seq = commit_seq;
         self.body.journal_head = commit_seq + 1;
         self.body.journal_tail = commit_seq + 1;
         self.body.write_ops += pending.len() as u64;
         let out = self.write_superblock();
-        // 事务落盘后位图副本作废，下次重新读盘，避免"内存里的旧值"覆盖新事务。
         self.blk_bits = None;
         self.ino_bits = None;
         out
@@ -101,7 +90,6 @@ impl Volume {
             self.write_at(at, frame)?;
         }
         self.file.sync_all()?;
-        // 把 head 推到 commit 之后（tail 不动）：这正是崩溃现场的样子。
         self.body.journal_head = commit_seq + 1;
         self.body.last_seq = commit_seq;
         self.write_superblock()

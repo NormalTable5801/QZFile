@@ -15,8 +15,6 @@ use crate::pass;
 
 /// `qzsfs fsck <镜像> [--passphrase-file 文件] [--porcelain]`
 pub(crate) fn fsck_cmd(args: &[String]) -> Result<(), u8> {
-    // `-y` 是 SPEC 里的修复档；修复引擎没有实现，就必须当场拒绝——
-    // 静默按只读跑一遍、然后回一个 0，是最坏的一种"假装"。
     if args.iter().any(|x| x == "-y") {
         eprintln!("本版本没有 fsck -y：修复引擎未实现，只有只读扫描");
         eprintln!("  能做的：`qzsfs fsck <镜像>` 看明细，再按 docs/ERRORS.md §4 处置");
@@ -46,7 +44,6 @@ fn fsck(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
     let mut vol = Volume::open(image, &pass).map_err(crate::exit_of)?;
     let report = vol.fsck().map_err(crate::exit_of)?;
     if porcelain {
-        // 机器可读：只看 stdout。明细仍在 stderr，退出码语义不变（0 干净 / 6 有问题）。
         println!("clean={}", u8::from(report.is_clean()));
         println!("issues={}", report.issues.len());
         println!("inodes={}", report.inodes_live);

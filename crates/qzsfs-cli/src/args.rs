@@ -109,7 +109,6 @@ pub(crate) fn parse_common(args: &[String]) -> Result<Args, u8> {
             }
         }
     }
-    // 同一个 fd 上两帧：先旧、后新。helper 也是这个顺序写。
     if pass.is_none() && new_pass.is_none() {
         match (pass_fd, new_pass_fd) {
             (Some(a), Some(b)) if a == b => {

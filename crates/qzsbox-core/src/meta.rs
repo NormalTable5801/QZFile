@@ -59,7 +59,6 @@ impl Meta {
         let mut meta = Self::default();
         for (index, field) in fields.iter().enumerate() {
             let (key, raw) = field.split_once(':').ok_or(BoxError::BadMeta)?;
-            // 键序固定：位置不对就是非规范形式
             if key != quote(KEYS[index]) {
                 return Err(BoxError::BadMeta);
             }
@@ -73,7 +72,6 @@ impl Meta {
             }
         }
 
-        // 规范形式的最终判据：重写一遍必须与原文逐字节相同
         if meta.to_json() != text {
             return Err(BoxError::BadMeta);
         }
@@ -139,7 +137,6 @@ fn parse_u64(raw: &str) -> Result<u64, BoxError> {
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return Err(BoxError::BadMeta);
     }
-    // 前导零不是规范形式（"007" 会被重写判据挡掉，这里先挡一次省得误导）
     if raw.len() > 1 && raw.starts_with('0') {
         return Err(BoxError::BadMeta);
     }
@@ -224,19 +221,12 @@ mod tests {
     #[test]
     fn rejects_non_canonical_forms() {
         let cases = [
-            // 未知键
             "{\"name\":\"a\",\"mtime\":1,\"mode\":420,\"note\":\"\",\"sender_hint\":\"x\",\"evil\":1}",
-            // 键序不对
             "{\"mtime\":1,\"name\":\"a\",\"mode\":420,\"note\":\"\",\"sender_hint\":\"x\"}",
-            // 逗号后有空格
             "{\"name\":\"a\", \"mtime\":1,\"mode\":420,\"note\":\"\",\"sender_hint\":\"x\"}",
-            // 前导零
             "{\"name\":\"a\",\"mtime\":007,\"mode\":420,\"note\":\"\",\"sender_hint\":\"x\"}",
-            // 缺一个键
             "{\"name\":\"a\",\"mtime\":1,\"mode\":420,\"note\":\"\"}",
-            // 不是对象
             "[]",
-            // 未转义的控制字符
             "{\"name\":\"a\nb\",\"mtime\":1,\"mode\":420,\"note\":\"\",\"sender_hint\":\"x\"}",
         ];
         for case in cases {

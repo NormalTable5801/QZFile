@@ -78,7 +78,6 @@ fn tamper_matrix() {
     let layout = Layout::from_total_blocks(spec.total_blocks).unwrap();
     let phys = hello_phys(&base, &pass);
 
-    // ① 数据块的 nonce 槽被改 → 读该文件必须 Auth
     {
         let img = clone_image(&base, "nonce");
         let (page, idx) = layout.nonce_slot(phys);
@@ -88,7 +87,6 @@ fn tamper_matrix() {
         assert!(matches!(vol.read_file(ino), Err(MountError::Auth)));
     }
 
-    // ② 数据块的 tag 槽被改 → Auth
     {
         let img = clone_image(&base, "tag");
         let (page, idx) = layout.tag_slot(phys);
@@ -98,7 +96,6 @@ fn tamper_matrix() {
         assert!(matches!(vol.read_file(ino), Err(MountError::Auth)));
     }
 
-    // ③ 目录块正文被改（根目录固定是数据区第 0 块）→ 列目录必须 Auth
     {
         let img = clone_image(&base, "dir");
         flip(&img, block_off(layout.data_start) + 100);
@@ -107,7 +104,6 @@ fn tamper_matrix() {
         assert!(matches!(vol.read_dir(root), Err(MountError::Auth)));
     }
 
-    // ④ inode 表页被改 → 读 inode 必须 Auth
     {
         let img = clone_image(&base, "inode");
         flip(&img, block_off(layout.inode_table_start) + 24);
@@ -115,7 +111,6 @@ fn tamper_matrix() {
         assert!(matches!(vol.read_inode(0), Err(MountError::Auth)));
     }
 
-    // ⑤ 块位图页被改 → fsck 必须报 Auth，而不是把卷判成"有 X 个问题"
     {
         let img = clone_image(&base, "bitmap");
         flip(&img, block_off(layout.block_bitmap_start) + 8);
@@ -123,7 +118,6 @@ fn tamper_matrix() {
         assert!(matches!(vol.fsck(), Err(MountError::Auth)));
     }
 
-    // ⑥ 两份超级块密文体都被改 → 两份都解不开就是 Auth（码 3），不能"降级成空卷"
     {
         let img = clone_image(&base, "sb");
         flip(&img, 2000); // A 的加密体里
@@ -131,7 +125,6 @@ fn tamper_matrix() {
         assert!(matches!(Volume::open(&img, &pass), Err(MountError::Auth)));
     }
 
-    // ⑦ 明文头 magic 被改（两份都改）→ Format（码 6），零密码学就拒
     {
         let img = clone_image(&base, "magic");
         flip(&img, 0);
@@ -142,7 +135,6 @@ fn tamper_matrix() {
         ));
     }
 
-    // ⑧ 镜像被截断到 1 MiB → 报错而不是越界 panic
     {
         let img = clone_image(&base, "trunc");
         let f = OpenOptions::new().write(true).open(&img).unwrap();

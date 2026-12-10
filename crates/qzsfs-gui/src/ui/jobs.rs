@@ -27,15 +27,12 @@ impl Gui {
                 Ok(()) => {
                     let path = self.app.volumes.get(idx).map(|v| v.path.clone());
                     if let Some(v) = self.app.volumes.get_mut(idx) {
-                        // 旧口令已经失效，内存里的"已解锁"视图不能继续冒充。
                         v.lock();
                     }
                     self.last_fsck = None;
-                    // 日志写路径不写行号：过两天回看"改口令：3"没人知道是哪个卷。
                     if let Some(p) = &path {
                         self.app.log.push(format!("改口令 {}", p.display()));
                     }
-                    // 挂着的会话用的是改之前的口令派生的会话密钥，重挂才换得掉。
                     let mounted = path.as_deref().is_some_and(|p| self.mounted_here(p));
                     self.app.note(
                         true,
@@ -52,7 +49,6 @@ impl Gui {
                 Ok(r) => {
                     let path = self.app.volumes.get(idx).map(|v| v.path.clone());
                     self.app.apply_fsck(idx, r.clone());
-                    // 结论跟着卷走：换到别的卷就不该再画出来。
                     self.last_fsck = path.map(|p| (p, r));
                 }
                 Err(e) => self.app.note(false, e),
@@ -78,7 +74,6 @@ impl Gui {
     fn on_boxed(&mut self, what: &str, ok: bool, stdout: &str, stderr: &str) {
         self.app.log.push(format!("qzsbox {what}"));
         if ok && what == "导出公钥" {
-            // 公钥跟着私钥走：记下它是哪把钥匙导出来的，换了就不显示。
             let key = self
                 .box_pub_pending
                 .take()
@@ -90,7 +85,6 @@ impl Gui {
             return;
         }
         if ok && what == "生成密钥对" {
-            // 旧公钥对应的那对钥匙要么被覆盖、要么换了路径，不能再挂在框里。
             self.box_pub = None;
             self.box_pub_pending = None;
         }
@@ -136,7 +130,6 @@ impl Gui {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
 
-        // 卷镜像那条路由自己会记一行"打开 …"，这里不再叠一条"拖入 …"。
         let mut log_drop = true;
         match classify_drop(&path, self.box_key.trim().is_empty(), head_magic(&path)) {
             DropTarget::Volume => {
@@ -147,7 +140,6 @@ impl Gui {
                 }
             }
             DropTarget::Capsule => {
-                // 既可能想开、也可能只想看头：两边都填上，用户按哪个按钮都顺。
                 self.box_open_in.clone_from(&shown);
                 self.qzsbox_path.clone_from(&shown);
                 self.app.notice = Some((true, format!("已放入「{name}」：可以开封或检视")));
@@ -184,14 +176,12 @@ impl Gui {
         }
         let tools = self.tools.clone();
         let label = what.to_string();
-        // 只有封装/开封按块流式，才有进度；生成密钥与导出公钥没有中间点。
         let mut args = args;
         if matches!(args.first().map(String::as_str), Some("seal" | "open")) {
             args.push("--progress=jsonl".to_string());
         }
 
         let job = Job::spawn_tracked(label.clone(), move |progress| {
-            // 子进程的 stderr 一行一行地来：进度行进进度条，其余收进提示文本。
             let mut notes = String::new();
             let mut on_line = |line: &str| {
                 if let Some((done, total)) = parse_progress_line(line) {
@@ -202,16 +192,12 @@ impl Gui {
                 }
             };
 
-            // 两个平台同一条路：G2a 之后口令通道是匿名管道（Unix pipe(2) / Windows CreatePipe），
-            // 不再有"Windows 不支持"这一说。
             let outcome: std::io::Result<(bool, String, String)> = if needs_pass {
                 qzsfs_gui::handshake::run_box_lines(&tools, &args, &mut on_line)
                     .map(|h| (h.is_ok(), h.cli_stdout, h.cli_stderr))
             } else {
                 run_qzsbox_lines(&tools.qzsbox, &args, &mut on_line)
             };
-            // 进度行只进进度条：`stderr` 里原样带着那些 JSON 行，直接拼进提示文本会把
-            // "最近一次动作"糊成一片 `{"t":"progress",...}`。这里按同一判据滤一遍。
             let strip_progress = |s: String| -> String {
                 s.lines()
                     .filter(|l| parse_progress_line(l).is_none())

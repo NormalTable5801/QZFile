@@ -43,28 +43,23 @@ fn create_form_validation_comes_from_core() {
         ..CreateForm::default()
     };
 
-    // 默认 8 GiB = 2 097 152 块
     let p = f.plan().unwrap();
     assert_eq!(p.blocks, 2_097_152);
 
-    // 非 4 KiB 对齐：65537 B 不是 4096 的整数倍
     f.size = "65537".to_string();
     assert!(f.plan().is_err(), "未对齐的容量必须被拒");
 
-    // 上界 16 TiB、下界 64 MiB
     f.size = "17T".to_string();
     assert!(f.plan().is_err());
     f.size = "32M".to_string();
     assert!(f.plan().is_err());
 
-    // 卷标按字节算：65 B 超限
     f.size = "64M".to_string();
     f.label = "x".repeat(65);
     assert!(f.plan().is_err());
     f.label = "短标".to_string();
     assert!(f.plan().is_ok());
 
-    // 路径空 / 尺寸不可解析
     f.path = "   ".to_string();
     assert!(f.plan().is_err());
     f.path = "/tmp/y.bin".to_string();
@@ -99,7 +94,6 @@ fn actions_echo_equivalent_cli() {
     };
     assert!(destroy.cli().contains("--yes"));
 
-    // 口令永远走文件/管道，不进 argv
     let with_pass = mount.cli_with_pass_file(&PathBuf::from("/tmp/p"));
     assert!(
         with_pass.contains("--passphrase-file /tmp/p"),
@@ -122,7 +116,6 @@ fn header_summary_reports_real_values_without_passphrase() {
 
 #[test]
 fn porcelain_info_fills_body_summary() {
-    // 这一段就是 `qzsfs info --porcelain` 的真实输出形状（64 MiB 卷）。
     let text = "\
 format_ver=1
 block_size=4096
@@ -164,16 +157,13 @@ fn porcelain_parsers_reject_garbage_instead_of_defaulting() {
 
     let (_keep, path) = built_volume("garbage");
     let mut view = VolumeView::open(&path).unwrap();
-    // 缺 inodes：必须报错，不能当成 0
     let err = view.apply_info("label=x\n").unwrap_err();
     assert!(err.contains("inodes"), "{err}");
     assert!(view.unlocked.is_none(), "解析失败不该留下半个摘要");
 
-    // 值不是整数
     let mut view2 = VolumeView::open(&path).unwrap();
     assert!(view2.apply_info("inodes=abc\n").is_err());
 
-    // fsck 的键同样较真
     let clean = "clean=1\nissues=0\ninodes=1\ndirs=1\nfiles=0\nsymlinks=0\ndata_blocks=1\n";
     let v = parse_fsck(clean).unwrap();
     assert!(v.clean);
@@ -256,11 +246,6 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
         "--porcelain".to_string(),
     ];
 
-    // 口令走文件塞给 helper 的 stdin，helper 再写成帧：GUI 这段代码一个字节都没写。
-    //
-    // 守卫必须先落到变量上：`scratch(..).join(..)` 是临时值，语句一结束
-    // 目录就被 `Drop` 删掉，后面的 `write` 直接 NotFound（testkit 文档开头
-    // 就写了这条，我按老写法抄了一遍）。
     let keep_pass = scratch("handshake");
     let pass_file = keep_pass.join("pass.txt");
     std::fs::write(&pass_file, format!("{PASS}\n")).unwrap();
@@ -279,7 +264,6 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
     view.apply_info(&hs.cli_stdout).unwrap();
     assert_eq!(view.unlocked.unwrap().label, "gui-test-vol");
 
-    // 取消路径：helper 没有输入 → 退出 3 → CLI 读帧拿到 EOF → 非 0
     let keep_empty = scratch("handshake-cancel");
     let empty = keep_empty.join("empty.txt");
     std::fs::write(&empty, "").unwrap();

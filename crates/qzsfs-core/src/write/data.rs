@@ -10,8 +10,6 @@ impl Volume {
     /// 否则大文件会被 journal 帧数卡死（64 MiB 卷只有 256 帧 ≈ 1 MiB）。
     pub fn write_file_at(&mut self, ino: u64, offset: u64, data: &[u8]) -> Result<u64, MountError> {
         let step = (self.txn_blocks() * BLOCK_SIZE) as usize;
-        // 跳过文件尾写（seek 到远处再写）会把中间那段"补零块"一次性塞进同一个事务，
-        // 光按 data.len() 切片挡不住这种。先用 truncate 分块把长度撑到位，再写数据。
         let end = offset.saturating_add(data.len() as u64);
         let old_size = self.read_inode(ino)?.size;
         if end > old_size && end - old_size > step as u64 {
@@ -67,7 +65,6 @@ impl Volume {
             node.extent_root = leaf;
         }
 
-        // 受影响块：先按需读出来（新块当作全 0），再改、再整块重封。
         let first = offset / BLOCK_SIZE;
         let last = (end - 1) / BLOCK_SIZE;
         let mut touched: std::collections::BTreeMap<u64, [u8; BS]> =
@@ -80,7 +77,6 @@ impl Volume {
             };
             touched.insert(logic, plain);
         }
-        // 扩长时，旧尾块超出旧 size 的尾巴必须清零（不能让旧内容露出来）。
         if new_blocks > old_blocks && old_blocks > 0 && old_size % BLOCK_SIZE != 0 {
             let tail = (old_size % BLOCK_SIZE) as usize;
             if let std::collections::btree_map::Entry::Vacant(v) = touched.entry(old_blocks - 1) {
@@ -99,8 +95,6 @@ impl Volume {
             plain[(from - block_start) as usize..(to - block_start) as usize]
                 .copy_from_slice(&data[src..src + (to - from) as usize]);
         }
-        // 新块要么在 `touched` 里（已被改成要写的内容），要么还没封过：位图置位但
-        // 没封过的块读出来是 Auth，所以剩下的新块补一次全 0 写。
         for logic in old_blocks..new_blocks {
             if !touched.contains_key(&logic) {
                 pending.push(self.pending_data(phys[logic as usize], &[0u8; BS])?);
@@ -128,7 +122,6 @@ impl Volume {
         old_leaf: u64,
         pending: &mut Vec<Pending>,
     ) -> Result<(Vec<Extent>, u64), MountError> {
-        // 连续物理块合并成一条 extent。
         let mut runs: Vec<Extent> = Vec::new();
         let mut i = 0usize;
         while i < phys.len() {
@@ -174,10 +167,6 @@ impl Volume {
 
     /// 按逻辑序取出一个文件当前占的全部数据块（有洞就是 `Format`，写路径不接受洞）。
     pub(crate) fn phys_of(&mut self, node: &Inode) -> Result<Vec<u64>, MountError> {
-        // 旧实现是"每个逻辑块调一次 `map_block`"，而 `map_block` 每次都
-        // `collect_extents`（读整棵 extent 树 + 排序）。写 1 GiB 时这是
-        // 26 万次 × 1024 个叶节点 = 天文数字的块解密，实测 10 分钟写不完。
-        // 现在整棵树只在**这里读一次**，然后按 extent 顺序平铺展开。
         let blocks = node.data_blocks();
         let extents = self.collect_extents(node)?;
         let mut out = Vec::with_capacity(blocks as usize);
@@ -219,8 +208,6 @@ impl Volume {
 
         if new_blocks < old_blocks {
             let mut free: Vec<u64> = phys.split_off(new_blocks as usize);
-            // 缩到 ≤ 4 块才把叶节点还回去；还大于 4 块就得继续用那个叶节点，
-            // 先还再复用会让 inode 指着一个位图里已经清掉的块（fsck 报 node-not-in-bitmap）。
             let reusable = if new_blocks > 4 { old_leaf } else { 0 };
             if old_leaf != 0 && reusable == 0 {
                 free.push(old_leaf);
@@ -231,7 +218,6 @@ impl Volume {
             node.inline_extents = ext;
             node.extent_root = leaf;
         } else if new_blocks > old_blocks {
-            // 旧尾块超出旧 size 的部分清零：扩出来的部分必须是 0，不能带出旧尾巴。
             if old_blocks > 0
                 && node.size % BLOCK_SIZE != 0
                 && let Some(last) = phys.last().copied()
@@ -243,7 +229,6 @@ impl Volume {
             }
             let add = new_blocks - old_blocks;
             let run = self.alloc_run(add, &mut pending)?;
-            // 新块必须真的写下去（全 0 密文）：位图置位但没封过的块读出来是 Auth。
             for idx in &run {
                 pending.push(self.pending_data(*idx, &[0u8; BS])?);
             }

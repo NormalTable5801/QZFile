@@ -272,7 +272,6 @@ impl KeyFile {
             return Err(BoxError::BadKeyFile);
         }
 
-        // 公钥必须真的由私钥算出：文件里存的公钥若被改过，指纹就会说谎
         if x25519_public_from_secret(&enc_secret) != enc_public
             || ed25519_public_from_seed(&sign_secret) != sign_public
         {
@@ -369,8 +368,6 @@ mod tests {
         let mut rng = rng();
         let bytes = key().to_bytes(b"pw", FAST, &mut rng).unwrap();
 
-        // 位翻转要保持在"参数仍然合法"的范围内（8→9 / 1→3），
-        // 否则会先被参数范围挡成 6，验不到 AAD 这一层。
         for offset in [12usize, 16, 20, 24, 55, 56, 79] {
             let mut bad = bytes.clone();
             bad[offset] ^= if offset == 12 { 0x01 } else { 0x02 };
@@ -381,7 +378,6 @@ mod tests {
 
     #[test]
     fn public_key_mismatch_is_rejected() {
-        // 手工构造一份 blob，公钥与私钥不一致：解析必须拒绝
         let key = key();
         let mut blob = Vec::new();
         blob.push(KEY_VERSION);

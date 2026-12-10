@@ -34,7 +34,6 @@ pub fn seal_superblock(
     block: &[u8; 4096],
     body_plain: &[u8; SB_BODY_PLAIN_LEN],
 ) -> Result<[u8; 4096], QsError> {
-    // `PlainHeader::parse` 按设计要求整块（0..4096 可读），所以入参就是整块。
     let parsed = PlainHeader::parse(block).map_err(|_| QsError::Format)?;
     parsed.validate().map_err(|_| QsError::Format)?;
     let nonce: [u8; NONCE_LEN] = parsed.sb_nonce();
@@ -68,7 +67,6 @@ pub fn open_superblock(
     block: &[u8; 4096],
 ) -> Result<([u8; SB_BODY_PLAIN_LEN], u64), QsError> {
     let header = &block[..SB_HEADER_LEN];
-    // 同样按整块解析：`PlainHeader::parse` 要求 0..4096 可读。
     let parsed = PlainHeader::parse(block).map_err(|_| QsError::Format)?;
     parsed.validate().map_err(|_| QsError::Format)?;
 

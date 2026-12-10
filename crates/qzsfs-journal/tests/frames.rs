@@ -58,7 +58,6 @@ fn commit_roundtrip_has_empty_payload() {
 fn any_single_byte_change_fails_authentication() {
     let k = key(0x44);
     let bytes = Frame::data(3, 700, [7u8; 12], &[0x5a; PAYLOAD_LEN]).encode(&k);
-    // HMAC 覆盖前 4164 B：这一段的任何一字节都必须报 Auth
     for at in [0usize, 8, 12, 20, 24, 40, 4163] {
         let mut bad = bytes;
         bad[at] ^= 0x01;
@@ -67,11 +66,9 @@ fn any_single_byte_change_fails_authentication() {
             "偏移 {at} 改一字节之后仍被接受"
         );
     }
-    // tag 本身被改
     let mut bad = bytes;
     bad[4164] ^= 0x01;
     assert!(matches!(Frame::decode(&bad, &k), Err(JournalError::Auth)));
-    // 尾部 pad 不在 HMAC 覆盖内，但必须由结构检查挡住
     let mut bad = bytes;
     bad[4180] ^= 0x01;
     assert!(
@@ -105,7 +102,6 @@ fn desc_target_limit_is_enforced_at_construction() {
 #[test]
 fn type_and_length_must_agree() {
     let k = key(0x55);
-    // 合法签名下把 commit 的 len 写成 4124：过得了认证，但结构检查必须挡住。
     let mut f = Frame::commit(2);
     f.len = PAYLOAD_LEN as u32;
     let bytes = f.encode(&k);
@@ -114,7 +110,6 @@ fn type_and_length_must_agree() {
         Err(JournalError::Format("commit 的 len 必须是 0"))
     );
 
-    // data 帧把 len 改小同样要挡。
     let mut f = Frame::data(4, 10, [0u8; 12], &[9u8; PAYLOAD_LEN]);
     f.len = 100;
     assert_eq!(
@@ -122,7 +117,6 @@ fn type_and_length_must_agree() {
         Err(JournalError::Format("data 的 len 必须是 4124"))
     );
 
-    // desc 的 len 必须是 8 的倍数。
     let mut f = Frame::desc(5, &[1, 2]).unwrap();
     f.len = 9;
     assert_eq!(
@@ -144,7 +138,6 @@ fn replay_applies_only_committed_transactions() {
         Frame::desc(1, &[10]).unwrap(),
         Frame::data(2, 10, [1u8; 12], &sealed(0xaa)),
         Frame::commit(3),
-        // 第二个事务没有 commit：整体丢弃
         Frame::desc(4, &[11]).unwrap(),
         Frame::data(5, 11, [2u8; 12], &sealed(0xbb)),
     ];
@@ -166,7 +159,6 @@ fn sequence_gap_resets_grouping() {
     let frames = vec![
         Frame::desc(1, &[10]).unwrap(),
         Frame::data(2, 10, [0u8; 12], &[1u8; PAYLOAD_LEN]),
-        // 缺了 seq 3，下面这条 commit 不能把上面那组"补定型"
         Frame::commit(4),
     ];
     assert!(committed_writes(&frames).is_empty());
@@ -188,7 +180,6 @@ fn data_without_desc_is_ignored() {
 fn frame_offset_wraps_by_slot_count() {
     use qzsfs_journal::{FRAME_LEN, frame_offset};
 
-    // journal 从块 3 开始，256 帧的环
     assert_eq!(frame_offset(3, 256, 0), 3 * 4096);
     assert_eq!(frame_offset(3, 256, 1), 3 * 4096 + FRAME_LEN as u64);
     assert_eq!(frame_offset(3, 256, 256), 3 * 4096, "第 256 帧回到 0 号槽");

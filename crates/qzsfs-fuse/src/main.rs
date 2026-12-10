@@ -14,7 +14,6 @@
 //! 写会话文件、开本机 socket；`status` / `cancel` / `unmount` / GUI 都连它。
 //! `--control-only` 只起会话不挂内核（沙箱与 CI 的协议联调用）。
 
-// 平台范围：Windows / Linux。第三种目标在这里红。
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
 
@@ -96,7 +95,6 @@ fn find_in_path(prog: &str) -> Option<PathBuf> {
             }
         }
     }
-    // PATH 被裁过的环境（systemd unit、容器 entrypoint）里，这几条常常是唯一线索。
     for dir in ["/bin", "/usr/bin", "/sbin", "/usr/sbin"] {
         let cand = Path::new(dir).join(prog);
         if cand.is_file() {
@@ -245,8 +243,6 @@ struct Opts {
 #[cfg(unix)]
 impl Opts {
     fn new() -> Self {
-        // 三种来源（环境变量 / 文件 / H4 的 fd 帧）都收进 Zeroizing：
-        // 用完即擦，不依赖"编译器应该会覆盖"。
         Self {
             image: None,
             mountpoint: None,
@@ -277,8 +273,6 @@ impl Opts {
             eprintln!("--passphrase-fd 要一个整数，而不是 {raw:?}");
             return Err(ExitCode::from(1));
         };
-        // fd 0/1/2 直接走标准流：调用方塞的可能是 socketpair，
-        // `/proc/self/fd` 对 socket 打不开。
         let frame = if n == 0 {
             qzsfs_format::pass_frame::read_frame(&mut std::io::stdin().lock())
         } else {
@@ -438,8 +432,6 @@ fn run_control_only(session: Option<&Session>, mountpoint: &Path) -> ExitCode {
         mountpoint.display(),
         session.map_or_else(|| "-".to_string(), |s| s.shared.info.session.clone())
     );
-    // Ctrl-C 在这里就是"退出"：control-only 不挂内核，没什么要收尾的。
-    // 信号钩子刻意装在它之后：提前装会把"信号先到、挂载后到"变成竞态。
     let code = match session {
         Some(s) => loop {
             if s.shared.unmount_requested() {
@@ -482,9 +474,6 @@ fn install_teardown_watcher(session: Option<&Session>, mountpoint: &Path) {
     let shared = session.map(|s| std::sync::Arc::clone(&s.shared));
     let mnt = mountpoint.to_string_lossy().into_owned();
     std::thread::spawn(move || {
-        // `seen_mounted` 防一个真实竞态：信号可能比 `mount2` 更早到。
-        // 那时去摘挂载什么也做不了，只能等它挂上再摘。否则会留下一个
-        // "谁也没卸"的挂载点，而进程还活着。
         let mut seen_mounted = false;
         loop {
             seen_mounted |= qzsfs_control::is_mounted(&mnt);
@@ -552,7 +541,6 @@ fn run() -> ExitCode {
         Ok(t) => t,
         Err(e) => {
             eprintln!("开卷失败：{e}");
-            // 挂载点是这次建的、又没挂上：别把自己的垃圾留给用户。
             cleanup_mountpoint(mountpoint, created_mountpoint);
             return ExitCode::from(e.exit_code());
         }
@@ -566,7 +554,6 @@ fn run() -> ExitCode {
         return run_control_only(session.as_ref(), mountpoint);
     }
 
-    // 信号收尾：Ctrl-C 走与 `qzsfs unmount` 完全相同的路径。
     install_shutdown_hook();
     install_teardown_watcher(session.as_ref(), mountpoint);
     install_mounted_reporter(session.as_ref(), mountpoint);
@@ -581,8 +568,6 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            // 不再写"（需要 /dev/fuse 与 fusermount3）"那种固定文案：
-            // 真实原因可能是挂载点不存在、目录已被占用、权限不足，四类的处置完全不同。
             eprintln!("挂载失败：{e}");
             eprintln!("  {}", mount_error_hint(&e, mountpoint));
             cleanup_mountpoint(mountpoint, created_mountpoint);

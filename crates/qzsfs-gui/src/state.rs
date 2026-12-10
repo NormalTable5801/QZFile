@@ -304,12 +304,9 @@ impl CreateForm {
         let bytes = qzsfs_format::parse_size(&size_text).map_err(|e| format!("标称容量：{e}"))?;
         let layout = Layout::from_size_bytes(bytes).map_err(|e| format!("标称容量：{e}"))?;
         let label = self.label.trim().to_string();
-        // String::len 就是字节数，卷标上限按字节判（和 qzsfs-mkfs 一致）。
         if label.len() > 64 {
             return Err(format!("卷标 {} B，超过 64 B", label.len()));
         }
-        // 目标已存在就**别弹口令窗**：GUI 没有"覆盖"这个动作（CLI 的 `--force`）。
-        // 不拦的话，用户会先把口令敲完，再看到"目标已存在"。白输一次。
         if Path::new(path_text).exists() {
             return Err(format!("{path_text} 已存在；换个名字，或先手动删掉"));
         }
@@ -751,13 +748,7 @@ impl MountJob {
 
     /// 收一条快照/进度/错误。UI 每帧调一次；内部自己节流。
     pub fn poll(&mut self) {
-        // 1) 后端要跑完 KDF 才会**写出会话文件**；在那之前"连不上"是正常的，不是错误。
-        //
-        //    判据刻意不用"socket 文件存在"：Unix 上那是真文件，Windows 上
-        //    socket 只是个管道名（`\\.\pipe\...`），`Path::exists()` 恒 false——
-        //    按文件判会让 Windows 的 GUI 永远停在"开卷中"。会话文件两边都有，用它。
         if self.attach.is_none() && self.exit.is_none() {
-            // `is_none_or`：还没试过（`None`）就当作"该试一次"，语义与 `map_or(true, …)` 相同。
             let due = self
                 .last_try
                 .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(200));
@@ -766,7 +757,6 @@ impl MountJob {
                 if let Some(info) = qzsfs_control::find_by_id(&self.dir, &self.session) {
                     match Attach::connect(&info) {
                         Ok(a) => {
-                            // 刚连上就要一份现状：Ready 之外第一帧要是 stat。
                             let _ = a.send(qzsfs_control::Command::Stat);
                             self.attach = Some(a);
                         }
@@ -775,7 +765,6 @@ impl MountJob {
                 }
             }
         }
-        // 2) 取事件
         if let Some(a) = self.attach.as_mut() {
             for ev in a.drain() {
                 match ev {
@@ -796,13 +785,11 @@ impl MountJob {
                 }
             }
         }
-        // 3) 子进程退了没有
         if self.exit.is_none()
             && let Ok(Some(status)) = self.cli.try_wait()
         {
             self.exit = Some(status.code().unwrap_or(-1));
         }
-        // 4) helper 无辜躺在那儿（用户没关窗就解锁完了？）：收掉它，别留僵尸
         if let Some(h) = self.helper.as_mut()
             && matches!(h.try_wait(), Ok(Some(_)))
         {

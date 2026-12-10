@@ -22,8 +22,6 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        // 落在 target/scratch，不进 %TEMP%：一个 64 MiB 卷，x86 上留下一份
-        // 就够让系统盘难看。
         let keep = Scratch::dir(tag);
         let dir = keep.dir_path().to_path_buf();
         let image = dir.join("vol.img");
@@ -227,7 +225,6 @@ fn put_then_cat_roundtrip() {
     assert_eq!(code, 0, "stderr: {err}");
     assert_eq!(out, b"written through the CLI\n");
 
-    // 再 put 同名：退出码 7（EEXIST），且不破坏原文件
     let (code, _, err) = fx.run_env(
         &[
             "put",
@@ -282,11 +279,9 @@ fn mkdir_put_mv_rm_rmdir_and_fsck_stay_clean() {
     assert_eq!(code, 0);
     assert_eq!(out, b"payload\n");
 
-    // 非空目录不能删
     assert_eq!(fx.run_env(&["rmdir", img, "/d"], env).0, 7);
     assert_eq!(fx.run_env(&["rm", img, "/d/q.txt"], env).0, 0);
     assert_eq!(fx.run_env(&["rmdir", img, "/d"], env).0, 0);
-    // 删不存在的
     assert_eq!(fx.run_env(&["rm", img, "/d/q.txt"], env).0, 1);
 
     let (code, out, err) = fx.run_env(&["fsck", img], env);
@@ -310,12 +305,10 @@ fn mv_moves_a_whole_directory() {
         0
     );
     assert_eq!(fx.run_env(&["mv", img, "/src", "/dst/moved"], env).0, 0);
-    // 老路径没了，新路径整棵都在
     assert_eq!(fx.run_env(&["cat", img, "/src/in.txt"], env).0, 1);
     let (code, out, _) = fx.run_env(&["cat", img, "/dst/moved/in.txt"], env);
     assert_eq!(code, 0);
     assert_eq!(out, b"inner\n");
-    // 不能把目录挪进自己的子树（不能静默成功，也不能把树弄坏）
     assert_eq!(fx.run_env(&["mkdir", img, "/dst/moved/sub"], env).0, 0);
     assert_ne!(
         fx.run_env(&["mv", img, "/dst/moved", "/dst/moved/sub/loop"], env)
@@ -382,7 +375,6 @@ fn create_builds_a_volume_that_fsck_accepts() {
     let (code, _, err) = run_bin(&["fsck", i, "--passphrase-file", p]);
     assert_eq!(code, 0, "create 出来的卷 fsck 必须干净：{err}");
 
-    // 目标已存在 → 7（不许静默截断别人的卷）
     let (code, _, err) = run_bin(&["create", i, "--passphrase-file", p]);
     assert_eq!(code, 7, "{err}");
     assert!(err.contains("目标已存在"), "{err}");
@@ -399,7 +391,6 @@ fn create_builds_a_volume_that_fsck_accepts() {
     ]);
     assert_eq!(code, 0, "{err}");
 
-    // 参数校验：不对齐 / 太小 / 没口令，一律 1，且不落盘
     let x1 = dir.join("x1.qzs");
     let x2 = dir.join("x2.qzs");
     let x3 = dir.join("x3.qzs");
@@ -449,12 +440,10 @@ fn doctor_reports_healthy_and_refuses_garbage() {
     assert!(out.contains("结论：健康"), "{out}");
     assert!(out.contains("fsck"), "{out}");
 
-    // 不带口令：结构段照跑，卷内段跳过，退出码仍是 0
     let (code, out, _) = fx.run(&["doctor", img]);
     assert_eq!(code, 0);
     assert!(String::from_utf8_lossy(&out).contains("跳过：需要口令"));
 
-    // 垃圾文件：三块头都过不了 → 6
     let junk = fx.dir.join("junk.bin");
     std::fs::write(&junk, vec![0u8; 8192]).unwrap();
     let (code, _, _) = fx.run(&["doctor", junk.to_str().unwrap()]);
@@ -470,7 +459,6 @@ fn passwd_switches_slots_through_cli() {
     std::fs::write(&new_file, "new-secret\n").unwrap();
     let np = new_file.to_str().unwrap();
 
-    // 没给新口令 → 1
     assert_eq!(
         fx.run_env(&["passwd", img, "--passphrase-file", pf], None)
             .0,
@@ -490,7 +478,6 @@ fn passwd_switches_slots_through_cli() {
     );
     assert_eq!(code, 0, "{err}");
 
-    // 旧口令 → 5；新口令能读出原文件
     assert_eq!(fx.run_env(&["ls", img, "--passphrase-file", pf], None).0, 5);
     let (code, out, _) = fx.run_env(&["cat", img, "/hello.txt"], Some("new-secret"));
     assert_eq!(code, 0);
@@ -503,7 +490,6 @@ fn destroy_needs_yes_and_makes_unlock_impossible() {
     let img = fx.image.to_str().unwrap();
     let pf = fx.pass_file.to_str().unwrap();
 
-    // 没有 --yes 一律拒绝
     assert_eq!(
         fx.run_env(&["destroy", img, "--passphrase-file", pf], None)
             .0,
@@ -514,7 +500,6 @@ fn destroy_needs_yes_and_makes_unlock_impossible() {
     assert_eq!(code, 0, "{err}");
 
     assert_eq!(fx.run_env(&["ls", img, "--passphrase-file", pf], None).0, 5);
-    // 结构仍合法：info 不碰密码学，照样出报告
     assert_eq!(fx.run(&["info", img]).0, 0);
 }
 
@@ -533,10 +518,6 @@ fn status_never_lies_about_mounts() {
 }
 
 // ── porcelain：给 GUI / 脚本的机器可读面 ────────────────────────────────
-//
-// 这两条守的是"白名单"，不是"能解析"：
-// `info --porcelain` 是 GUI 面板与脚本的输入，多一个键没人会立刻发现，
-// 少一个键却会让调用方拿到空值。所以键集必须**恰好等于**下面这份清单。
 
 #[test]
 fn info_porcelain_keys_are_exactly_the_whitelist() {
@@ -564,8 +545,6 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
     assert_eq!(unique.len(), keys.len(), "有重复的键：{keys:?}");
 
     let mut expected = vec![
-        // F14 新增（只加不改）：逻辑长度、物理占用、是否稀疏。
-        // "physical usage" 是 M0「Capacity and sparseness」明写要报的数。
         "allocated_bytes",
         "block_size",
         "body_total_blocks",

@@ -19,7 +19,6 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        // target/scratch，不进 %TEMP%。
         let keep = Scratch::dir(tag);
         let spec = ImageSpec {
             files: vec![
@@ -59,7 +58,6 @@ fn root_is_fuse_ino_one_and_is_a_directory() {
 fn lookup_maps_qzsfs_ino_zero_based_to_fuse_one_based() {
     let fx = Fixture::new("lookup");
     let mut tree = fx.tree();
-    // qzsfs: 根 0、hello.txt 1、big.bin 2 → fuse: 1 / 2 / 3
     let hello = tree.lookup(1, "hello.txt").unwrap();
     assert_eq!(hello.ino, 2);
     assert_eq!(hello.kind, FileType::RegularFile);
@@ -104,7 +102,6 @@ fn readdir_lists_dot_dotdot_and_files() {
             .all(|k| *k == FileKind::Dir || *k == FileKind::File)
     );
 
-    // offset 是"从第几条开始"：跳过前 2 条应只剩两个文件
     let rest = tree.readdir(1, 2).unwrap();
     assert_eq!(rest.len(), 2);
     assert!(rest.iter().all(|e| e.kind == FileKind::File));
@@ -160,7 +157,6 @@ fn writable_tree_creates_writes_and_unlinks() {
         assert_eq!(tree.write(file.ino, 0, b"hello via fuse").unwrap(), 14);
         let got = tree.read(file.ino, 0, 100).unwrap();
         assert_eq!(got, b"hello via fuse");
-        // 偏移写扩展
         assert_eq!(tree.write(file.ino, 14, b"!").unwrap(), 1);
         assert_eq!(tree.read(file.ino, 0, 100).unwrap(), b"hello via fuse!");
 
@@ -169,7 +165,6 @@ fn writable_tree_creates_writes_and_unlinks() {
         tree.unlink(1, "moved.txt").unwrap();
         tree.rmdir(1, "newdir").unwrap();
     }
-    // 只读打开看到的是写后的样子
     let mut tree = fx.tree();
     assert!(!tree.is_writable());
     let root = tree.readdir(1, 0).unwrap();
@@ -183,19 +178,16 @@ fn symlink_link_and_setattr_flow_through_the_tree() {
     let mut tree = fx.tree_rw();
     let root = 1;
 
-    // 符号链接：建、读目标、看起来是 Link
     let link = tree.symlink(root, "shortcut", "hello.txt").unwrap();
     assert_eq!(link.kind, FileType::Symlink);
     assert_eq!(tree.readlink(link.ino).unwrap(), b"hello.txt");
 
-    // 硬链接：nlink 变 2，两条名字查得到同一个 inode
     let target = tree.lookup(root, "hello.txt").unwrap();
     let linked = tree.link(target.ino, root, "alias.txt").unwrap();
     assert_eq!(linked.ino, target.ino);
     assert_eq!(linked.nlink, 2);
     assert_eq!(tree.lookup(root, "alias.txt").unwrap().ino, target.ino);
 
-    // chmod / chown / utimes
     let after = tree.chmod(target.ino, 0o600).unwrap();
     assert_eq!(after.perm & 0o777, 0o600);
     let after = tree.chown(target.ino, Some(1000), Some(1000)).unwrap();
@@ -203,7 +195,6 @@ fn symlink_link_and_setattr_flow_through_the_tree() {
     let after = tree.utimes(target.ino, Some(0), Some(0)).unwrap();
     assert_eq!(after.mtime, std::time::UNIX_EPOCH);
 
-    // 删掉 alias 之后 inode 还在（nlink 回到 1）
     tree.unlink(root, "alias.txt").unwrap();
     assert_eq!(tree.lookup(root, "hello.txt").unwrap().nlink, 1);
     assert_eq!(tree.read(target.ino, 0, 5).unwrap(), b"hello");
@@ -240,15 +231,12 @@ fn write_back_cache_batches_small_writes_and_shows_size_before_flush() {
     let dir = tree.mkdir(1, "d").unwrap();
     let file = tree.create(dir.ino, "f.bin").unwrap();
 
-    // 四次相邻的 4 KiB 写：应当只攒在缓存里
     for i in 0..4u64 {
         let byte = (i + 1) as u8;
         tree.write(file.ino, i * 4096, &vec![byte; 4096]).unwrap();
     }
-    // 没落盘时 stat 也要看到新长度，否则内核按旧 size 截断
     assert_eq!(tree.attr(file.ino).unwrap().size, 16384);
 
-    // read 会先把缓存刷下去，再按偏移切
     let got = tree.read(file.ino, 0, 16384).unwrap();
     assert_eq!(got.len(), 16384);
     for i in 0..4usize {
@@ -268,22 +256,17 @@ fn write_back_cache_splits_distant_writes_and_flushes_on_truncate() {
     let dir = tree.mkdir(1, "d").unwrap();
     let file = tree.create(dir.ino, "f.bin").unwrap();
 
-    // 第一段 0..4096
     tree.write(file.ino, 0, &[0xAA; 4096]).unwrap();
-    // 隔得很远的一段：必须先把第一段落盘，再换一段缓存
     tree.write(file.ino, 1 << 20, &[0xBB; 4096]).unwrap();
-    // 中间是洞，读的时候补零
     let got = tree.read(file.ino, 0, (1 << 20) + 4096).unwrap();
     assert_eq!(got.len(), (1 << 20) + 4096);
     assert!(got[..4096].iter().all(|b| *b == 0xAA));
     assert!(got[4096..1 << 20].iter().all(|b| *b == 0));
     assert!(got[1 << 20..].iter().all(|b| *b == 0xBB));
 
-    // 再写一点缓存，然后 truncate：必须先落盘再改长度
     tree.write(file.ino, 0, &[0xCC; 100]).unwrap();
     let attr = tree.set_size(file.ino, 200).unwrap();
     assert_eq!(attr.size, 200);
-    // 前 100 字节是刚写下去的，后面是原来那块 0xAA（截断不擦内容）
     let got = tree.read(file.ino, 0, 200).unwrap();
     assert!(got[..100].iter().all(|b| *b == 0xCC));
     assert!(got[100..].iter().all(|b| *b == 0xAA));
@@ -298,13 +281,11 @@ fn readahead_serves_sequential_small_reads() {
     let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
     tree.write(file.ino, 0, &data).unwrap();
 
-    // 一页一页读：第一次取一窗，后面都命中窗口，内容必须一致
     for off in (0..data.len()).step_by(4096) {
         let got = tree.read(file.ino, off as u64, 4096).unwrap();
         let end = (off + 4096).min(data.len());
         assert_eq!(got, data[off..end], "偏移 {off}");
     }
-    // 写一笔之后窗口必须失效，否则会读到旧字节
     tree.write(file.ino, 100, &[0xFF; 10]).unwrap();
     assert_eq!(tree.read(file.ino, 96, 20).unwrap(), {
         let mut want = data[96..116].to_vec();

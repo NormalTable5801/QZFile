@@ -72,7 +72,6 @@ fn install_cjk_font(ctx: &egui::Context) {
         ctx.set_fonts(fonts);
         return;
     }
-    // 找不到就继续跑：ASCII 还看得见，只是中文会变方框。不静默，日志里会留痕。
 }
 
 impl eframe::App for Gui {
@@ -89,24 +88,17 @@ impl eframe::App for Gui {
 impl Gui {
     /// 每帧先把后台状态收一遍：拖入、作业、挂载会话、附加会话、会话目录、日志窗口。
     pub(crate) fn tick(&mut self, ctx: &egui::Context) {
-        // 拖进来的文件先归位（见 `accept_dropped`），再画界面：
-        // 同一帧就能看见输入框里已经有了路径。
         self.accept_dropped(ctx);
 
-        // 每帧先收后台作业的结果，再画界面：跑完的那一帧就已经是新状态。
         if let Some(done) = self.job.as_mut().and_then(Job::poll) {
             self.job = None;
             self.apply_job(done);
         }
-        // 挂载会话：每帧问一次（Attach 内部 500 ms 一次 Ping，UI 这边只搬结果）。
         let mut live = false;
         if let Some(m) = self.mount.as_mut() {
             m.poll();
             live = m.exit.is_none();
         }
-        // 正常收尾（卸载成功 / 卷摘干净后退出码 0）就不该留记录：面板要回到
-        // "可以再挂一次"的样子，而不是停在"后端已退出（0）"等用户手点清理。
-        // 非 0 的**留着**，那种是"为什么退了"，得让人看见。
         let finished = self.mount.as_ref().and_then(|m| {
             (m.exit == Some(0)).then(|| (m.session.clone(), m.mountpoint.display().to_string()))
         });
@@ -122,7 +114,6 @@ impl Gui {
                     self.attached_stat = Some(stat);
                 }
             }
-            // 对端 bye（或被别人结束）之后，卡片不该留着一个已经不在的会话。
             if a.closed() {
                 let name = self
                     .attached_stat
@@ -136,32 +127,24 @@ impl Gui {
                 live = true;
             }
         }
-        // 会话目录 2 s 扫一次：CLI 起的会话也要出现在列表里。
         if self.sessions_at.elapsed() >= Duration::from_secs(2) {
             self.sessions = list_sessions(&qzsfs_control::session_dir());
             self.sessions_at = Instant::now();
         }
-        // 日志是内存里的一段滚动窗口：只留最近 500 条。挂载跑一晚上会攒下成千上万
-        // 条进度行，不砍就一直涨。
         const LOG_KEEP: usize = 500;
         if self.app.log.len() > LOG_KEEP {
             let over = self.app.log.len() - LOG_KEEP;
             self.app.log.drain(..over);
         }
         let busy = self.job.is_some();
-        // 会话列表 2 s 刷一次：界面静止时也得让这条定时醒来，否则外部会话退出后
-        // 左栏会一直挂着一条点不动的死条目。
         ctx.request_repaint_after(Duration::from_secs(2));
         if busy || live {
-            // 作业在跑：让计时器每帧刷新，否则窗口静止时数字不动。
             ctx.request_repaint();
         }
     }
 
     /// 顶栏那句提示到点自己撤掉：成功 4 s、失败 12 s（要看路径）。
     pub(crate) fn notice_tick(&mut self) {
-        // 提示只属于"刚发生的那个动作"：不然一小时前那句红字会一直挂在顶栏上，
-        // 看起来像现在的错。
         let cur = self.app.notice.as_ref().map(|(ok, m)| (*ok, m.clone()));
         match (&cur, &self.notice_seen) {
             (Some((ok, m)), Some((seen, at))) if seen == m => {
@@ -183,7 +166,6 @@ impl Gui {
                 ui.heading("QZSFS 管理台");
                 ui.with_layout(ELayout::right_to_left(Align::Center), |ui| {
                     if !self.tools.complete() {
-                        // 装错了就说清楚：缺哪个二进制、它去哪儿找过（同目录 → PATH）。
                         ui.label(
                             RichText::new(format!(
                                 "找不到 {} 或 {}：需要口令的动作不可用",
@@ -207,8 +189,6 @@ impl Gui {
                             RichText::new(format!("{}… {:.1} s", job.what, job.elapsed_secs()))
                                 .color(Color32::from_rgb(0x4a, 0x90, 0xd9)),
                         );
-                        // 只有分块的动作才有字节进度；KDF 这类没有中间点的作业
-                        // 就停在"跑了多久"，不画一根永远不动的空条。
                         if let Some((done, total)) = job.snapshot() {
                             ui.add(
                                 egui::ProgressBar::new(done as f32 / total as f32)
@@ -265,7 +245,6 @@ impl Gui {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     self.attached_card(ui);
-                    // 新建卷默认折起来：它是低频动作，展开会挤掉下面的挂载/检视。
                     egui::CollapsingHeader::new(RichText::new("新建卷").strong())
                         .id_salt("create-fold")
                         .default_open(false)

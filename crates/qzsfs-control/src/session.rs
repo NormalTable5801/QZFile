@@ -168,10 +168,8 @@ impl Session {
     /// "以为有控制通道其实没有"比"没有"更难查。
     pub fn start(opts: StartOptions) -> io::Result<Self> {
         let socket_path = opts.dir.join(format!("{}.sock", opts.session));
-        // 先拿锁、再写会话文件：只要会话文件被人看见，锁就一定在持有者手里。
         let lock = SessionLock::acquire(&opts.dir, &opts.session)?;
         let listener = Arc::new(Listener::bind(&socket_path)?);
-        // 载体自己决定"地址"长什么样：Unix 是文件路径，Windows 是 `\\.\pipe\...`。
         let info = SessionInfo {
             protocol: PROTOCOL,
             session: opts.session.clone(),
@@ -203,11 +201,9 @@ impl Session {
                 match accept_listener.accept() {
                     Ok(conn) => {
                         let s = Arc::clone(&accept_shared);
-                        // 一个客户端一条线程：GUI 那条长连接不能把 `status` 堵死。
                         std::thread::spawn(move || serve(conn, s));
                     }
                     Err(e) => {
-                        // 监听器关了 = 会话结束，正常退出线程
                         eprintln!("控制通道停止接受连接：{e}");
                         return;
                     }
@@ -260,7 +256,6 @@ impl Session {
 fn emit_stdout(ev: &Event) {
     if let Ok(line) = serde_json::to_string(ev) {
         println!("{line}");
-        // 不 flush 就等于"日志卡在缓冲里"：stdout 被管道接走时尤其明显。
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }
@@ -309,17 +304,12 @@ fn serve(mut conn: Conn, shared: Arc<Shared>) {
             }
             Ok(Some(Command::Unmount)) => {
                 shared.unmount.store(true, Ordering::Relaxed);
-                // **不能立刻回 bye**：bye 的语义是"我已经不占用这个挂载点了"。
-                // 先等内核/后端把挂载点摘掉，再回。QEMU 客户机实测：抢在前面回
-                // bye，CLI 报成功、`/proc/mounts` 里却还留着一条死挂载——
-                // 用户看到的是"卸了但还挂着"。Windows 同理：盘符还在就不算卸完。
                 let mnt = shared.info.mountpoint.clone();
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while kernel_mounted(&mnt) && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 if kernel_mounted(&mnt) {
-                    // 摘不掉就说清楚，会话继续活着（还能再试一次，或让用户看日志）。
                     let _ = conn.send_event(&Event::Error {
                         code: 9,
                         msg: format!("{mnt} 还没有被摘下（可能被别的进程占着）"),
@@ -337,10 +327,7 @@ fn serve(mut conn: Conn, shared: Arc<Shared>) {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // 会话文件先删：别人 list 的时候不该再看到这个会话。
         let _ = remove_session(&self.dir, &self.shared.info.session);
-        // Unix 上还要删 socket 文件（accept 线程还阻塞在那儿，`Listener::drop`
-        // 一时轮不到）；Windows 上 `socket` 是管道名，删文件这步自然失败，忽略。
         let _ = std::fs::remove_file(&self.shared.info.socket);
     }
 }
@@ -475,7 +462,6 @@ impl SessionLock {
 #[cfg(windows)]
 impl Drop for SessionLock {
     fn drop(&mut self) {
-        // 先把句柄关掉再删：Windows 上打开着的文件删不掉。
         self.file.take();
         let _ = fs::remove_file(&self.path);
     }
@@ -516,7 +502,6 @@ pub fn remove_session(dir: &Path, id: &str) -> io::Result<()> {
 #[must_use]
 pub fn kernel_mounts() -> Vec<(String, String, bool)> {
     fn unescape(s: &str) -> String {
-        // 内核把空格写成 `\040`、制表符 `\011`、换行 `\012`、反斜杠 `\134`。
         let bytes = s.as_bytes();
         let mut out = String::with_capacity(s.len());
         let mut i = 0;
@@ -612,8 +597,6 @@ pub fn pid_alive(pid: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        // Windows 没有 `/proc`：真实判据在 `session_alive` 里（持锁文件），
-        // 这里保留"不知道就当活着"的保守语义，只作为兜底。
         let _ = pid;
         true
     }
@@ -639,14 +622,10 @@ pub fn session_alive(dir: &Path, info: &SessionInfo) -> bool {
         let _ = info.pid;
         let path = session_lock_path(dir, &info.session);
         match fs::OpenOptions::new().write(true).share_mode(0).open(&path) {
-            // 打开成功 = 没有别人持有 = 后端已经退了
             Ok(_) => false,
-            // 锁文件不在：老版本会话，或崩溃在建锁之前
             Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-            // 共享冲突（32 = ERROR_SHARING_VIOLATION）：持有者活着
             Err(e) if e.raw_os_error() == Some(32) => true,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => true,
-            // 其它错误（磁盘、权限模型）：保守当活着，宁可多留一条也不误删别人的会话
             Err(_) => true,
         }
     }

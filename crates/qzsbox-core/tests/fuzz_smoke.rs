@@ -42,7 +42,6 @@ fn inspect_never_panics_on_random_prefix() {
     let mut rng = Rng::new(0x5EED_0000_C0DE_0001);
     for len in (0..=1536).step_by(11) {
         let prefix = rng.bytes(len);
-        // actual_len 故意与 prefix 不一致：截断、谎报、超大三种都出现
         for delta in [0u64, 1, 7, 4096, u64::MAX / 2] {
             let actual = (len as u64).saturating_add(delta);
             let _ = inspect(&prefix, actual);
@@ -62,7 +61,6 @@ fn inspect_accepts_and_rejects_consistently() {
         match inspect(&prefix, actual) {
             Ok(info) => {
                 ok += 1;
-                // 成功时字段访问也不能崩
                 let _ = info.plaintext_len;
                 let _ = info.n_chunks;
                 let _ = info.total_len;
@@ -70,7 +68,6 @@ fn inspect_accepts_and_rejects_consistently() {
             Err(_) => err += 1,
         }
     }
-    // 随机字节几乎不可能被认成合法胶囊；这条断言防"校验被写没了"
     assert!(
         err > ok,
         "随机输入竟有一半被当成合法胶囊（ok={ok}, err={err}）"

@@ -117,7 +117,6 @@ mod tests {
         let mut empty: &[u8] = b"";
         assert!(matches!(read_frame(&mut empty), Err(FrameError::Eof)));
 
-        // 长度说 5 B，只给 2 B
         let mut half: &[u8] = &[5, 0, 0, 0, b'a', b'b'];
         match read_frame(&mut half) {
             Err(FrameError::Truncated { want: 5, got: 2 }) => {}

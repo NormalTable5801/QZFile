@@ -32,7 +32,6 @@ pub fn argon2id(password: &[u8], salt: &[u8; SALT_LEN], p: SlotParams) -> Result
 #[must_use]
 pub fn hkdf32(ikm: &[u8], salt: &[u8], info: &[u8]) -> Key {
     let mut out = [0u8; KEY_LEN];
-    // expand 只在 `len > 255*32` 时失败，32 B 不可能失败。
     #[allow(clippy::expect_used)]
     Hkdf::<Sha256>::new(Some(salt), ikm)
         .expand(info, &mut out)
