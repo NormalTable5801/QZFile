@@ -61,8 +61,11 @@ The `code` of an `error` event can only be 0–9 from §1; `msg` is for humans, 
 
 ## 4. Message rules (baseline for snapshot tests)
 
-1. A successful `qzsbox open` says only "**Authentication passed: content intact, untampered**", and **must not** contain "from/sender/verified identity".
-2. `qzsbox inspect` always prints "Anonymous delivery: origin cannot be verified" for `type=1`.
+> Every message below is the literal text the CLI prints. CLI text is English (see `CONTRIBUTING.md` §User-visible strings);
+> `docs/` quotes it verbatim, so a change to the wording is a change to this section.
+
+1. A successful `qzsbox open` says only "**authentication passed: content intact, untampered**" (followed by the plaintext size in parentheses), and **must not** contain "from/sender/verified identity".
+2. `qzsbox inspect` always prints "anonymous delivery: origin cannot be verified" for `type=1`.
 3. Output for 100 wrong passphrases must be word-for-word identical (exit code 5), with no "getting closer/try again".
 4. When `qzsfs info` runs without `-k`, the usage column prints "passphrase required" rather than guessing a number.
 5. Any "we guarantee…" message must have a matching SPEC section, or it is deleted (rule 1.2).
