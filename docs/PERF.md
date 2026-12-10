@@ -66,41 +66,9 @@ On the same machine, **before the fix** this cell ran 25 minutes without finishi
 
 Incidentally: `put` now prints a progress line to stderr every 256 MiB (the CLI prints it in Chinese, e.g. `已写 512 MiB / 1024 MiB`), so a 1 GiB run is no longer "a black screen for minutes".
 
-> Note: 19 s is the **CLI write path**. The mounted path adds kernel round trips and the write-back cache through FUSE, so numbers will differ;
-> TCG in the QEMU guest is too slow (≈1 MB/s), so no 1 GiB run there — that waits for a real machine.
-
-## Mounted 1 GiB (real machine, to be filled)
-
-The 1 GiB table above is the **CLI write path**. A FUSE mount adds one layer of kernel round trips and the write-back cache,
-and the two cannot substitute for each other; the sandbox has no `/dev/fuse` and the QEMU guest under TCG reaches only ≈1 MB/s,
-so this cell can only run on a real machine (Linux with `/dev/fuse`). **Two rows to fill**:
-
-| Item | Volume | Result |
-| --- | --- | --- |
-| Mounted write 1 GiB (`cp` into the mount point) | 2 GiB | to be measured |
-| Mounted read 1 GiB (`cp` out) | same | to be measured |
-
-Commands (three terminals, passphrase in `/tmp/pass`):
-
-```sh
-cargo build --release -p qzsfs-cli
-./target/release/qzsfs create /data/perf1g.qzs --size 2G --passphrase-file /tmp/pass
-
-# terminal 2: foreground mount, end with Ctrl-C
-./target/release/qzsfs mount /data/perf1g.qzs /mnt/q --rw --passphrase-file /tmp/pass
-
-# terminal 3: write → sync → read back → compare
-dd if=/dev/urandom of=/tmp/src1g.bin bs=1M count=1024
-/usr/bin/time -f '写 1 GiB：%e s' cp /tmp/src1g.bin /mnt/q/big.bin
-sync
-/usr/bin/time -f '读 1 GiB：%e s' cp /mnt/q/big.bin /tmp/back1g.bin
-cmp /tmp/src1g.bin /tmp/back1g.bin && echo 一致
-```
-
-Unmount and check: `qzsfs unmount /mnt/q`, `qzsfs fsck /data/perf1g.qzs --passphrase-file /tmp/pass`.
-Throughput = 1024 MiB ÷ seconds; `dd … bs=1M count=1024` makes the source exactly 1 GiB,
-and `cp` is used for both directions (ordinary `read`/`write`, the same path FUSE takes).
-Write the numbers into the table above once measured.
+> Note: 19 s is the **CLI write path**. The mounted path adds kernel round trips and the write-back cache through FUSE, so numbers will differ.
+> A mounted 1 GiB cell needs a real machine with `/dev/fuse`; it is tracked as outstanding work in `TEST-PLAN.md` §13,
+> not published here as an empty table.
 
 ## Known bottlenecks (next steps)
 
