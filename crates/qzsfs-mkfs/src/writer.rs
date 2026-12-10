@@ -63,6 +63,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         layout.inode_count - inodes_used,
     )?;
 
+    let cleanup = CleanupOnDrop::new(path);
     let mut img = open_image(path, &layout)?;
     write_lease(&mut img, keys, spec, &layout)?;
     write_bitmaps(&mut img, keys, spec, &layout, inodes_used, used_data_blocks)?;
@@ -93,6 +94,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
     )?;
 
     let img = img.finish()?;
+    cleanup.defuse();
     Ok(ImageReport {
         layout,
         image_bytes: layout.image_bytes(),
@@ -136,6 +138,35 @@ pub(crate) struct Image {
     pub(crate) data_start: u64,
     /// 打开文件时拿到的稀疏语义；随 `ImageReport` 交回调用方。
     pub(crate) sparse: Sparse,
+}
+
+/// 建卷中途失败时的现场清理：成功才 `defuse()`，否则 `Drop` 把半成品删掉。
+///
+/// 不清理是硬伤：`create --size 1T` 会先把文件拉到 1 TiB，满盘时 ENOSPC 退出，
+/// 用户目录里就留下一个几乎等于标称容量的空文件——比失败本身更难解释。
+struct CleanupOnDrop<'a> {
+    path: &'a Path,
+    armed: bool,
+}
+
+impl<'a> CleanupOnDrop<'a> {
+    fn new(path: &'a Path) -> Self {
+        Self { path, armed: true }
+    }
+
+    /// 报告已经拿到，落盘是完整的——撤销清理。
+    fn defuse(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CleanupOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            // 删不掉也只能算了：原始错误已经在往上抛，这里再 panic 会盖掉它。
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
 }
 
 pub(crate) struct Finished {
@@ -499,6 +530,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         layout.inode_count - plan.inodes_used,
     )?;
 
+    let cleanup = CleanupOnDrop::new(path);
     let mut img = open_image(path, &layout)?;
     write_lease(&mut img, keys, spec, &layout)?;
     write_bitmaps(
@@ -526,6 +558,7 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
     )?;
 
     let img = img.finish()?;
+    cleanup.defuse();
     Ok(ImageReport {
         layout,
         image_bytes: layout.image_bytes(),
@@ -534,4 +567,44 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         blocks_written: img.written,
         sparse: img.sparse,
     })
+}
+
+#[cfg(test)]
+// 与仓库其它测试同一条口径：断言失败就该炸。
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::CleanupOnDrop;
+
+    /// 守卫必须真的删：这是 `create --size 1T` 满盘失败后不留大文件的唯一保险。
+    #[test]
+    fn cleanup_guard_removes_half_written_image() {
+        let dir = std::env::temp_dir().join(format!("qzsfs-mkfs-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("half.img");
+        std::fs::write(&path, b"half").unwrap();
+
+        {
+            let _guard = CleanupOnDrop::new(&path);
+        } // drop 在这里发生
+        assert!(!path.exists(), "守卫没有删掉半成品");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `defuse()` 之后不许再删：成功建出来的卷不能被自己拆掉。
+    #[test]
+    fn defused_guard_keeps_the_image() {
+        let dir = std::env::temp_dir().join(format!("qzsfs-mkfs-defuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keep.img");
+        std::fs::write(&path, b"keep").unwrap();
+
+        {
+            let guard = CleanupOnDrop::new(&path);
+            guard.defuse();
+        }
+        assert!(path.exists(), "defuse 之后文件不该被删");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
