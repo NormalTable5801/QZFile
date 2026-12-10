@@ -257,7 +257,12 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
     ];
 
     // 口令走文件塞给 helper 的 stdin，helper 再写成帧：GUI 这段代码一个字节都没写。
-    let pass_file = scratch("handshake").join("pass.txt");
+    //
+    // 守卫必须先落到变量上：`scratch(..).join(..)` 是临时值，语句一结束
+    // 目录就被 `Drop` 删掉，后面的 `write` 直接 NotFound（testkit 文档开头
+    // 就写了这条，我按老写法抄了一遍）。
+    let keep_pass = scratch("handshake");
+    let pass_file = keep_pass.join("pass.txt");
     std::fs::write(&pass_file, format!("{PASS}\n")).unwrap();
     let stdin = Stdio::from(std::fs::File::open(&pass_file).unwrap());
 
@@ -275,7 +280,8 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
     assert_eq!(view.unlocked.unwrap().label, "gui-test-vol");
 
     // 取消路径：helper 没有输入 → 退出 3 → CLI 读帧拿到 EOF → 非 0
-    let empty = scratch("handshake-cancel").join("empty.txt");
+    let keep_empty = scratch("handshake-cancel");
+    let empty = keep_empty.join("empty.txt");
     std::fs::write(&empty, "").unwrap();
     let stdin = Stdio::from(std::fs::File::open(&empty).unwrap());
     let hs = run_with(&tools, &args, &["--from-stdin".to_string()], stdin).unwrap();
