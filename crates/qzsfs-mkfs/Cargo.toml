@@ -21,6 +21,9 @@ path = "src/main.rs"
 
 [dependencies]
 qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
+# 宿主文件能力（稀疏标记）：建卷必须先把文件置成稀疏，再拉长到标称容量。
+# 不这么做，Windows 上一个 8 GiB 空卷会实占 8.20 GiB（docs/QZSFS-DESIGN.md §6）。
+qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
 qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
 blake3.workspace = true

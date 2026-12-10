@@ -8,6 +8,7 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use qzsfs_crypto::{BlockAad, BlockClass, ImageKeys, seal_data, seal_meta, seal_superblock};
+use qzsfs_device::fs::{Sparse, mark_sparse};
 use qzsfs_format::header::{HeaderDraft, off};
 use qzsfs_format::{BLOCK_SIZE, Layout};
 
@@ -98,6 +99,7 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
         write_ops,
         image_uuid: material.image_uuid,
         blocks_written: img.written,
+        sparse: img.sparse,
     })
 }
 
@@ -132,10 +134,15 @@ pub(crate) struct Image {
     pub(crate) layout: Layout,
     /// 数据区起始块。
     pub(crate) data_start: u64,
+    /// 打开文件时拿到的稀疏语义；随 `ImageReport` 交回调用方。
+    pub(crate) sparse: Sparse,
 }
 
 pub(crate) struct Finished {
     pub(crate) written: u64,
+    /// 从 `Image` 原样带过来：`finish` 之后 `Image` 就没了，
+    /// 但报告里必须留下"这个文件到底稀疏没稀疏"。
+    pub(crate) sparse: Sparse,
 }
 
 impl Image {
@@ -157,6 +164,7 @@ impl Image {
         self.out.get_ref().sync_all()?;
         Ok(Finished {
             written: self.written,
+            sparse: self.sparse,
         })
     }
 }
@@ -168,12 +176,19 @@ pub(crate) fn open_image(path: &Path, layout: &Layout) -> Result<Image, MkfsErro
         .create(true)
         .truncate(true)
         .open(path)?;
+    // 顺序是硬的：先置稀疏，再拉长。
+    //
+    // 反过来（先 set_len 再置位）在 NTFS 上不会归还已经分配的簇，等于白做。
+    // 失败不中止建卷：卷本身仍然可用，只是物理占用会等于标称容量——
+    // 这个事实必须随 `ImageReport.sparse` 交回去，由 CLI / doctor 说给用户听。
+    let sparse = mark_sparse(&file);
     file.set_len(layout.image_bytes())?;
     Ok(Image {
         out: BufWriter::new(file),
         written: 0,
         layout: *layout,
         data_start: layout.data_start,
+        sparse,
     })
 }
 
@@ -517,5 +532,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
         write_ops,
         image_uuid: material.image_uuid,
         blocks_written: img.written,
+        sparse: img.sparse,
     })
 }

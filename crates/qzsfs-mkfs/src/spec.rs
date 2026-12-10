@@ -4,6 +4,7 @@
 //! 建卷的输入与输出类型：`ImageSpec`、`ImageReport`，以及测试用的文件 / 目录描述。
 
 use qzsfs_crypto::SlotParams;
+use qzsfs_device::fs::Sparse;
 use qzsfs_format::Layout;
 
 /// 建卷输入。全是定值，没有"当前时间"这类隐含输入。
@@ -89,6 +90,12 @@ pub struct ImageReport {
     pub image_uuid: [u8; 16],
     /// 实际落盘的块数（其余是稀疏洞）。
     pub blocks_written: u64,
+    /// 宿主文件是否真的拿到了稀疏语义。
+    ///
+    /// 这是"逻辑长度 ≠ 物理占用"能否成立的前提，也是唯一能让调用方在
+    /// Windows / SMB / exFAT 上把"实占 = 标称容量"这件事告诉用户的地方。
+    /// 不中断建卷：卷是可用的，只是费盘。
+    pub sparse: Sparse,
 }
 
 /// 根目录下的一个子目录（只支持一层，够 10 万文件用）。
