@@ -1,8 +1,5 @@
-# 两平台空跑流水线（docs/KICKOFF-PLAN.md 阶段 0）
-#
-# 它现在只证明三件事：仓库能在两个平台编译、lint 基线一致、依赖许可与来源合规。
-# 后面每一步都要往这里加断言，而不是加一个"可跳过的检查"——
-# 纪律 1.3 的负向验收（"这次多堵了哪个口子"）最终都落在本文件的 step 上。
+# CI：ubuntu 与 windows 两个平台的编译、lint、测试，外加依赖许可检查。
+# Windows 侧执行 scripts/gate.ps1，与本地同一条命令。
 
 name: ci
 
@@ -21,8 +18,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      # 不显式指定 toolchain：让 rust-toolchain.toml 生效，
-      # 这样"pin 是否有效"本身也被 CI 验证（依赖清单 §1）
+      # 不显式指定 toolchain，让 rust-toolchain.toml 生效：pin 写错时这里就红。
       - run: rustup show
       - run: cargo fmt --all -- --check
 
@@ -39,8 +35,7 @@ jobs:
       - name: toolchain（由 rust-toolchain.toml 解析）
         run: rustup show
 
-      # Windows 三件事都会在别的阶段炸：gnu 三元组让 winfsp-sys 的 build.rs panic。
-      # 在这里挡一次，比在 M5 花半天查 bindgen 便宜。
+      # winfsp-sys 的 build.rs 在 gnu 三元组下直接 panic，先挡一次给出明确报错。
       - name: 校验 Windows 三元组
         if: runner.os == 'Windows'
         shell: pwsh
@@ -48,36 +43,31 @@ jobs:
           $hostTriple = (rustc -vV | Select-String '^host:').Line.Split(':')[1].Trim()
           Write-Host "host triple: $hostTriple"
           if ($hostTriple -ne 'x86_64-pc-windows-msvc') {
-            throw "需要 x86_64-pc-windows-msvc（docs/DEPENDENCIES.md §1.1）"
+            throw "需要 x86_64-pc-windows-msvc，当前是 $hostTriple"
           }
 
-      # 测试镜像的落脚点从 %TEMP%（C: 盘）挪到 D:\scratch。
-      # %TEMP% 在 runner 上是 C: 盘上的系统临时目录，一次全量门禁能写进去几十 GB，
-      # 而 GitHub 的 windows-2022 只有一段 C: 空间；D: 是专门的大盘。
-      # gate.ps1 自己也会把 TMP/TEMP 指向仓库内 target\scratch，这里指到 D: 是
-      # 为了连"仓库都不在 D: 时"的情况也留出余量。
+      # 一次全量门禁能往临时目录写几十 GB，windows-2022 的 C: 只有一段空间，D: 是专门的大盘。
+      # gate.ps1 会把 TMP/TEMP 指向仓库内 target\scratch，这里指到 D: 覆盖仓库本身不在 D: 的情况。
       - name: scratch 挪出 %TEMP%
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $scratch = 'D:\scratch'
-          # New-Item 没有 -LiteralPath（只有 -Path）；写错会让这一步直接 exit 1。
+          # New-Item 没有 -LiteralPath；写错会让这一步直接 exit 1。
           New-Item -ItemType Directory -Force -Path $scratch | Out-Null
           "TMP=$scratch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TEMP=$scratch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "TMP/TEMP -> $scratch"
           Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGiB';e={[math]::Round($_.Free/1GB,1)}}
 
-      # Windows 侧不再手写三条命令：跑的就是开发者本地那条 gate.ps1（F13）。
-      # "CI 跑的命令"和"人手敲的命令"不是同一条，本身就是漂移源。
+      # 与本地同一条命令，避免 CI 和手敲两条路各自漂移。
       - name: gate（Windows，与本地同一条命令）
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           .\scripts\gate.ps1
 
-      # 门禁红了也把残骸和盘位打出来：磁盘打满导致的红，
-      # 光看 cargo 报错是看不出来的（cargo 只说 "No space left on device"）。
+      # 门禁红了也把占用和盘位打出来：磁盘打满时 cargo 只说 "No space left on device"。
       - name: scratch 占用与清理（Windows）
         if: always() && runner.os == 'Windows'
         shell: pwsh
@@ -97,10 +87,8 @@ jobs:
         if: runner.os != 'Windows'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # GUI 是 feature：`--workspace` 编的是不带窗口的桩，窗口那半边代码
-      # 不进这条命令，所以要单独跑一遍。
-      # eframe 的 x11 / wayland 后端是纯 Rust 绑定（运行时 dlopen），
-      # 不需要额外装系统头文件；无显示器也能 check / 跑非窗口用例。
+      # GUI 是 feature：`--workspace` 编的是不带窗口的桩，窗口那半边代码不在这条命令里。
+      # eframe 的 x11 / wayland 后端是纯 Rust 绑定（运行时 dlopen），不需要系统头文件。
       - name: clippy（GUI feature）
         if: runner.os != 'Windows'
         run: cargo clippy -p qzsfs-gui --features gui --all-targets -- -D warnings
