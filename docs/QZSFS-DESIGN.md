@@ -215,7 +215,7 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 - Algorithm: **fixed AES-256-GCM**, no suite selection. Without AES-NI it falls back to a software implementation: slower, but the ciphertext format and decryption results are identical — a performance difference, not a compatibility difference.
 - nonce: 12 B **random** per block, stored with the block (not derived from the block number, avoiding nonce reuse caused by block reallocation).
-- AAD: `physical_block_id(8) || epoch(4) || block_class(1)` → a block moved elsewhere, replayed across versions, or interpreted as another type all fail authentication. `block_class` is a fixed enum: data / meta / journal / lease / super.
+- AAD: `physical_block_id(8) || block_class(1) || 0×7` → a block moved elsewhere or interpreted as another type fails authentication. `block_class` is a fixed enum: data / meta / journal / lease / super. `epoch` stays a superblock field compared against the host rollback record and is deliberately not in the AAD (SPEC §5.1).
 - At most 2³² blocks per key (16 TiB); beyond that a rekey is triggered (rewrite the DEK and re-encrypt; the command is `qzsfs rekey`, not a default path).
 - **Sparse inside the volume**: all-zero blocks never hit disk (sparse); reads return a zero page and skip decryption — at the cost of leaking "this region is empty", which is acceptable. This is **fixed behavior with no off switch**: adding `--no-sparse` would introduce a second on-disk mode, violating zero degradation (7.4.2).
 

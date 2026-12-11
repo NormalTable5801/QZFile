@@ -220,7 +220,7 @@ block_id u64 LE ‖ block_class u8 ‖ 0u8 × 7
 
 `block_id` uses the **data-region index i** (not the absolute image block number), so layout changes do not invalidate the whole disk; `block_class`: 1 = data, 2 = metadata, 3 = journal payload, 4 = lease, 5 = superblock body.
 
-**`epoch` is not in the block AAD** (v1.1 revision, 2026-12-05). The original text put `epoch` into the AAD, which directly conflicts with §10 step 10 "read-write mount does `epoch += 1`": with both in force, every read-write mount would make every block written by the previous generation undecryptable, and `fsck` would report a screenful of authentication failures on a volume that had just been unmounted cleanly. The decision keeps "`epoch` stays a superblock field used only for host-record comparison"; rationale and trade-offs are in D7 of `docs/KICKOFF-PLAN.md` §4.
+**`epoch` is not in the block AAD** (v1.1 revision, 2026-12-05). The original text put `epoch` into the AAD, which directly conflicts with §10 step 10 "read-write mount does `epoch += 1`": with both in force, every read-write mount would make every block written by the previous generation undecryptable, and `fsck` would report a screenful of authentication failures on a volume that had just been unmounted cleanly. The decision keeps "`epoch` stays a superblock field used only for host-record comparison".
 
 ### 5.2 Metadata blocks (in-block envelope)
 
@@ -372,7 +372,7 @@ Two statements are fixed to avoid future arguments:
 7. Read the lease block: a valid lease held by someone else (last heartbeat < 30 s) → refuse (exit code 7)
 8. If `state.dirty` or `journal_head != journal_tail` → run offline `recover` first, then continue (this is recovery, not downgrade)
 9. Rollback comparison: if a local record exists and parses, and the image `epoch` is older → refuse (exit code 8); no record → allow with a warning; record exists but does not parse → refuse (exit code 9)
-10. Write the lease heartbeat; on read-write mounts `epoch += 1` and `mount_count += 1`, written back to the superblock at checkpoint. `epoch` is **used only to compare with the host rollback record and participates in no block encryption** (see the revision in §5.1 and D7 in kickoff plan §4)
+10. Write the lease heartbeat; on read-write mounts `epoch += 1` and `mount_count += 1`, written back to the superblock at checkpoint. `epoch` is **used only to compare with the host rollback record and participates in no block encryption** (see the revision in §5.1)
 
 **Rejection list** (any hit refuses; there is no "ignore and continue" switch): bad magic, unknown version, block size not 4096, `header_len` not 1096, non-zero reserved bits, out-of-range feature bits, neither A nor B decrypts, layout fields inconsistent with the arithmetic, someone else holds a valid lease, rollback record corrupted, rollback detected.
 
