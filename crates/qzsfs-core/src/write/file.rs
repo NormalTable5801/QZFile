@@ -5,10 +5,19 @@
 
 use super::*;
 
+/// 一次 `put_file` 已经落好的数据块：`run[..nblocks]` 是数据块，
+/// `run[nblocks]`（`need_leaf` 时）是 extent 叶节点。
+pub(crate) struct Placed<'a> {
+    data: &'a [u8],
+    nblocks: u64,
+    need_leaf: bool,
+    run: &'a [u64],
+}
+
 impl Volume {
     /// 在 `parent` 目录下建一个普通文件并写入 `data`，返回新 inode 号。
     ///
-    /// M3 的边界（写进 `docs/KICKOFF-PLAN.md`）：父目录 ≤ 4 块（不新建 extent 树），
+    /// M3 的边界：父目录 ≤ 4 块（不新建 extent 树），
     /// 文件按连续 extent 分配（≤ 4 块走 inline，> 4 块用一个 extent 叶节点）。
     pub fn put_file(&mut self, parent: u64, name: &str, data: &[u8]) -> Result<u64, MountError> {
         self.put_file_mode(parent, name, data, 0o644)
@@ -81,10 +90,12 @@ impl Volume {
         self.stage_data_blocks(data, nblocks, &run, &mut pending)?;
 
         let ino = self.stage_file_inode(
-            data,
-            nblocks,
-            need_leaf,
-            &run,
+            Placed {
+                data,
+                nblocks,
+                need_leaf,
+                run: &run,
+            },
             &mut pending,
             &mut inode_pages,
             mode,
@@ -161,16 +172,19 @@ impl Volume {
     /// 新建文件的 inode：块数超过 4 时挂一个 extent 叶节点，否则把 extent 内联。
     pub(crate) fn stage_file_inode(
         &mut self,
-        data: &[u8],
-        nblocks: u64,
-        need_leaf: bool,
-        run: &[u64],
+        placed: Placed<'_>,
         pending: &mut Vec<Pending>,
         inode_pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
         mode: u16,
         uid: u32,
         gid: u32,
     ) -> Result<u64, MountError> {
+        let Placed {
+            data,
+            nblocks,
+            need_leaf,
+            run,
+        } = placed;
         let now = self.now_ft();
         let ino = self.alloc_inode(pending)?;
         let mut node = Inode {
