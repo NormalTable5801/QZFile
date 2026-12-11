@@ -77,7 +77,7 @@ The `code` of an `error` event can only be 0–9 from §1; `msg` is for humans, 
 | This document | Source |
 |---|---|
 | §1 codes 0–7 | QZSBOX appendix (kept verbatim) |
-| §1 codes 8, 9 | New (kickoff plan D7, D2) |
+| §1 codes 8, 9 | New |
 | §2 | Capability boundaries of QZSFS §7.4.2 / §2.2 |
 | §3 | UI §4.5 |
 | §4 | QZSBOX §7.3, QZSFS §12, rule 1.2 |

@@ -1,4 +1,4 @@
-# Arch PKGBUILD（KDE Plasma 6 / Arch 是三条平等实现之一，见 docs/KICKOFF-PLAN §7）
+# Arch PKGBUILD（KDE Plasma 6 / Arch 是三条平等实现之一）
 #
 # 用法（先切进 packaging/，再跑）：
 #   cd packaging && makepkg -f

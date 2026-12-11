@@ -387,6 +387,6 @@ Two statements are fixed to avoid future arguments:
 | §5 | Design §5.2 | D1 option b; adds `write_ops` |
 | §6 / §7 | Design §4.4 / §4.5 | Fills in inode offsets and extent nodes |
 | §8 | Design §4.6 | Frame length and capacity made self-consistent |
-| §10 | Design §6 / §7.4.3 | Adds the D7 rollback record and exit codes |
+| §10 | Design §6 / §7.4.3 | Adds the rollback record and exit codes |
 
 To be expanded (phases 5–6, non-blocking for QZSBOX): allocator block-group partitioning, `fsck` phase details, `statfs` field mapping, lease block internal fields.
