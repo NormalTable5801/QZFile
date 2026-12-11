@@ -10,7 +10,6 @@
 //! 键就是中文原文：`tr(Lang::Zh, "卸载")` 返回原文，英文由 [`en`] 给出。
 //! 漏翻会退回中文，`tests::every_key_is_translated` 会把它抓出来。
 
-/// 界面语言。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
     Zh,

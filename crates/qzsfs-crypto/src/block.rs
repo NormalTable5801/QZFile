@@ -9,7 +9,6 @@ use aes_gcm::{Aes256Gcm, KeyInit, Nonce, Tag};
 use crate::kdf::NONCE_LEN;
 use crate::{Key, QsError};
 
-/// 块大小。
 pub const BLOCK_SIZE: usize = 4096;
 /// GCM tag 长度。
 pub const TAG_LEN: usize = 16;
@@ -26,15 +25,10 @@ pub const META_PLAIN_LEN: usize = BLOCK_SIZE - NONCE_LEN - TAG_LEN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum BlockClass {
-    /// 数据块。
     Data = 1,
-    /// 元数据块。
     Meta = 2,
-    /// journal 块。
     Journal = 3,
-    /// lease 块。
     Lease = 4,
-    /// 超级块体。
     Superblock = 5,
 }
 
@@ -137,9 +131,7 @@ pub fn open_meta(
 /// `k_data / k_meta / k_name / k_mac`：盐是 `image_uuid`，info 见 SPEC §4.1。
 #[derive(Debug)]
 pub struct ImageKeys {
-    /// 数据块密钥。
     pub k_data: Key,
-    /// 元数据块密钥。
     pub k_meta: Key,
     /// 文件名 SIV 密钥（32 B，即 AES-SIV-CMAC-256）。
     pub k_name: Key,

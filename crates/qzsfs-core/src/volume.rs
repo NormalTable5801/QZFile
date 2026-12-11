@@ -625,7 +625,6 @@ fn read_block_raw(file: &mut File, block: u64) -> Result<[u8; BLOCK_SIZE as usiz
     Ok(buf)
 }
 
-/// 以只读或读写打开镜像文件。
 fn open_image_file(path: impl AsRef<Path>, writable: bool) -> Result<File, MountError> {
     if writable {
         Ok(std::fs::OpenOptions::new()

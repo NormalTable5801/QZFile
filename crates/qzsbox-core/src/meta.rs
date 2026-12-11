@@ -15,7 +15,6 @@
 
 use crate::BoxError;
 
-/// 解出来的元数据。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Meta {
     /// 原始文件名（唯一允许出现明文名的地方）。

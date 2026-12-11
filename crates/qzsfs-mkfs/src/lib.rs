@@ -48,11 +48,9 @@ pub const ROOT_INODE: u64 = 0;
 /// 根目录的目录代际。
 const ROOT_DIR_GENERATION: u32 = 0;
 
-/// 体明文长度。
 const BODY_PLAIN: usize = BODY_PLAIN_LEN;
 
 /// 一个目录页（4 KiB）。
 type Page = [u8; BLOCK_SIZE as usize];
 
-/// 一个目录的全部页。
 type DirPages = Vec<Page>;

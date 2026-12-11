@@ -32,13 +32,11 @@ pub use superblock::{SB_BODY_PLAIN_LEN, open_superblock, seal_superblock};
 pub struct Key([u8; 32]);
 
 impl Key {
-    /// 从字节构造。
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
-    /// 借出字节。
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0

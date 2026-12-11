@@ -33,7 +33,6 @@ pub struct ImageSpec {
 pub struct TestFile {
     /// 文件名（≤ 255 B）。
     pub name: String,
-    /// 内容。
     pub data: Vec<u8>,
     /// 权限位（含类型位，普通文件用 `0o100644`）。
     pub mode: u16,
@@ -77,7 +76,6 @@ impl ImageSpec {
     }
 }
 
-/// 建卷结果。
 #[derive(Debug, Clone)]
 pub struct ImageReport {
     /// 布局（调用方可直接拿去比对 §2 的表）。
@@ -107,9 +105,7 @@ pub struct ImageReport {
 /// 根目录下的一个子目录（只支持一层，够 10 万文件用）。
 #[derive(Debug, Clone)]
 pub struct TestDir {
-    /// 目录名。
     pub name: String,
-    /// 目录里的文件。
     pub files: Vec<TestFile>,
 }
 

@@ -131,12 +131,10 @@ pub fn derive_wrap_key(
     expand_32(shared.as_bytes(), &salt, INFO_WRAP)
 }
 
-/// 派生正文分块密钥 `k_chunk`。
 pub fn derive_chunk_key(file_key: &Key) -> Key {
     expand_32(file_key.as_bytes(), &[0u8; 32], INFO_CHUNK)
 }
 
-/// 派生元数据密钥 `k_meta`。
 pub fn derive_meta_key(file_key: &Key) -> Key {
     expand_32(file_key.as_bytes(), &[0u8; 32], INFO_META)
 }

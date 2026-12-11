@@ -13,7 +13,6 @@ use crate::SB_BODY_LEN;
 /// 体明文长度（去尾部 16 B tag）。
 pub const BODY_PLAIN_LEN: usize = SB_BODY_LEN - 16;
 
-/// 卷标字段长度。
 pub const VOLUME_LABEL_LEN: usize = 64;
 
 /// 各字段偏移，与 §3.2 的表逐行对应。
@@ -50,14 +49,10 @@ pub mod off {
     pub const RESERVED: usize = 280;
 }
 
-/// `state` 的已定义位。
 pub const STATE_DIRTY: u32 = 1 << 0;
-/// `state` 的已定义位。
 pub const STATE_NEEDS_RECOVERY: u32 = 1 << 1;
-/// 允许出现的位集合。
 pub const STATE_KNOWN_MASK: u32 = STATE_DIRTY | STATE_NEEDS_RECOVERY;
 
-/// 体解析失败的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyError {
     /// 保留区非 0。
@@ -83,43 +78,25 @@ impl std::error::Error for BodyError {}
 /// §3.2 的全部字段。字段名与 SPEC 表一致，不做"更顺口"的改名。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuperblockBody {
-    /// inode 总数。
     pub inode_count: u64,
-    /// inode 位图起始块。
     pub inode_bitmap_start: u64,
-    /// inode 位图块数。
     pub inode_bitmap_blocks: u64,
-    /// 数据块位图起始块。
     pub block_bitmap_start: u64,
-    /// 数据块位图块数。
     pub block_bitmap_blocks: u64,
-    /// inode 表起始块。
     pub inode_table_start: u64,
-    /// inode 表块数。
     pub inode_table_blocks: u64,
-    /// journal 起始块。
     pub journal_start: u64,
-    /// journal 块数。
     pub journal_blocks: u64,
-    /// journal 帧数。
     pub journal_frames: u64,
-    /// nonce 区起始块。
     pub nonce_area_start: u64,
-    /// nonce 区块数。
     pub nonce_area_blocks: u64,
-    /// tag 区起始块。
     pub tag_area_start: u64,
-    /// tag 区块数。
     pub tag_area_blocks: u64,
-    /// 数据区起始块。
     pub data_start: u64,
     /// 数据区块数（= 标称容量 / 4096）。
     pub total_blocks: u64,
-    /// 空闲数据块数。
     pub free_blocks: u64,
-    /// 空闲 inode 数。
     pub free_inodes: u64,
-    /// 根 inode 号。
     pub root_inode: u64,
     /// 写入纪元，每次读写挂载 +1。
     pub epoch: u32,
@@ -135,9 +112,7 @@ pub struct SuperblockBody {
     pub write_ops: u64,
     /// 建卷时间（100 ns since 1601）。
     pub created_at: u64,
-    /// 上次挂载时间。
     pub last_mounted_at: u64,
-    /// 挂载次数。
     pub mount_count: u64,
     /// 卷标（UTF-8，≤ 64 B，不足补 0）。
     pub volume_label: String,

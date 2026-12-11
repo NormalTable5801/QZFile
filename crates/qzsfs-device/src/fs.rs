@@ -60,7 +60,6 @@ impl Sparse {
     }
 }
 
-/// 宿主文件的实际分配量。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Alloc {
     /// 文件系统报出的已分配字节数。

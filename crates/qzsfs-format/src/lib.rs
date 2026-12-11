@@ -58,7 +58,6 @@ pub const TAGS_PER_PAGE: u64 = 256;
 /// 密钥槽个数。多槽是多凭证，不是多用户。
 pub const KEY_SLOTS: usize = 8;
 
-/// 单个密钥槽长度。
 pub const SLOT_LEN: usize = 128;
 
 /// 明文头（含密钥槽、不含 tag）长度，同时是超级块加密体的 AAD 长度。

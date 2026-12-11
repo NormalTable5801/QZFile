@@ -85,7 +85,6 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     run(&plan, &dir)
 }
 
-/// 一次基准的计时结果。
 struct Measured {
     mkfs: Duration,
     seq_write: Duration,

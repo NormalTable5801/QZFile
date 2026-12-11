@@ -30,9 +30,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::BoxError;
 
-/// magic。
 pub const KEY_MAGIC: &[u8; 8] = b"QZSKEY01";
-/// 格式版本。
 pub const KEY_VERSION: u8 = 1;
 /// KDF 套件：1 = Argon2id。
 pub const KDF_ARGON2ID: u8 = 1;
@@ -53,9 +51,7 @@ const _: () = assert!(MIN_BLOB_LEN == 1 + 32 * 4 + 8 + 1);
 pub struct Params {
     /// 内存成本，KiB。
     pub m_cost: u32,
-    /// 迭代次数。
     pub t_cost: u32,
-    /// 并行度。
     pub p_cost: u32,
 }
 

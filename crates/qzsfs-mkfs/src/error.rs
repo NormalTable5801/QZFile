@@ -5,7 +5,6 @@
 
 use std::fmt;
 
-/// 失败原因。
 #[derive(Debug)]
 pub enum MkfsError {
     /// 系统调用失败。

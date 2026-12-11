@@ -170,7 +170,6 @@ impl Drop for Listener {
     }
 }
 
-/// 连一个会话。
 #[cfg(unix)]
 pub fn connect(info: &SessionInfo) -> io::Result<Conn> {
     let stream = std::os::unix::net::UnixStream::connect(&info.socket)?;
@@ -386,7 +385,6 @@ impl Listener {
     }
 }
 
-/// 连一个会话。
 #[cfg(windows)]
 pub fn connect(info: &SessionInfo) -> io::Result<Conn> {
     let flat = info

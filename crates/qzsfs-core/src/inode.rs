@@ -10,11 +10,9 @@ use crate::volume::MountError;
 /// 一个 inline extent：`logic u32 ‖ phys u32 ‖ len u32`，`len` 单位块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Extent {
-    /// 逻辑块号。
     pub logic: u32,
     /// 数据区序号（不是镜像绝对块号）。
     pub phys: u32,
-    /// 连续块数。
     pub len: u32,
 }
 
@@ -38,23 +36,16 @@ impl Extent {
 pub struct Inode {
     /// 权限位（含类型位）。
     pub mode: u16,
-    /// 硬链接数。
     pub nlink: u16,
-    /// 属主。
     pub uid: u32,
-    /// 属组。
     pub gid: u32,
-    /// 字节数。
     pub size: u64,
     /// 已分配块数（512 B 单位）。
     pub blocks: u64,
     /// 访问时间（100 ns since 1601）。
     pub atime: u64,
-    /// 修改时间。
     pub mtime: u64,
-    /// 状态变更时间。
     pub ctime: u64,
-    /// 创建时间。
     pub crtime: u64,
     /// 必须为 0。
     pub flags: u32,
@@ -69,7 +60,6 @@ pub struct Inode {
 }
 
 impl Inode {
-    /// 从 256 B 解出。
     pub fn parse(raw: &[u8]) -> Result<Self, MountError> {
         if raw.len() != 256 {
             return Err(MountError::Format("inode length is not 256 B"));
@@ -161,19 +151,16 @@ impl Inode {
         out
     }
 
-    /// 目录。
     #[must_use]
     pub fn is_dir(&self) -> bool {
         self.mode & 0o170_000 == 0o040_000
     }
 
-    /// 普通文件。
     #[must_use]
     pub fn is_file(&self) -> bool {
         self.mode & 0o170_000 == 0o100_000
     }
 
-    /// 符号链接。
     #[must_use]
     pub fn is_symlink(&self) -> bool {
         self.mode & 0o170_000 == 0o120_000

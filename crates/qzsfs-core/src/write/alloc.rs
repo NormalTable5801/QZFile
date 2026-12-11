@@ -66,7 +66,6 @@ impl Volume {
         Ok((first..first + n).collect())
     }
 
-    /// 占一个 inode 号。
     pub(crate) fn alloc_inode(&mut self, pending: &mut Vec<Pending>) -> Result<u64, MountError> {
         let count = self.body.inode_count;
         let bits = self.ino_bits()?;

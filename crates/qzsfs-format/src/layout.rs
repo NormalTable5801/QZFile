@@ -41,10 +41,8 @@ pub const INODES_PER_META_BLOCK: u64 = 15;
 /// journal 帧长度：4096 帧恰好 4224 块 = 16.5 MiB，无零头（D5）。
 pub const JOURNAL_FRAME_LEN: u64 = 4224;
 
-/// journal 帧数下限。
 pub const JOURNAL_MIN_FRAMES: u64 = 256;
 
-/// journal 帧数上限。
 pub const JOURNAL_MAX_FRAMES: u64 = 4096;
 
 /// journal 帧数 = clamp(total_blocks / 64, 256, 4096)。

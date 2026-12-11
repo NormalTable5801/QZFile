@@ -13,9 +13,7 @@ use bech32::{Bech32, Hrp};
 
 use crate::BoxError;
 
-/// 加密公钥的 HRP。
 pub const HRP_ENC: &str = "qzsbox";
-/// 签名公钥的 HRP。
 pub const HRP_SIGN: &str = "qzsboxsign";
 
 fn encode(hrp: &str, public: &[u8; 32]) -> Result<String, BoxError> {

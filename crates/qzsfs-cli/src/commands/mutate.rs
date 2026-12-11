@@ -83,7 +83,6 @@ pub(crate) fn put_cmd(args: &[String]) -> Result<(), u8> {
     )
 }
 
-/// 把卷内路径拆成 (父路径, 名字)。
 fn split_path(path: &str) -> (&str, &str) {
     match path.rsplit_once('/') {
         Some((dir, name)) => (if dir.is_empty() { "/" } else { dir }, name),

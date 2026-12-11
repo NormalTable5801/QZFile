@@ -95,7 +95,6 @@ pub struct SealSecrets {
 }
 
 impl SealSecrets {
-    /// 抽三个新随机的秘密。
     pub fn random(rng: &mut impl CryptoRngCore) -> Self {
         let mut ephemeral_secret = [0u8; 32];
         let mut wrap_nonce = [0u8; 24];
@@ -114,24 +113,17 @@ impl SealSecrets {
 /// 全部来自明文头与槽，不含任何文件名、时间、发送者。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapsuleInfo {
-    /// 原始字节数。
     pub plaintext_len: u64,
     /// 元数据密文长度（0 表示没有 meta 段）。
     pub meta_len: u16,
-    /// 收件人指纹。
     pub recipient_tag: [u8; 8],
-    /// 一次性公钥。
     pub ephemeral_pub: [u8; 32],
-    /// 块数。
     pub n_chunks: u64,
-    /// 期望的胶囊总长。
     pub total_len: u64,
 }
 
-/// 解封结果摘要。
 #[derive(Debug, Clone)]
 pub struct OpenSummary {
-    /// 明文长度。
     pub plaintext_len: u64,
     /// 解出来的元数据（没有 meta 段则为 `None`）。
     pub meta: Option<Meta>,

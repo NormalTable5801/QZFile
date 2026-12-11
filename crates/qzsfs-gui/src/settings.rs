@@ -55,7 +55,6 @@ impl LangPref {
     }
 }
 
-/// 界面设置。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub lang: LangPref,

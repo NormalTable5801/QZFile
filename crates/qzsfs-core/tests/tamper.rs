@@ -40,7 +40,6 @@ fn clone_image(src: &Path, tag: &str) -> Scratch {
     dst
 }
 
-/// 翻转镜像里 `off` 处的 1 个字节。
 fn flip(path: &Path, off: u64) {
     let mut f = OpenOptions::new()
         .read(true)

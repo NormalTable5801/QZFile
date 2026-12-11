@@ -83,7 +83,6 @@ pub struct Issue {
     pub detail: String,
 }
 
-/// 扫描结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     pub inodes_live: u64,

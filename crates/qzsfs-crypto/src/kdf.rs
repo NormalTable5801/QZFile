@@ -14,7 +14,6 @@ use crate::{Key, QsError};
 pub const NONCE_LEN: usize = 12;
 /// 派生密钥长度（DEK / k_* 都是 32 B）。
 pub const KEY_LEN: usize = 32;
-/// 槽的 salt 长度。
 pub const SALT_LEN: usize = 32;
 
 /// 口令 → KEK。参数进镜像（§4），所以读取端必须照抄槽里写的 m/t/p。

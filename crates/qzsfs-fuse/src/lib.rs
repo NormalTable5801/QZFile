@@ -114,12 +114,10 @@ impl Tree {
         self.vol.statfs()
     }
 
-    /// QZSFS inode → FUSE inode。
     fn fuse_ino(ino: u64) -> u64 {
         ino + 1
     }
 
-    /// FUSE inode → QZSFS inode。
     fn qz_ino(ino: u64) -> Result<u64, MountError> {
         ino.checked_sub(1)
             .ok_or(MountError::Format("no inode before the FUSE root"))

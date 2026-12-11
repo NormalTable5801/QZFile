@@ -338,7 +338,6 @@ impl CreatePlan {
     }
 }
 
-/// 整个界面状态。
 #[derive(Debug, Default)]
 pub struct App {
     pub volumes: Vec<VolumeView>,

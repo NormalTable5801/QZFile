@@ -727,7 +727,6 @@ fn repair_refuses_when_a_block_has_two_owners() {
         vol.put_file(0, "b.txt", &[0x22u8; 4096]).unwrap();
         let a = vol.read_inode(1).unwrap();
         let mut b = vol.read_inode(2).unwrap();
-        // 让 b 的 extent 指向 a 的第一块
         b.inline_extents = vec![Extent {
             logic: 0,
             phys: a.inline_extents[0].phys,

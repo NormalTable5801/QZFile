@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use crate::args::{parse_fd, take_value};
 use crate::mount::{cancel, mount, status, unmount};
 
-/// `qzsfs mount` 的参数。
 struct MountArgs {
     image: PathBuf,
     /// `None` = 产品自己挑一个临时挂载点（F14）。

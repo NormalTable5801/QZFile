@@ -16,7 +16,6 @@ use qzsfs_crypto::Key;
 use sha2::Sha256;
 use std::fmt;
 
-/// 一条帧的长度。
 pub const FRAME_LEN: usize = 4224;
 /// payload 长度：`ct(4096) ‖ block_tag(16)`。
 pub const PAYLOAD_LEN: usize = 4124;
@@ -34,7 +33,6 @@ const OFF_PAYLOAD: usize = 40;
 const OFF_HMAC: usize = 4164;
 const OFF_PAD: usize = 4180;
 
-/// 帧的三种类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FrameKind {
@@ -57,12 +55,10 @@ impl FrameKind {
     }
 }
 
-/// 一条帧。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     /// 单调递增，跨事务连续。
     pub seq: u64,
-    /// 类型。
     pub kind: FrameKind,
     /// 目标块（绝对块号）。
     pub target: u64,
@@ -74,7 +70,6 @@ pub struct Frame {
     pub payload: [u8; PAYLOAD_LEN],
 }
 
-/// 帧层失败。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalError {
     /// HMAC 不符：被改过，或密钥不对。

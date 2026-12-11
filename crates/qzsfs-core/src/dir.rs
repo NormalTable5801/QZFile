@@ -17,9 +17,7 @@ const ENTRY_HEADER: usize = 28;
 /// 一条目录项（名字已解密）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirEntry {
-    /// 查找键。
     pub key: [u8; 16],
-    /// inode 号。
     pub inode: u64,
     /// 原名（大小写原样）。
     pub name: Vec<u8>,
