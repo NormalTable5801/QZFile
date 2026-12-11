@@ -15,12 +15,7 @@ impl Volume {
     }
 
     /// 带权限位建目录：只取低 12 位，类型位是目录。
-    pub fn mkdir_mode(
-        &mut self,
-        parent: u64,
-        name: &str,
-        mode: u16,
-    ) -> Result<u64, MountError> {
+    pub fn mkdir_mode(&mut self, parent: u64, name: &str, mode: u16) -> Result<u64, MountError> {
         self.mkdir_mode_owned(parent, name, mode, 0, 0)
     }
 
@@ -64,7 +59,11 @@ impl Volume {
 
         let now = self.now_ft();
         // 父目录带 setgid 时，子目录继承父目录的组（POSIX 语义）。
-        let gid = if pnode.mode & 0o2000 != 0 { pnode.gid } else { gid };
+        let gid = if pnode.mode & 0o2000 != 0 {
+            pnode.gid
+        } else {
+            gid
+        };
         let child = Inode {
             mode: 0o040_000 | (mode & 0o7777),
             nlink: 2,
@@ -137,7 +136,11 @@ impl Volume {
 
         let ino = self.alloc_inode(&mut pending)?;
         let now = self.now_ft();
-        let gid = if pnode.mode & 0o2000 != 0 { pnode.gid } else { gid };
+        let gid = if pnode.mode & 0o2000 != 0 {
+            pnode.gid
+        } else {
+            gid
+        };
         let mut inline = [0u8; 60];
         if kind == 0o020_000 || kind == 0o060_000 {
             inline[..8].copy_from_slice(&rdev.to_le_bytes());
@@ -391,7 +394,8 @@ impl Volume {
                 }
                 let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
                 self.apply_dir(parent, &pnm, gen_a, a_rows, &mut pending, &mut pages)?;
-                let mut b_rows = self.rows_of_excluding(new_parent, gen_b, &[new_name.as_bytes()])?;
+                let mut b_rows =
+                    self.rows_of_excluding(new_parent, gen_b, &[new_name.as_bytes()])?;
                 b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
                 self.apply_dir(new_parent, &qnm, gen_b, b_rows, &mut pending, &mut pages)?;
                 let gen_dir = self.dir_gen(ino, &node)?;

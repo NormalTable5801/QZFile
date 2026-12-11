@@ -37,7 +37,9 @@ fn repair_cmd(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
 
     if let Some(why) = &result.refused {
         eprintln!("refused: {why}");
-        eprintln!("  this volume has structural damage: repairing the bitmap could free blocks that are still in use");
+        eprintln!(
+            "  this volume has structural damage: repairing the bitmap could free blocks that are still in use"
+        );
         eprintln!("  copy the image aside and follow docs/ERRORS.md §4");
         return Err(6);
     }
@@ -59,7 +61,10 @@ fn repair_cmd(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
     for issue in &result.remaining {
         eprintln!("[{}] {}", issue.code, issue.detail);
     }
-    eprintln!("{} problems left (not repairable without guessing)", result.remaining.len());
+    eprintln!(
+        "{} problems left (not repairable without guessing)",
+        result.remaining.len()
+    );
     Err(6)
 }
 

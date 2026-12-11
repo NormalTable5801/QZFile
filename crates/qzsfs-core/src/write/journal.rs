@@ -106,7 +106,6 @@ impl Volume {
         self.write_superblock()
     }
 
-
     /// 把一串 journal 帧连着写出去。
     ///
     /// 之前是"一帧一次 `write_at`"：一个 3 MiB 事务就是 ~750 次 seek+write。

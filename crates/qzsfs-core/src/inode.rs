@@ -104,7 +104,9 @@ impl Inode {
             // 这一步不做，就不算「解析过」——模糊测试（fuzz/fuzz_targets/qzsfs_inode.rs）
             // 就是拿这条断言把这个洞钉住的。
             if logic.checked_add(len).is_none() || phys.checked_add(len).is_none() {
-                return Err(MountError::Format("inode extent overflows its 32-bit range"));
+                return Err(MountError::Format(
+                    "inode extent overflows its 32-bit range",
+                ));
             }
             inline_extents.push(Extent { logic, phys, len });
         }

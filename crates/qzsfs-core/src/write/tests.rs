@@ -165,7 +165,8 @@ fn crash_after_journal_is_recovered() {
     let data = b"survives a crash".to_vec();
     {
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
-        vol.put_file_inner_mode(0, "c.txt", &data, true, 0o644, 0, 0).unwrap();
+        vol.put_file_inner_mode(0, "c.txt", &data, true, 0o644, 0, 0)
+            .unwrap();
     }
     assert!(matches!(
         Volume::open(&path, &spec.passphrase),
@@ -706,7 +707,10 @@ fn repair_drops_dangling_directory_entry() {
     );
     let result = vol.repair().unwrap();
     assert!(result.remaining.is_empty(), "{:?}", result.remaining);
-    assert!(matches!(vol.resolve("/ghost.txt"), Err(MountError::NotFound)));
+    assert!(matches!(
+        vol.resolve("/ghost.txt"),
+        Err(MountError::NotFound)
+    ));
     assert_eq!(vol.resolve("/keep.txt").unwrap(), 1);
     assert!(vol.fsck().unwrap().issues.is_empty());
     drop(vol);
@@ -745,7 +749,11 @@ fn repair_refuses_when_a_block_has_two_owners() {
     );
     let result = vol.repair().unwrap();
     assert!(
-        result.refused.as_deref().unwrap_or("").contains("block-double-owned"),
+        result
+            .refused
+            .as_deref()
+            .unwrap_or("")
+            .contains("block-double-owned"),
         "{:?}",
         result.refused
     );

@@ -55,14 +55,20 @@ impl RepairResult {
 /// 手工处理"，也不做这种猜测。能修的只有记账（位图/计数/nlink）和命名空间
 /// （悬挂目录项、重名、`.`/`..`）这两类，它们都不涉及"这块数据到底是谁的"。
 const STRUCTURAL: &[(&str, &str)] = &[
-    ("inode-page-unreadable", "inode 表整页解不开，那 15 个 inode 是死是活不知道"),
+    (
+        "inode-page-unreadable",
+        "inode 表整页解不开，那 15 个 inode 是死是活不知道",
+    ),
     ("inode-unreadable", "inode 解不开，它占哪些块不知道"),
     ("extent-walk", "extent 树走到一半断了"),
     ("extent-node-unreadable", "extent 叶节点解不开"),
     ("extent-out-of-range", "extent 指到数据区外面去了"),
     ("extent-coverage", "extent 表有洞、有重叠或伸过 size"),
     ("dir-unreadable", "目录块解不开"),
-    ("block-double-owned", "同一块被两个 inode 认领，删谁都是错的"),
+    (
+        "block-double-owned",
+        "同一块被两个 inode 认领，删谁都是错的",
+    ),
     ("dir-multi-parent", "一个目录被两个父目录引用"),
 ];
 
@@ -560,7 +566,10 @@ impl<'a> Scan<'a> {
                 doomed.insert(*ino);
                 fixes.push(Fix {
                     code: "inode-orphan",
-                    detail: format!("inode {ino} 没有任何目录项引用，已回收（{} 块）", node.blocks),
+                    detail: format!(
+                        "inode {ino} 没有任何目录项引用，已回收（{} 块）",
+                        node.blocks
+                    ),
                 });
             }
         }
