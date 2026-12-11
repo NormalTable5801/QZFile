@@ -365,7 +365,7 @@ Self-check: if deleting a line costs the user no information, delete it.
   第三次挂载读回旧文件、写入新文件成功，卸载后前端/后端进程数 0)
 - [x] Launching the GUI elevated → refuse to mount with guidance
   (`ui::util::elevated()` + 顶栏红字 + 挂载按钮禁用；端到端 A/B：root 下顶栏红字像素 601、普通用户 0，
-  root 下 `qzsfs mount` 子进程数 0。Windows 侧改判令牌 elevation（Administrators 组但未提权仍可挂），待真机 A/B)
+  root 下 `qzsfs mount` 子进程数 0。Windows 侧改判令牌 elevation（Administrators 组但未提权仍可挂）；真机 A/B：管理员启动时顶栏红字、挂载禁用（2026-12-11）)
 - [x] No regex for validating file names exists **anywhere** in GUI frontend code (CI static check)
   (`scripts/policy-check.sh` §3)
 - [x] With fcitx5 enabled, typing CJK in the passphrase box → characters rejected, no composition events, the IME process receives no passphrase content (H1)
@@ -402,7 +402,7 @@ Self-check: if deleting a line costs the user no information, delete it.
 | Start the UI under Wayland | | ✅ sway headless (pixman backend, `1280x800`, complete UI, CJK glyphs normal) | ✅ same wlroots/EGL path, no branch in winit |
 | Start the UI under GNOME (mutter) | | ✅ mutter 42 `--headless --virtual-monitor 1280x800`, `wl_surface.attach`+`commit` producing frames for 12 s without errors | |
 | Start the UI under KDE (KWin) | | ⏳ KWin virtual backend not yet working (the container forbids capability-bearing binaries) | ⏳ same |
-| 150% scaling without blur | | ✅ X11 `WINIT_X11_SCALE_FACTOR=1.5`：窗口 1080x720→1620x1080（1.50x），边缘幅度 p99 是"100% 图放大 1.5 倍"参照的 2.08 倍，缩回 100% 后平均绝对差 2.0/255（`scripts/gui-hidpi-check.sh`） | |
+| 150% scaling without blur | ✅ Win11 at 150%: text stays sharp (2026-12-11) | ✅ X11 `WINIT_X11_SCALE_FACTOR=1.5`：窗口 1080x720→1620x1080（1.50x），边缘幅度 p99 是"100% 图放大 1.5 倍"参照的 2.08 倍，缩回 100% 后平均绝对差 2.0/255（`scripts/gui-hidpi-check.sh`） | |
 | fcitx5 / Microsoft Pinyin in the passphrase and volume-name boxes | ✅ Microsoft Pinyin: only ASCII reaches the passphrase box (2026-12-11) | ✅ fcitx5 + Xvfb，判据为管道帧字节（见 §8 H1 条） | |
 | Drag a `.bin` from the file manager | ✅ real Explorer drag into the window, volume opens in the left list (2026-12-11) | | |
 | Tray icon appears (GNOME may lack it) | | not applicable (no tray in this version) | |
