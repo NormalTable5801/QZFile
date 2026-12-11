@@ -500,8 +500,8 @@ pub(crate) fn mount(req: MountRequest<'_>) -> Result<(), u8> {
             eprintln!("the backend was killed by a signal");
             #[cfg(windows)]
             eprintln!(
-                "（Windows：若后端是 winfsp 的，多半是找不到 winfsp-x64.dll：\
-                 装 WinFsp 2.x，或把它的 bin 加进 PATH）"
+                "(Windows: with the winfsp backend this usually means winfsp-x64.dll is missing. \
+                 Install WinFsp 2.x, or add its bin directory to PATH)"
             );
             Err(2)
         }

@@ -547,8 +547,8 @@ fn run() -> ExitCode {
     let (Some(image), Some(mountpoint)) = (opts.image.as_deref(), opts.mountpoint.as_deref())
     else {
         eprintln!(
-            "用法：qzsfs-fuse <镜像> <挂载点> [--rw] [--passphrase-file 文件 | --passphrase-fd N]\n\
-             \x20     [--control[=目录]] [--session-id=ID] [--events=jsonl] [--control-only]"
+            "usage: qzsfs-fuse <image> <mountpoint> [--rw] [--passphrase-file FILE | --passphrase-fd N]\n\
+             \x20     [--control[=DIR]] [--session-id=ID] [--events=jsonl] [--control-only]"
         );
         return ExitCode::from(1);
     };

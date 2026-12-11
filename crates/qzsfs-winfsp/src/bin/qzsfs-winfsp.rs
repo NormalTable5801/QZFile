@@ -90,11 +90,12 @@ mod imp {
 
     fn usage() -> ExitCode {
         eprintln!(
-            "用法: qzsfs-winfsp [--ro|--rw] [--control[=目录]] [--session-id=ID] \
-             [--events=jsonl] [--control-only] [--passphrase-file 文件] \
-             <卷镜像> <挂载点> [口令]\n\
-             口令优先级：--passphrase-fd=0（读一帧）> --passphrase-file > 第三个位置参数 \
-             > 环境变量 QZSFS_PASSPHRASE。未知的 -- 参数直接拒绝，不当口令用。"
+            "usage: qzsfs-winfsp [--ro|--rw] [--control[=DIR]] [--session-id=ID] \
+             [--events=jsonl] [--control-only] [--passphrase-file FILE] \
+             <volume image> <mountpoint> [passphrase]\n\
+             passphrase precedence: --passphrase-fd=0 (reads one frame) > --passphrase-file > \
+             the third positional argument > the QZSFS_PASSPHRASE environment variable. \
+             Unknown -- options are rejected, never taken as a passphrase."
         );
         ExitCode::from(2)
     }
@@ -223,9 +224,9 @@ mod imp {
             }
         }
         Err(format!(
-            "找不到 {DLL_NAME}（WinFsp）。它是 delay-load 的，缺了会在第一次调用时\n\
-             以 0xC06D007E 直接退出，看不到别的提示。装一个 WinFsp 2.x，或把它的\n\
-             bin 目录加进 PATH：\n\
+            "cannot find {DLL_NAME} (WinFsp). It is delay-loaded, so without it the first call exits\n\
+             with 0xC06D007E and no other message. Install WinFsp 2.x, or add its\n\
+             bin directory to PATH:\n\
              \x20 $env:PATH += ';C:\\Program Files (x86)\\WinFsp\\bin'"
         ))
     }
@@ -375,8 +376,8 @@ mod imp {
             Ok(p) => Ok(p.into_bytes()),
             Err(_) => {
                 eprintln!(
-                    "缺口令：给 --passphrase-fd=0、--passphrase-file 文件、\
-                     第三个参数，或设 QZSFS_PASSPHRASE。"
+                    "missing passphrase: give --passphrase-fd=0, --passphrase-file FILE, \
+                     a third positional argument, or set QZSFS_PASSPHRASE."
                 );
                 Err(ExitCode::from(2))
             }

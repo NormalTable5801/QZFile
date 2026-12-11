@@ -61,19 +61,28 @@ impl RepairResult {
 const STRUCTURAL: &[(&str, &str)] = &[
     (
         "inode-page-unreadable",
-        "inode 表整页解不开，那 15 个 inode 是死是活不知道",
+        "inode table page does not parse; whether its 15 inodes are alive is unknown",
     ),
-    ("inode-unreadable", "inode 解不开，它占哪些块不知道"),
-    ("extent-walk", "extent 树走到一半断了"),
-    ("extent-node-unreadable", "extent 叶节点解不开"),
-    ("extent-out-of-range", "extent 指到数据区外面去了"),
-    ("extent-coverage", "extent 表有洞、有重叠或伸过 size"),
-    ("dir-unreadable", "目录块解不开"),
+    (
+        "inode-unreadable",
+        "inode does not parse; which blocks it owns is unknown",
+    ),
+    ("extent-walk", "extent tree walk broke off halfway"),
+    ("extent-node-unreadable", "extent leaf node does not parse"),
+    ("extent-out-of-range", "extent points outside the data area"),
+    (
+        "extent-coverage",
+        "extent list has holes, overlaps, or runs past size",
+    ),
+    ("dir-unreadable", "directory block does not parse"),
     (
         "block-double-owned",
-        "同一块被两个 inode 认领，删谁都是错的",
+        "one block claimed by two inodes; deleting either would be wrong",
     ),
-    ("dir-multi-parent", "一个目录被两个父目录引用"),
+    (
+        "dir-multi-parent",
+        "a directory is referenced by two parents",
+    ),
 ];
 
 /// 一项不一致。`code` 是给脚本看的短标识，`detail` 给人看。
@@ -599,7 +608,7 @@ impl<'a> Scan<'a> {
                 fixes.push(Fix {
                     code: "inode-orphan",
                     detail: format!(
-                        "inode {ino} 没有任何目录项引用，已回收（{} 块）",
+                        "inode {ino} has no directory entry pointing at it; reclaimed ({} blocks)",
                         node.blocks
                     ),
                 });
@@ -645,7 +654,7 @@ impl<'a> Scan<'a> {
                     fixes.push(Fix {
                         code: "dir-duplicate-name",
                         detail: format!(
-                            "目录 {d} 里 {:?} 重名，只留第一条",
+                            "duplicate name {:?} in directory {d}; kept the first entry",
                             String::from_utf8_lossy(&e.name)
                         ),
                     });
@@ -655,7 +664,7 @@ impl<'a> Scan<'a> {
                     fixes.push(Fix {
                         code: "dir-entry-dangling",
                         detail: format!(
-                            "目录 {d} 里的 {:?} 指向不存在的 inode {}，已删",
+                            "{:?} in directory {d} points at inode {}, which does not exist; removed",
                             String::from_utf8_lossy(&e.name),
                             e.inode
                         ),
@@ -703,7 +712,9 @@ impl<'a> Scan<'a> {
                 .apply_dir(d, &node, generation, rows, pending, pages)?;
             fixes.push(Fix {
                 code: "dir-entries",
-                detail: format!("目录 {d} 的条目按真实 inode 重建（含 `.` 与 `..`）"),
+                detail: format!(
+                    "rebuilt the entries of directory {d} from real inodes (including `.` and `..`)"
+                ),
             });
         }
 
@@ -736,7 +747,7 @@ impl<'a> Scan<'a> {
             self.vol.stage_inode(pages, *ino, &nm)?;
             fixes.push(Fix {
                 code: "nlink-mismatch",
-                detail: format!("inode {ino} 的 nlink {} → {want}", node.nlink),
+                detail: format!("inode {ino} nlink {} → {want}", node.nlink),
             });
         }
         Ok(())
@@ -829,7 +840,7 @@ impl<'a> Scan<'a> {
         fixes.push(Fix {
             code: "bitmap-rebuilt",
             detail: format!(
-                "位图按真实占用重写：inode {used_inodes}/{}，数据块 {used_blocks}/{}",
+                "bitmap rewritten from real usage: inodes {used_inodes}/{}, data blocks {used_blocks}/{}",
                 self.vol.body.inode_count, self.data_blocks
             ),
         });
