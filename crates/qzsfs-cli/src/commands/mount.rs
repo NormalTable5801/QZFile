@@ -33,16 +33,16 @@ struct MountArgs {
 /// 只解析、只校验位置参数（镜像必填、挂载点可选），挂载本身交给后端二进制。
 pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     let m = parse(args)?;
-    mount(
-        &m.image,
-        m.mountpoint.as_deref(),
-        m.rw,
-        m.pass_file.as_deref(),
-        m.pass_fd,
-        m.control.as_deref(),
-        m.session_id.as_deref(),
-        &m.opts,
-    )
+    mount(crate::mount::MountRequest {
+        image: &m.image,
+        mountpoint: m.mountpoint.as_deref(),
+        rw: m.rw,
+        pass_file: m.pass_file.as_deref(),
+        pass_fd: m.pass_fd,
+        control: m.control.as_deref(),
+        session_id: m.session_id.as_deref(),
+        extra: &m.opts,
+    })
 }
 
 fn parse(args: &[String]) -> Result<MountArgs, u8> {

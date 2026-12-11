@@ -408,16 +408,29 @@ fn ignore_interrupts() {
 /// 阻塞式：和 `sshfs` / `mount` 一样，前台进程就是挂载会话本身。
 /// 口令透传两条路都支持：环境变量由子进程继承，文件路径原样转发；
 /// **CLI 不把口令本身塞进 argv**（会进 `ps` 与 shell 历史）。
-pub(crate) fn mount(
-    image: &Path,
-    mountpoint: Option<&Path>,
-    rw: bool,
-    pass_file: Option<&str>,
-    pass_fd: Option<i32>,
-    control: Option<&str>,
-    session_id: Option<&str>,
-    extra: &[&'static str],
-) -> Result<(), u8> {
+/// 一次挂载请求。命令行与 GUI 都以这个形状交给后端，字段与后端的选项一一对应。
+pub(crate) struct MountRequest<'a> {
+    pub image: &'a Path,
+    pub mountpoint: Option<&'a Path>,
+    pub rw: bool,
+    pub pass_file: Option<&'a str>,
+    pub pass_fd: Option<i32>,
+    pub control: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub extra: &'a [&'static str],
+}
+
+pub(crate) fn mount(req: MountRequest<'_>) -> Result<(), u8> {
+    let MountRequest {
+        image,
+        mountpoint,
+        rw,
+        pass_file,
+        pass_fd,
+        control,
+        session_id,
+        extra,
+    } = req;
     let prepared = prepare_mountpoint(image, mountpoint)?;
     let name = if cfg!(windows) {
         "qzsfs-winfsp"
