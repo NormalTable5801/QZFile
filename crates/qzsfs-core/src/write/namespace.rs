@@ -293,6 +293,31 @@ impl Volume {
         new_name: &str,
     ) -> Result<(), MountError> {
         self.require_rw()?;
+        let Some(plan) = self.plan_rename(parent, name, new_parent, new_name)? else {
+            return Ok(());
+        };
+
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        // 先摘被覆盖的目标（与 unlink / rmdir 同一条路径，只是不单独 commit）。
+        let drop_dir = self.release_target(&plan, &mut pending, &mut pages)?;
+        if plan.node.is_dir() {
+            self.relink_dir(&plan, drop_dir, &mut pending, &mut pages)?;
+        } else {
+            self.relink_leaf(&plan, &mut pending, &mut pages)?;
+        }
+        self.flush_inode_pages(pages, &mut pending)?;
+        self.commit(pending)
+    }
+
+    /// 校验并把两端定位好。返回 `None` 表示这本身就是一次空操作。
+    fn plan_rename<'n>(
+        &mut self,
+        parent: u64,
+        name: &'n str,
+        new_parent: u64,
+        new_name: &'n str,
+    ) -> Result<Option<RenamePlan<'n>>, MountError> {
         let pnode = self.read_inode(parent)?;
         if !pnode.is_dir() {
             return Err(MountError::NotDir);
@@ -305,7 +330,7 @@ impl Volume {
             return Err(MountError::Format("invalid name length"));
         }
         if parent == new_parent && name == new_name {
-            return Ok(());
+            return Ok(None);
         }
         let qnode = self.read_inode(new_parent)?;
         if !qnode.is_dir() {
@@ -317,11 +342,11 @@ impl Volume {
             ));
         }
 
-        // 目标已存在：先判定类型冲突与目录是否为空，再在同一事务里摘掉它。
+        // 目标已存在：先判定类型冲突与目录是否为空，摘除放在调用方。
         let target = self.lookup(new_parent, new_name.as_bytes())?;
         if let Some(tino) = target {
             if tino == ino {
-                return Ok(());
+                return Ok(None);
             }
             let tnode = self.read_inode(tino)?;
             if node.is_dir() && !tnode.is_dir() {
@@ -338,88 +363,142 @@ impl Volume {
             }
         }
 
-        let mut pending = Vec::new();
-        let mut pages = std::collections::BTreeMap::new();
         let gen_a = self.dir_gen(parent, &pnode)?;
         let gen_b = if new_parent == parent {
             gen_a
         } else {
             self.dir_gen(new_parent, &qnode)?
         };
-
-        // 摘掉被覆盖的目标（与 unlink / rmdir 同一条路径，只是不单独 commit）。
-        let mut drop_dir = false;
-        if let Some(tino) = target {
-            let tnode = self.read_inode(tino)?;
-            if tnode.is_dir() {
-                drop_dir = true;
-                let owned = self.owned_blocks(&tnode)?;
-                self.free_blocks(&owned, &mut pending)?;
-                self.free_inode(tino, &mut pending, &mut pages)?;
-                self.body.free_blocks += owned.len() as u64;
-                self.body.free_inodes += 1;
-            } else if tnode.nlink > 1 {
-                let mut nm = tnode.clone();
-                nm.nlink -= 1;
-                nm.ctime = self.now_ft();
-                self.stage_inode(&mut pages, tino, &nm)?;
-            } else {
-                let owned = self.owned_blocks(&tnode)?;
-                self.free_blocks(&owned, &mut pending)?;
-                self.free_inode(tino, &mut pending, &mut pages)?;
-                self.body.free_blocks += owned.len() as u64;
-                self.body.free_inodes += 1;
-            }
-        }
-
-        if node.is_dir() {
-            if parent == new_parent {
-                // 同目录内改名：源行与目标行都要从这一版目录里消失，再插回新名字。
-                let mut pnm = pnode.clone();
-                if drop_dir {
-                    pnm.nlink = pnm.nlink.saturating_sub(1);
-                }
-                let mut rows =
-                    self.rows_of_excluding(parent, gen_a, &[name.as_bytes(), new_name.as_bytes()])?;
-                rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);
-                self.apply_dir(parent, &pnm, gen_a, rows, &mut pending, &mut pages)?;
-            } else {
-                // 跨目录搬目录：源父少一个子目录，新父多一个；若覆盖了一个目录则再减回来。
-                let mut pnm = pnode.clone();
-                pnm.nlink = pnm.nlink.saturating_sub(1);
-                let mut qnm = qnode.clone();
-                qnm.nlink += 1;
-                if drop_dir {
-                    qnm.nlink = qnm.nlink.saturating_sub(1);
-                }
-                let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
-                self.apply_dir(parent, &pnm, gen_a, a_rows, &mut pending, &mut pages)?;
-                let mut b_rows =
-                    self.rows_of_excluding(new_parent, gen_b, &[new_name.as_bytes()])?;
-                b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
-                self.apply_dir(new_parent, &qnm, gen_b, b_rows, &mut pending, &mut pages)?;
-                let gen_dir = self.dir_gen(ino, &node)?;
-                let mut rows = self.rows_of_excluding(ino, gen_dir, &[b".."])?;
-                rows.push(self.dir_row(ino, gen_dir, b"..", new_parent)?);
-                self.apply_dir(ino, &node, gen_dir, rows, &mut pending, &mut pages)?;
-            }
-            self.flush_inode_pages(pages, &mut pending)?;
-            return self.commit(pending);
-        }
-
-        if parent == new_parent {
-            let mut rows =
-                self.rows_of_excluding(parent, gen_a, &[name.as_bytes(), new_name.as_bytes()])?;
-            rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);
-            self.apply_dir(parent, &pnode, gen_a, rows, &mut pending, &mut pages)?;
-        } else {
-            let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
-            self.apply_dir(parent, &pnode, gen_a, a_rows, &mut pending, &mut pages)?;
-            let mut b_rows = self.rows_of_excluding(new_parent, gen_b, &[new_name.as_bytes()])?;
-            b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
-            self.apply_dir(new_parent, &qnode, gen_b, b_rows, &mut pending, &mut pages)?;
-        }
-        self.flush_inode_pages(pages, &mut pending)?;
-        self.commit(pending)
+        Ok(Some(RenamePlan {
+            name,
+            new_name,
+            parent,
+            new_parent,
+            ino,
+            node,
+            pnode,
+            qnode,
+            target,
+            gen_a,
+            gen_b,
+        }))
     }
+
+    /// 摘掉被覆盖的目标。返回它是不是一个目录（父目录的 nlink 要跟着减）。
+    fn release_target(
+        &mut self,
+        plan: &RenamePlan<'_>,
+        pending: &mut Vec<Pending>,
+        pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
+    ) -> Result<bool, MountError> {
+        let Some(tino) = plan.target else {
+            return Ok(false);
+        };
+        let tnode = self.read_inode(tino)?;
+        if tnode.is_dir() {
+            let owned = self.owned_blocks(&tnode)?;
+            self.free_blocks(&owned, pending)?;
+            self.free_inode(tino, pending, pages)?;
+            self.body.free_blocks += owned.len() as u64;
+            self.body.free_inodes += 1;
+            return Ok(true);
+        }
+        if tnode.nlink > 1 {
+            let mut nm = tnode.clone();
+            nm.nlink -= 1;
+            nm.ctime = self.now_ft();
+            self.stage_inode(pages, tino, &nm)?;
+            return Ok(false);
+        }
+        let owned = self.owned_blocks(&tnode)?;
+        self.free_blocks(&owned, pending)?;
+        self.free_inode(tino, pending, pages)?;
+        self.body.free_blocks += owned.len() as u64;
+        self.body.free_inodes += 1;
+        Ok(false)
+    }
+
+    /// 目录改名：两种情形都要动 nlink，跨目录时还要改被搬目录自己的 `..`。
+    fn relink_dir(
+        &mut self,
+        plan: &RenamePlan<'_>,
+        drop_dir: bool,
+        pending: &mut Vec<Pending>,
+        pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
+    ) -> Result<(), MountError> {
+        let (parent, new_parent, ino) = (plan.parent, plan.new_parent, plan.ino);
+        let (gen_a, gen_b) = (plan.gen_a, plan.gen_b);
+        if parent == new_parent {
+            // 同目录内改名：源行与目标行都要从这一版目录里消失，再插回新名字。
+            let mut pnm = plan.pnode.clone();
+            if drop_dir {
+                pnm.nlink = pnm.nlink.saturating_sub(1);
+            }
+            let mut rows = self.rows_of_excluding(
+                parent,
+                gen_a,
+                &[plan.name.as_bytes(), plan.new_name.as_bytes()],
+            )?;
+            rows.push(self.dir_row(parent, gen_a, plan.new_name.as_bytes(), ino)?);
+            return self.apply_dir(parent, &pnm, gen_a, rows, pending, pages);
+        }
+
+        // 跨目录搬目录：源父少一个子目录，新父多一个；若覆盖了一个目录则再减回来。
+        let mut pnm = plan.pnode.clone();
+        pnm.nlink = pnm.nlink.saturating_sub(1);
+        let mut qnm = plan.qnode.clone();
+        qnm.nlink += 1;
+        if drop_dir {
+            qnm.nlink = qnm.nlink.saturating_sub(1);
+        }
+        let a_rows = self.rows_of_excluding(parent, gen_a, &[plan.name.as_bytes()])?;
+        self.apply_dir(parent, &pnm, gen_a, a_rows, pending, pages)?;
+        let mut b_rows = self.rows_of_excluding(new_parent, gen_b, &[plan.new_name.as_bytes()])?;
+        b_rows.push(self.dir_row(new_parent, gen_b, plan.new_name.as_bytes(), ino)?);
+        self.apply_dir(new_parent, &qnm, gen_b, b_rows, pending, pages)?;
+        let gen_dir = self.dir_gen(ino, &plan.node)?;
+        let mut rows = self.rows_of_excluding(ino, gen_dir, &[b".."])?;
+        rows.push(self.dir_row(ino, gen_dir, b"..", new_parent)?);
+        self.apply_dir(ino, &plan.node, gen_dir, rows, pending, pages)
+    }
+
+    /// 普通文件改名：只动两张目录表。
+    fn relink_leaf(
+        &mut self,
+        plan: &RenamePlan<'_>,
+        pending: &mut Vec<Pending>,
+        pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
+    ) -> Result<(), MountError> {
+        let (parent, new_parent, ino) = (plan.parent, plan.new_parent, plan.ino);
+        let (gen_a, gen_b) = (plan.gen_a, plan.gen_b);
+        if parent == new_parent {
+            let mut rows = self.rows_of_excluding(
+                parent,
+                gen_a,
+                &[plan.name.as_bytes(), plan.new_name.as_bytes()],
+            )?;
+            rows.push(self.dir_row(parent, gen_a, plan.new_name.as_bytes(), ino)?);
+            return self.apply_dir(parent, &plan.pnode, gen_a, rows, pending, pages);
+        }
+        let a_rows = self.rows_of_excluding(parent, gen_a, &[plan.name.as_bytes()])?;
+        self.apply_dir(parent, &plan.pnode, gen_a, a_rows, pending, pages)?;
+        let mut b_rows = self.rows_of_excluding(new_parent, gen_b, &[plan.new_name.as_bytes()])?;
+        b_rows.push(self.dir_row(new_parent, gen_b, plan.new_name.as_bytes(), ino)?);
+        self.apply_dir(new_parent, &plan.qnode, gen_b, b_rows, pending, pages)
+    }
+}
+
+/// 一次 rename 定位好的两端：校验做完，剩下只是搬目录项。
+struct RenamePlan<'a> {
+    name: &'a str,
+    new_name: &'a str,
+    parent: u64,
+    new_parent: u64,
+    ino: u64,
+    node: Inode,
+    pnode: Inode,
+    qnode: Inode,
+    target: Option<u64>,
+    gen_a: u32,
+    gen_b: u32,
 }
