@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
+// 读不到源码目录就让测试红，用 expect 是这里的意图。
+#![allow(clippy::expect_used)]
+
 //! UI §3.2 的一半：GUI 调用的每个子命令都必须在 CLI 的命令表里。
 //!
 //! 另一半（每个事件都能从 `--events=jsonl` 拿到）由类型系统保证：GUI 直接 match
