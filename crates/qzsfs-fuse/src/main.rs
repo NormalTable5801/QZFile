@@ -15,7 +15,7 @@
 //! `--control-only` 只起会话不挂内核（沙箱与 CI 的协议联调用）。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 #[cfg(unix)]
 use std::path::{Path, PathBuf};

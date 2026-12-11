@@ -78,7 +78,7 @@ user_allow_other
 *  hard  memlock  524288
 ```
 
-Platform scope (F1, since 2026-12-08): only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` has been replaced with an explicit `cfg(windows)`, and the platform guard is a `target_os` allowlist (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — never `not(any(unix, windows))`, which would let macOS through and leave only a pile of `E0308`. `docs/DUAL-PLATFORM.md` §1 is the sole basis. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.
+Platform scope (F1, since 2026-12-08): only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` has been replaced with an explicit `cfg(windows)`, and the platform guard is a `target_os` allowlist (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — never `not(any(unix, windows))`, which would let macOS through and leave only a pile of `E0308`. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.
 
 ---
 

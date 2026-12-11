@@ -18,7 +18,7 @@
 //! - `1` 参数错误
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 use std::io::{Read, Write};
 

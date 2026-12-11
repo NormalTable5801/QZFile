@@ -1,7 +1,7 @@
 # QZFile Test Plan (v0.1)
 
 > Scope: turn the acceptance items scattered across documents into **one executable, ordered table** — which layer, which machine, what criterion, and where things stand now.
-> Sources: QZSFS §12, QZSBOX §12, UI §8, Kickoff Plan §3, Threat Model §4, ERRORS §4.
+> Sources: QZSFS §12, QZSBOX §12, UI §8, Threat Model §4, ERRORS §4.
 > **No new acceptance criteria are introduced.** Every number (200 rounds, ≥90%, 80%, 100k files, 4097 B) comes from those documents; this document only places them into layers and phases.
 
 ---
@@ -72,7 +72,7 @@ The 64 MiB image is the same chain with `total_blocks = 16_384`: single-page bit
 
 ---
 
-## 5. Negative matrix (by phase, from Kickoff Plan §3)
+## 5. Negative matrix (by phase)
 
 | Phase | Case that must fail first | Criterion |
 |---|---|---|
@@ -404,7 +404,7 @@ Two criteria, both decidable on one machine:
 
 | # | Criterion | How it is measured |
 |---|---|---|
-| P1 | The baseline is rerunnable | `scripts/bench.sh` with fixed parameters, median of three; `PERF.md` records machine, kernel, image parameters |
+| P1 | The baseline is rerunnable | `scripts/bench.sh` with fixed parameters, median of three; `scripts/bench.sh` records machine, kernel, image parameters |
 | P2 | Countable, independent of time | `fsync`s per N logical writes (write coalescing); on Windows, whether one `FlushFileBuffers` per transaction is gone |
 
 An operation that misses by orders of magnitude is still a failure of P2 rather than a hardware difference:
@@ -472,7 +472,7 @@ Both platforms run the same cases and keep a normalized output; the parity oblig
    smoke, not a campaign.
 5. **W4 (save from VS Code) — not for 0.1.0**: it passes by hand (`WINFSP.md` §7). Automating a case that already passes maintains the checklist, not the product.
 6. **`scripts/crash-smoke.ps1` on Windows**: first run 2026-12-10 — 40 iterations across two runs, `recover` clean and `fsck` zero errors every round, every read-back on a transaction boundary and all-zero. A kill that lands before the first commit leaves no name at all; the script separates that from "committed but lost" by comparing `write_ops` before and after, so the branch is not silently forgiven.
-7. **Throughput against a raw baseline**: measured on Windows 2026-12-10 (`qzsfs put` 1 GiB 36.2 against a raw 906, four `fsync`s per transaction) and on Linux 2026-12-11 (21.8 against 96.0, two `fsync`s per transaction). Numbers and attribution in `PERF.md`.
+7. **Throughput against a raw baseline**: measured on Windows 2026-12-10 (`qzsfs put` 1 GiB 36.2 against a raw 906, four `fsync`s per transaction) and on Linux 2026-12-11 (21.8 against 96.0, two `fsync`s per transaction). Numbers and attribution come from `scripts/bench.sh`.
 8. **A lying device**: built 2026-12-11 — `scripts/tear-nbd.py` (NBD server that drops, tears or reorders a chosen
    region) plus `scripts/tear-matrix.sh` (18 cells: 8 positions × drop/tear, journal desc and commit also reordered).
    `blkdebug` was abandoned because QEMU 6.2 silently ignores `[inject-error]` — see §8.1, which also records where this
@@ -544,10 +544,10 @@ above and in `WINFSP.md` §7.
 | This document | Source | Relationship |
 |---|---|---|
 | §1 / §11 | Outline rules 1.3 / 1.2; ERRORS §4 | Turns "negative first" into executable criteria |
-| §2 / §8 | Kickoff Plan §5.1; dual-platform development §8 | Layering and the three injection levels follow the originals |
+| §2 / §8 | dual-platform development §8 | Layering and the three injection levels follow the originals |
 | §3 | QZSFS §5.5, QZSBOX §3 | Vector sources named one by one |
-| §4 | Kickoff Plan phase 2 deliverables | Hashes are the values in the repository |
-| §5 | Kickoff Plan §3 | Item by item |
+| §4 | — | Hashes are the values in the repository |
+| §5 | — | Item by item |
 | §6 | QZSFS §5.4, QZSBOX §12 | Merged into one tamper matrix |
 | §9 / §10 | QZSFS §12, §8.1 | Criteria follow the originals; numbers unchanged |
 | §12 | THREAT-MODEL §4 | Threat numbers correspond one to one |

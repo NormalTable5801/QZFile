@@ -1,6 +1,6 @@
 # QZSFS Byte-Level Specification (SPEC v0.1)
 
-> Scope: expand §4 / §5 / §6 of "QZSFS Design v0.8" into implementable byte-level definitions, and fold in the D1–D8 conclusions from "Kickoff Plan" §4.
+> Scope: expand §4 / §5 / §6 of "QZSFS Design v0.8" into implementable byte-level definitions.
 > Where this document conflicts with the design document, **this document wins**; every number here is pinned by tests in `crates/qzsfs-format`, and changing a number requires changing the test or CI fails.
 > All integers are **little-endian**; all offsets are in **bytes** counted from 0, and anything marked "block" is 4096 bytes.
 > Undefined versions, algorithm bits, reserved bits: **always rejected** — no guessing, no lenient reading (Strict Profile).

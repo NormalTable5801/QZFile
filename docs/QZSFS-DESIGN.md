@@ -405,8 +405,7 @@ qzsfs/
 │                                # (the former qzsfs-tests empty shell was deleted, 2026-12-08)
 ├─ docs/
 │  ├─ SPEC.md                 # byte-level format specification (§4 of this document expanded into a formal spec)
-│  ├─ THREAT-MODEL.md
-│  └─ PERF.md
+│  └─ THREAT-MODEL.md
 └─ packaging/
    ├─ windows/                # WinFsp prerequisite check + zip/MSI
    ├─ arch/PKGBUILD
@@ -507,7 +506,7 @@ Total ≈ 50 working days (about 10 weeks). **A demoable read-only mount exists 
 - [ ] Rolling back to an older image on the same machine → mount refused with recovery guidance; deleting the local record or switching machines means no detection (a known limitation — never claim "rollback resistant")
 - [ ] CLI smoke: `create/mount/info/doctor` have no compatibility parameters (`--help` compared in full against the baseline)
 
-**Performance**: every row of §8.1 at ≥ 80%, with a report in `PERF.md`.
+**Performance**: every row of §8.1 at ≥ 80%, with a report from `scripts/bench.sh`.
 
 ---
 

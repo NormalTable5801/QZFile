@@ -24,7 +24,7 @@
 //! 在此之前 Ctrl-C 是直接终止进程：写回缓存来不及刷、盘符留着、日志一个字都没有。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 #[cfg(not(windows))]
 fn main() {

@@ -16,7 +16,7 @@
 )]
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile 只支持 Windows 与 Linux（docs/DUAL-PLATFORM.md §1）");
+compile_error!("QZFile 只支持 Windows 与 Linux");
 
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result {

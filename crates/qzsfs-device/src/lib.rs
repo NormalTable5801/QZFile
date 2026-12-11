@@ -20,7 +20,7 @@
 //! 参数是常量或本进程句柄，不涉及外部指针的生命周期。每处 `unsafe` 都附 SAFETY。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 /// 宿主文件能力：稀疏标记与"实际占了多少磁盘"。
 ///

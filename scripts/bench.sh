@@ -1,7 +1,7 @@
 #!/bin/sh
-# 基准：CLI 路径（与 FUSE 无关），给 docs/PERF.md 填数。
+# 基准：CLI 路径（与 FUSE 无关）。
 #   QZSFS_BIN_DIR=target/release scripts/bench.sh [工作目录]
-# 输出 Markdown 表格行，直接贴进 PERF.md。
+# 输出 Markdown 表格行。
 set -eu
 
 WORK=${1:-$(mktemp -d)}

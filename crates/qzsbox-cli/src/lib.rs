@@ -12,7 +12,7 @@
 //! 这样 `tests/` 之外也能直接对 [`run`] 做单元测试，不必起子进程。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};

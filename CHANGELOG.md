@@ -22,9 +22,8 @@ First public release. The implementation covers the full CLI surface on both pla
   Passphrases never live in the GUI process — it spawns `qzsfs-unlock` and talks over a single pipe.
 - **Control channel v1**: one JSON object per line over `AF_UNIX` or a Windows named pipe; `status`, `cancel`, `unmount`
   and GUI mount sessions share one implementation.
-- **Documentation**: 15 design documents under `docs/` — project outline, both design docs, two byte-level SPECs, threat
-  model, error table, test plan, UI assessment, control channel, dual-platform workflow, dependency inventory, WinFsp
-  backend notes, performance, glossary.
+- **Documentation**: 12 design documents under `docs/` — project outline, both design docs, two byte-level SPECs, threat
+  model, error table, test plan, UI assessment, control channel, dependency inventory, WinFsp backend notes.
 - **Licensing and governance**: GPL-3.0-or-later, per-file SPDX headers, third-party notices for the GPL-3.0 WinFsp
   bindings and the four embedded fonts, security policy, contribution guide, code of conduct, issue and PR templates.
 

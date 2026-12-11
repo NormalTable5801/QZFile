@@ -60,7 +60,7 @@ scripts/gate.sh --with-golden --with-scale     # plus 8 GiB golden image and 100
 ```
 
 A PR is expected to pass `gate` on at least the platform it touches. State in the PR which platforms you ran; CI
-passing is not the same as both sides behaving the same (see `docs/DUAL-PLATFORM.md`).
+passing is not the same as both sides behaving the same.
 
 ## Tests
 
@@ -104,11 +104,39 @@ bug.
 
 - `docs/` and `README.md` are English. `README.zh-CN.md` is the Simplified Chinese twin; a user-visible change updates
   both, or the PR is incomplete.
-- `docs/GLOSSARY.md` fixes the English for the terms the documents use. It is a style rule; a PR that changes a term
-  across documents should change the glossary in the same commit.
 - Design docs are the specification: if behaviour and `docs/SPEC.md` disagree, that is a bug in one of them, and the PR
   must say which one it fixed.
 - New dependencies: update `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` in the same commit.
+
+### Writing rules
+
+The words below were carried over from the design discussions and read wrongly in English. This is a style rule, not a
+design decision: nothing here changes a conclusion in any document.
+
+| Do not write | Write | Why |
+|---|---|---|
+| discipline (for the project's rules) | rule, the rules | "Cryptographic discipline" reads as the academic field, not as a set of rules this project follows. Use "rule 1.3", not "discipline 1.3". |
+| iron rule | hard rule | Same meaning, ordinary English. |
+| red line | hard limit | "Red line" is policy jargon; the documents mean a limit that ends the procedure. |
+| land, lands, landed, landing | the actual verb: implemented, shipped, appears, is recorded in, done | Used as a name for a place, write what the place is: "enforcement point" (which layer guarantees it), "defined in" (which document pins it). |
+| member, member document | component, design document | "Member" suggests a person or an organisation. |
+| carrier | container (the `.bin` on disk), transport (a socket or pipe) | One word for two unrelated things is what caused the confusion. |
+| leak surface | what it leaks, exposure | A table header reads "What it leaks". |
+| trap | pitfall | "Trap" suggests something planted on purpose. |
+| ruler | baseline | A measurement to compare later work against. |
+| "In one sentence:" (as a lead-in) | nothing — write the sentence | The label announces brevity instead of being brief, and it invites a compressed sentence that then needs a second pass to unpack. |
+
+One bold span per paragraph is emphasis; three is decoration. A document's version history belongs at the end of the
+document, under `## Revision history`; the top says what the document is. Prefer the concrete verb — if a sentence
+needs a metaphor to work ("lands", "lives", "carries"), check whether the literal verb says it better.
+
+```bash
+grep -nE '\b(discipline|iron rule|red line|land(s|ed|ing)?|member document|leak surface|carrier|traps?|ruler)\b' \
+  docs/*.md README.md | grep -v 'work lands'
+```
+
+Some hits are ordinary English (`work lands in `dev``, `sequential writes land contiguously`). Read each one; the rule
+is about the calque, not the spelling.
 
 ### User-visible strings
 

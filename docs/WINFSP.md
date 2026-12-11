@@ -168,7 +168,7 @@ It creates a 64 MiB volume, mounts it at `Q:` (moving on if occupied), unmounts 
 | # | Case | Criterion | Status |
 |---|---|---|---|
 | W1 | Mount an empty volume, create directories/files | Drive letter appears; `mkdir` / write / read-back all succeed | ✅ Automated |
-| W2 | Sequentially write a large file | 32 MiB and 1 GiB written and read back identical, verified MiB by MiB (throughput is in `PERF.md`) | ✅ Both 32 MiB and 1 GiB automated |
+| W2 | Sequentially write a large file | 32 MiB and 1 GiB written and read back identical, verified MiB by MiB (throughput comes from `scripts/bench.sh`) | ✅ Both 32 MiB and 1 GiB automated |
 | W3 | Read out of the volume and compare byte by byte | 32 MiB identical | ✅ Automated |
 | W4 | Open a directory in VS Code, edit a file, save | Save succeeds, reopening shows correct content; `fsck` reports 0 issues after unmount | ✅ Manual (§5.1) |
 | W5 | `git init && git add && git commit` on the volume | Commit succeeds, `status` normal, no leftover `index.lock` | ✅ Automated |

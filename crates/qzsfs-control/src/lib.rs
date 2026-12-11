@@ -16,7 +16,7 @@
 //! 用它，GUI 也用它，三边共用同一份定义，避免"各写一套 JSON"。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 use serde::{Deserialize, Serialize};
 

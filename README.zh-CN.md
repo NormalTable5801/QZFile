@@ -13,7 +13,7 @@
 
 本地加密存储工具集：把数据装进一个文件，用口令或密钥打开，Windows 与 Linux 各有原生实现。本项目写的代码不联网、不驻留、不依赖云端（但是加载的第三方组件不在这个承诺范围内。）
 
-> 由对计算机有浓厚兴趣的强迫症患者开发。计算机的世界做不到绝对安全，但在通往安全的路上，就足够了。
+> 本项目由对计算机有浓厚兴趣的一位person开发（欢迎贡献代码，这样就不止一个人开发了）。他觉得计算机的世界虽然做不到绝对安全，但只要在通往安全的路上，就足够了。
 
 
 ## 目录
@@ -168,7 +168,7 @@ crates/
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（15 份，见下）
+docs/              设计文档（12 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 src/               README 插图（块级结构，中英各一份）
@@ -190,11 +190,8 @@ src/               README 插图（块级结构，中英各一份）
 | [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、篡改矩阵、欠账 |
 | [UI 技术选型评估](docs/UI-ASSESSMENT.md) | 运行形态、安全不变量 I1–I6、控制协议 |
 | [控制通道 v1](docs/CONTROL-CHANNEL-V1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
-| [双系统开发](docs/DUAL-PLATFORM.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |
 | [依赖与环境清单](docs/DEPENDENCIES.md) | 工具链、系统依赖、crate 白名单、协作规则 |
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
-| [性能](docs/PERF.md) | 基准口径与实测数字 |
-| [用语表](docs/GLOSSARY.md) | `docs/` 使用的英文用词，以及两条行文规则 |
 
 社区与合规文件：`CONTRIBUTING.md`（贡献流程与门禁）、`SECURITY.md`（漏洞披露与不在范围内的威胁）、`CHANGELOG.md`（版本记录）、`THIRD-PARTY-NOTICES.md` + `LICENSES/`（第三方许可）。
 
@@ -210,7 +207,7 @@ scripts/gate.sh --with-golden --with-scale     # 再加 8 GiB 整镜像 golden +
 
 还有几条不可用 `cargo test` 替代的人工验收，脚本在 `scripts/`：`mount-readonly-smoke.sh`、`mount-rw-smoke.sh`（Linux 真挂载）、`qemu-smoke.sh`（QEMU 真内核，补 `/dev/fuse`）、`crash-200.sh` / `crash-smoke.ps1`（进程强杀 200 次）、`scripts/powercut/`（QEMU 整机 `kill -9` 200 轮：`prepare.sh` + `run.py`）、`security-check.sh` / `.ps1`、`policy-check.sh`、`bench.sh`。
 
-关于跨平台：**CI 绿 ≠ 两端一致**。跨平台结论只能由两端各跑一遍再比对得出，见 [双系统开发](docs/DUAL-PLATFORM.md)。
+关于跨平台：**CI 绿 ≠ 两端一致**。跨平台结论只能由两端各跑一遍再比对得出。
 
 ## 许可
 

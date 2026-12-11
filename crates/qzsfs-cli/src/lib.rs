@@ -15,7 +15,7 @@
 //! 7 状态冲突（目标已存在、卷不干净）。
 
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!("QZFile supports Windows and Linux only (docs/DUAL-PLATFORM.md §1)");
+compile_error!("QZFile supports Windows and Linux only");
 
 mod args;
 mod bench;

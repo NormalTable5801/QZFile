@@ -13,7 +13,7 @@
 
 A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. This project's own code does not touch the network, run a daemon, or rely on a cloud (the third-party components it loads are outside that promise).
 
-> Built by an obsessive-compulsive with a deep interest in computers. The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
+> Built by one person with a deep interest in computers (contributions welcome — that is how it stops being one person). He thinks the computing world cannot be made absolutely safe, but that being on the road toward safety is enough.
 
 ## Contents
 
@@ -165,7 +165,7 @@ crates/
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qz-cli-support/  argv plumbing (the only place that reads process arguments)
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              design documents (15, see below)
+docs/              design documents (12, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
@@ -187,11 +187,8 @@ src/               README figures (block-level layout, EN and CN)
 | [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, vector and golden registry, tamper matrix, outstanding debt |
 | [UI technology selection](docs/UI-ASSESSMENT.md) | Runtime form, security invariants I1–I6, control protocol |
 | [Control channel v1](docs/CONTROL-CHANNEL-V1.md) | One JSON per line, session directory, state machine |
-| [Dual-platform development](docs/DUAL-PLATFORM.md) | Which side each phase happens on, how code flows, daily commands, six pitfalls |
 | [Dependencies and environment](docs/DEPENDENCIES.md) | Toolchains, system dependencies, crate allowlist, collaboration rules |
 | [WINFSP](docs/WINFSP.md) | Windows backend implementation, W1–W10 acceptance record, license structure |
-| [Performance](docs/PERF.md) | Benchmark methodology and measured numbers |
-| [Glossary](docs/GLOSSARY.md) | The English terms `docs/` uses, and the two writing habits it follows |
 
 ## Development and acceptance
 
@@ -205,7 +202,7 @@ Tests come in six layers: unit / golden vectors / real-mount semantics / crash i
 
 A few manual acceptance runs cannot be replaced by `cargo test`; the scripts live in `scripts/`: `mount-readonly-smoke.sh`, `mount-rw-smoke.sh` (real Linux mounts), `qemu-smoke.sh` (real QEMU kernel, standing in for `/dev/fuse`), `crash-200.sh` / `crash-smoke.ps1` (200 forced process kills), `scripts/powercut/` (200 rounds of whole-VM `kill -9` in QEMU: `prepare.sh` + `run.py`), `security-check.sh` / `.ps1`, `policy-check.sh`, `bench.sh`.
 
-On cross-platform: **green CI ≠ the two sides agree**. A cross-platform conclusion comes only from running both sides and comparing, see [dual-platform development](docs/DUAL-PLATFORM.md).
+On cross-platform: **green CI ≠ the two sides agree**. A cross-platform conclusion comes only from running both sides and comparing.
 
 ## Licensing
 
