@@ -7,8 +7,7 @@ on-disk format changes only with a SPEC version bump.
 
 ## [0.1.0] — 2026-12-09
 
-First public release. The design is frozen (QZSFS v0.8, QZSBOX v0.6, both byte-level SPECs v0.1) and the implementation
-covers the full CLI surface on both platforms.
+First public release. The implementation covers the full CLI surface on both platforms.
 
 ### Added
 
@@ -23,9 +22,9 @@ covers the full CLI surface on both platforms.
   Passphrases never live in the GUI process — it spawns `qzsfs-unlock` and talks over a single pipe.
 - **Control channel v1**: one JSON object per line over `AF_UNIX` or a Windows named pipe; `status`, `cancel`, `unmount`
   and GUI mount sessions share one implementation.
-- **Documentation**: 16 design documents — project outline, both design docs, two byte-level SPECs, threat model, error
-  table, test plan, kickoff plan, UI assessment, control channel, dual-platform workflow, dependency inventory, WinFsp
-  backend notes, cross-platform remediation, performance.
+- **Documentation**: 15 design documents under `docs/` — project outline, both design docs, two byte-level SPECs, threat
+  model, error table, test plan, UI assessment, control channel, dual-platform workflow, dependency inventory, WinFsp
+  backend notes, performance, glossary.
 - **Licensing and governance**: GPL-3.0-or-later, per-file SPDX headers, third-party notices for the GPL-3.0 WinFsp
   bindings and the four embedded fonts, security policy, contribution guide, code of conduct, issue and PR templates.
 
