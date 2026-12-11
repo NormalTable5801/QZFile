@@ -1,6 +1,6 @@
 # Dependency and Environment Inventory (v0.2)
 
-> This project contains zero Python; dependencies live in **three non-overlapping layers**, and any flat list misses one of them.
+> Dependencies live in **three non-overlapping layers**, and any flat list misses one of them.
 
 ## 0. Three layers and where versions come from
 
