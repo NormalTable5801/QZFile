@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::{Harness, kittest::Queryable};
 
+use qzsfs_control::{PROTOCOL, SessionInfo};
 use qzsfs_gui::i18n::Lang;
 use qzsfs_gui::state::{
     BodySummary, FsckView, HeaderSummary, Job, JobOutcome, SlotRow, VolumeView,
 };
-use qzsfs_control::{SessionInfo, PROTOCOL};
 
 use super::Gui;
 
@@ -39,6 +39,9 @@ fn gui() -> Gui {
 fn harness(gui: Gui) -> Harness<'static, Gui> {
     Harness::builder()
         .with_context_setup(super::shell::init_ctx)
+        // kittest 会在 context_setup 之后把缺字策略设回 Panic；画到 ✓ 之类
+        // 字体里没有的符号就会 panic。真窗口按 Tofu 画，测试也照此。
+        .allow_missing_glyphs()
         .build_ui_state(|ui, gui: &mut Gui| gui.draw(ui), gui)
 }
 
