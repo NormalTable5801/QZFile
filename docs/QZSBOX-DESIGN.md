@@ -438,7 +438,7 @@ qzsbox/
 │  │   └─ crypto/       # X25519 / HKDF / XChaCha20-Poly1305 / Argon2id / zeroize (v1)
 │  │                    #   Ed25519 is left to v2, but dependency versions are locked into Cargo.lock now
 │  ├─ qzsbox-core/      # seal / open / inspect streaming state machine, keyring, bech32
-│  ├─ qzsbox-cli/       # the qzsbox executable (no network, no background, single file)
+│  ├─ qzsbox-cli/       # the qzsbox executable (opens no network connection, no background, single file)
 │  │                    # property tests, tamper matrix, fuzz seeds, golden capsules live under each crate's tests/
 │  │                    # (the former qzsbox-tests empty shell was deleted, 2026-12-08)
 └─ docs/

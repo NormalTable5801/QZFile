@@ -11,7 +11,7 @@
 > [!CAUTION]
 > **Not audited, not for production.** No independent security audit has been performed. Do not store data you cannot afford to lose, and do not keep it as the only copy.
 
-A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. No network, no daemon, no cloud.
+A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. Our own code does not use the network, run a daemon, or talk to a cloud; third-party components we load are outside that claim.
 
 > Built by an obsessive-compulsive with a deep interest in computers. The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
 
