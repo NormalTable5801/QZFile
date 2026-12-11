@@ -24,6 +24,10 @@ use crate::volume::{MountError, Volume};
 use crate::write::Pending;
 use qzsfs_crypto::BlockClass;
 
+/// 每个 inode 被几个目录项引用；目录那张表是"直接子目录数"。两张表同型，
+/// 重建完一起交给 nlink 重算。
+type Counts = BTreeMap<u64, u64>;
+
 /// 一条被修掉的项。`code` 与 `Issue::code` 共用一套词表，脚本一条规则处理两边。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fix {
@@ -539,24 +543,53 @@ impl Volume {
 
 impl<'a> Scan<'a> {
     fn repair_now(&mut self) -> Result<RepairResult, MountError> {
-        if let Some((code, detail)) = self.report.issues.iter().find_map(|i| {
-            STRUCTURAL
-                .iter()
-                .find(|(c, _)| *c == i.code)
-                .map(|(c, why)| (*c, format!("{why}（{}）", i.detail)))
-        }) {
-            return Ok(RepairResult {
-                refused: Some(code.to_string()).map(|c| format!("{c}: {detail}")),
-                remaining: self.report.issues.clone(),
-                ..RepairResult::default()
-            });
+        if let Some(refused) = self.refuse_structural() {
+            return Ok(refused);
         }
 
         let root = self.vol.body.root_inode;
         let mut fixes: Vec<Fix> = Vec::new();
+        let doomed = self.collect_orphans(root, &mut fixes);
 
-        // 1) 孤儿普通文件 / 符号链接：没有任何目录项引用它，直接回收。
-        //    目录不在这里处理：删一棵树要先确认整棵子树都是孤儿，那是另一件事。
+        let mut pending: Vec<Pending> = Vec::new();
+        let mut pages: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        let (refs, subdirs) =
+            self.rebuild_dirs(root, &doomed, &mut fixes, &mut pending, &mut pages)?;
+        self.fix_links(&doomed, &refs, &subdirs, &mut fixes, &mut pages)?;
+        self.clear_doomed(&doomed, &mut pages)?;
+        if !pending.is_empty() || !pages.is_empty() {
+            self.vol.flush_inode_pages(pages, &mut pending)?;
+            self.vol.commit(std::mem::take(&mut pending))?;
+        }
+
+        self.rebuild_bitmaps(&doomed, &mut fixes)?;
+
+        let remaining = self.rescan()?;
+        Ok(RepairResult {
+            fixes,
+            remaining,
+            refused: None,
+        })
+    }
+
+    /// 见到结构性损坏就整体拒绝：一个字节都不改。
+    fn refuse_structural(&self) -> Option<RepairResult> {
+        let (code, detail) = self.report.issues.iter().find_map(|i| {
+            STRUCTURAL
+                .iter()
+                .find(|(c, _)| *c == i.code)
+                .map(|(c, why)| (*c, format!("{why}（{}）", i.detail)))
+        })?;
+        Some(RepairResult {
+            refused: Some(format!("{code}: {detail}")),
+            remaining: self.report.issues.clone(),
+            ..RepairResult::default()
+        })
+    }
+
+    /// 孤儿普通文件 / 符号链接：没有任何目录项引用它，直接回收。
+    /// 目录不在这里处理：删一棵树要先确认整棵子树都是孤儿，那是另一件事。
+    fn collect_orphans(&self, root: u64, fixes: &mut Vec<Fix>) -> BTreeSet<u64> {
         let mut doomed: BTreeSet<u64> = BTreeSet::new();
         for (ino, node) in &self.inodes {
             if *ino == root || node.is_dir() {
@@ -573,18 +606,29 @@ impl<'a> Scan<'a> {
                 });
             }
         }
+        doomed
+    }
 
-        // 2) 逐目录重算该有的条目：丢悬挂项、去重、补齐并修正 `.` 与 `..`。
+    /// 逐目录重算该有的条目：丢悬挂项、去重、补齐并修正 `.` 与 `..`。
+    ///
+    /// 返回重建后的两张表：每个 inode 被几个目录项引用、每个目录有几个子目录，
+    /// 后面重算 nlink 要用。
+    fn rebuild_dirs(
+        &mut self,
+        root: u64,
+        doomed: &BTreeSet<u64>,
+        fixes: &mut Vec<Fix>,
+        pending: &mut Vec<Pending>,
+        pages: &mut BTreeMap<u64, Vec<u8>>,
+    ) -> Result<(Counts, Counts), MountError> {
         let dirs: Vec<u64> = self
             .inodes
             .iter()
             .filter(|(_, n)| n.is_dir())
             .map(|(i, _)| *i)
             .collect();
-        let mut refs: BTreeMap<u64, u64> = BTreeMap::new();
-        let mut subdirs: BTreeMap<u64, u64> = BTreeMap::new();
-        let mut pending: Vec<Pending> = Vec::new();
-        let mut pages: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        let mut refs: Counts = Counts::new();
+        let mut subdirs: Counts = Counts::new();
 
         for d in dirs {
             let node = self.inodes[&d].clone();
@@ -657,14 +701,25 @@ impl<'a> Scan<'a> {
             }
             rows.sort_by_key(|r| r.0);
             self.vol
-                .apply_dir(d, &node, generation, rows, &mut pending, &mut pages)?;
+                .apply_dir(d, &node, generation, rows, pending, pages)?;
             fixes.push(Fix {
                 code: "dir-entries",
                 detail: format!("目录 {d} 的条目按真实 inode 重建（含 `.` 与 `..`）"),
             });
         }
 
-        // 3) nlink 按"现在真的有谁引用我"重算。
+        Ok((refs, subdirs))
+    }
+
+    /// nlink 按"现在真的有谁引用我"重算。
+    fn fix_links(
+        &mut self,
+        doomed: &BTreeSet<u64>,
+        refs: &Counts,
+        subdirs: &Counts,
+        fixes: &mut Vec<Fix>,
+        pages: &mut BTreeMap<u64, Vec<u8>>,
+    ) -> Result<(), MountError> {
         for (ino, node) in &self.inodes {
             if doomed.contains(ino) {
                 continue;
@@ -679,15 +734,22 @@ impl<'a> Scan<'a> {
             }
             let mut nm = node.clone();
             nm.nlink = u16::try_from(want).unwrap_or(u16::MAX);
-            self.vol.stage_inode(&mut pages, *ino, &nm)?;
+            self.vol.stage_inode(pages, *ino, &nm)?;
             fixes.push(Fix {
                 code: "nlink-mismatch",
                 detail: format!("inode {ino} 的 nlink {} → {want}", node.nlink),
             });
         }
+        Ok(())
+    }
 
-        // 4) 被回收的 inode 清零（mode = 0 就是"这个槽是空的"）。
-        for ino in &doomed {
+    /// 被回收的 inode 清零（mode = 0 就是"这个槽是空的"）。
+    fn clear_doomed(
+        &mut self,
+        doomed: &BTreeSet<u64>,
+        pages: &mut BTreeMap<u64, Vec<u8>>,
+    ) -> Result<(), MountError> {
+        for ino in doomed {
             let zero = Inode {
                 mode: 0,
                 nlink: 0,
@@ -705,15 +767,18 @@ impl<'a> Scan<'a> {
                 extent_root: 0,
                 symlink_inline: [0u8; 60],
             };
-            self.vol.stage_inode(&mut pages, *ino, &zero)?;
+            self.vol.stage_inode(pages, *ino, &zero)?;
         }
+        Ok(())
+    }
 
-        if !pending.is_empty() || !pages.is_empty() {
-            self.vol.flush_inode_pages(pages, &mut pending)?;
-            self.vol.commit(std::mem::take(&mut pending))?;
-        }
-
-        // 5) 两张位图按真实占用重建（这才是 `fsck -y` 的主活：泄漏块、漏标块）。
+    /// 两张位图按真实占用重建（这才是 `fsck -y` 的主活：泄漏块、漏标块）。
+    fn rebuild_bitmaps(
+        &mut self,
+        doomed: &BTreeSet<u64>,
+        fixes: &mut Vec<Fix>,
+    ) -> Result<(), MountError> {
+        let mut pending: Vec<Pending> = Vec::new();
         let data_start = self.vol.body.data_start;
         let blk_pages = self.vol.body.block_bitmap_blocks;
         let ino_pages = self.vol.body.inode_bitmap_blocks;
@@ -769,8 +834,11 @@ impl<'a> Scan<'a> {
                 self.vol.body.inode_count, self.data_blocks
             ),
         });
+        Ok(())
+    }
 
-        // 6) 修完再扫一遍：剩下的是这次不肯猜的部分。
+    /// 修完再扫一遍：剩下的是这次不肯猜的部分。
+    fn rescan(&mut self) -> Result<Vec<Issue>, MountError> {
         let mut after = Scan::open(&mut *self.vol)?;
         after.check_bitmap_counts();
         after.check_inodes();
@@ -778,11 +846,7 @@ impl<'a> Scan<'a> {
         after.check_parent_links();
         after.check_links();
         after.check_leaks();
-        Ok(RepairResult {
-            fixes,
-            remaining: after.report.issues,
-            refused: None,
-        })
+        Ok(after.report.issues)
     }
 }
 
