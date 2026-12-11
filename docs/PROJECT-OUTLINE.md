@@ -1,8 +1,5 @@
 # QZFile Project Outline (v0.5)
 
-> This project is built by an obsessive-compulsive with a deep interest in computers. The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
-
-
 This document covers only the abstract layer: what the project is, what it believes, what it consists of, and where its boundaries lie. Byte-level details live in "QZSFS-DESIGN.md" and "QZSBOX-DESIGN.md" and are not repeated here.
 
 ---
