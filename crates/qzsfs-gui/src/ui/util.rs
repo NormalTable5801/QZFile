@@ -37,8 +37,9 @@ pub(crate) fn p_hint(unix: &'static str, win: &'static str) -> &'static str {
 /// 会话目录与 socket 也只对 root 开放，桌面上其他程序连不上；而且 H3 的
 /// `PR_SET_DUMPABLE` 对 root 无效，防 dump 那层整个失效。所以宁可不挂。
 ///
-/// Windows 侧没有做等价判断：要查令牌的 elevation 类型得再引一组 `windows-sys`
-/// 安全 API，且拿到真机才能验证。文档里记为限制（与 H3 同一条）。
+/// Windows 侧同理：管理员令牌挂出的盘符落在提权会话，普通权限的资源管理器
+/// 看不见；UIPI 挡住拖放；解析 bug 直接变成管理员权限的执行。判断取令牌的
+/// elevation，Administrators 组但未提权仍算普通用户。
 #[cfg(unix)]
 pub(crate) fn elevated() -> bool {
     // SAFETY: `geteuid` 只读本进程的凭证，无副作用，也不涉及任何借用。
@@ -47,9 +48,37 @@ pub(crate) fn elevated() -> bool {
     uid == 0
 }
 
-#[cfg(not(unix))]
+/// 查本进程令牌的 elevation：UAC 提权后为真，普通用户（哪怕是
+/// Administrators 组成员、只是没提权）为假。
+#[cfg(windows)]
 pub(crate) fn elevated() -> bool {
-    false
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: 只读本进程令牌；句柄由本函数自己开、自己关，
+    // `TOKEN_ELEVATION` 是定长 POD，长度按 `size_of` 传，不存在越界写。
+    #[allow(unsafe_code)]
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            // 查不到就当成提权：宁可不给挂，也不要在管理员会话里挂出去。
+            return true;
+        }
+        let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            std::ptr::addr_of_mut!(elev).cast(),
+            u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()).unwrap_or(0),
+            &mut len,
+        );
+        CloseHandle(token);
+        ok != 0 && elev.TokenIsElevated != 0
+    }
 }
 
 /// 拖进来的文件要落到哪里。

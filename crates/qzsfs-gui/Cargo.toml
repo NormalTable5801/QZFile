@@ -76,4 +76,8 @@ libc = "0.2"
 windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Globalization",
+  # 提权判断要读本进程令牌的 TokenElevation（见 ui/util.rs）。
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Threading",
 ] }
