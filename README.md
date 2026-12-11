@@ -11,7 +11,7 @@
 > [!CAUTION]
 > **Not audited, not for production.** No independent security audit has been performed. Do not store data you cannot afford to lose, and do not keep it as the only copy.
 
-A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. Our own code does not use the network, run a daemon, or talk to a cloud; third-party components we load are outside that claim.
+A local encrypted-storage toolkit: put your data into a single file, open it with a passphrase or a key, with native implementations on Windows and Linux. This project's own code does not touch the network, run a daemon, or rely on a cloud (the third-party components it loads are outside that promise).
 
 > Built by an obsessive-compulsive with a deep interest in computers. The computing world cannot be made absolutely safe, but on the road toward safety, it is enough.
 
@@ -31,14 +31,14 @@ A local encrypted-storage toolkit: put your data into a single file, open it wit
 
 ## What this is
 
-Two independent tools sharing one set of cryptographic rules but **not a disk format** — one is a mountable volume, the other a single-use envelope.
+QZFile contains two sub-features: a cross-platform encrypted volume file system, and a small tool that seals a single file using public-key cryptography.
 
-| Tool | What it does | Container (told apart by magic) |
+| Member | Function | Container (told apart by magic) |
 |---|---|---|
 | **QZSFS** — QZSafeFileSystem | Packs a directory into a single encrypted volume; once mounted, read and write it like an ordinary file system | `.bin` / `QZSFSBIN` |
 | **QZSBOX** | Seals a single file into an envelope that only the recipient's private key can open | `.bin` / `QZSBOX01` |
 
-What they share are four hard rules: a single profile (no compatibility switches), zero semantic downgrade, reject anything unknown, and never implement a cryptographic primitive yourself. The design keeps one direction only: cut features in favor of cleanliness, never compromise for the ecosystem.
+They share four principles: a single profile (no compatibility switches), zero semantic downgrade, reject anything unknown, and never implement a cryptographic primitive yourself.
 
 ![QZSFS block-level layout: superblock, journal, inode table, nonce area, tag area and data area along the block address axis of the image; one data block's ciphertext, nonce and tag live in three places; a file reaches its blocks through dir entry → inode → extent → data block](src/QZSFS-Block-Level-Layout-EN.png)
 
@@ -46,17 +46,15 @@ What they share are four hard rules: a single profile (no compatibility switches
 
 ## Status
 
-Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The design is frozen (QZSFS v0.8 / QZSBOX v0.6 / two byte-level SPECs v0.1); implementation proceeds per the [test plan](docs/TEST-PLAN.md).
+Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The project is still under development.
 
-| Member | Status | Available commands |
+| Member | Status | Available commands / features |
 |---|---|---|
 | QZSBOX | **Available** | `keygen` `export-pub` `seal` `open` `inspect` |
 | QZSFS | **Available** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
 | GUI | **Available** (`--features gui`) | Create volume / mount / doctor / change passphrase / QZSBOX workbench / drag-and-drop import |
 
-Both mount backends have been accepted on real machines: Windows WinFsp (drive letter plus 1 GiB read/write), Linux FUSE3 (mount point, plus one extra smoke round on a real QEMU kernel). `cargo test --workspace` passes 242 cases with 4 ignored on Windows (the `#[ignore]` cases that need a real mount).
-
-**Known unimplemented**, explicitly rejected or failing outright, with no pretense of support:
+**Known unimplemented** — explicitly rejected or failing outright:
 
 - `rekey`, `lease break`, `fsck -y`
 - Whole-image rollback detection (the format reserves `epoch` / `mount_count`; the host-side comparison is not written)
@@ -68,14 +66,14 @@ Criteria and numbers from each real run are not archived separately; see `git lo
 
 ## Security boundary
 
-**Promised**: content confidentiality plus integrity.
+**Protection**: content confidentiality plus integrity.
 
 - Data: AES-256-GCM at the block layer; file names encrypted deterministically with AES-256-SIV, with the lookup key ASCII-folded before encryption (case-insensitivity lives here)
 - Position binding: block AAD = `block_id ‖ class`; directory entries additionally bind `parent_inode ‖ dir_generation` — swapping a block number, changing a class, or moving an entry into another directory all fail to decrypt
 - Rejection policy: unknown version, undefined feature bits, non-zero reserved bits, `capsule_type=2` — all rejected, with no "lenient read" branch
 - Passphrase: never a command-line argument (it would land in `ps` and the shell history); only `--passphrase-fd` / `--passphrase-file` / environment variables. The GUI has no passphrase field: it always spawns a separate `qzsfs-unlock`, connected to the child by a single pipe
 
-**Not promised**:
+**What it cannot do**:
 
 - **Origin authentication.** QZSBOX v1 provides confidentiality only and **does not sign**: a successful open proves the content is intact and untampered, not who sent it. Against impersonation or a swapped public key there is no technical countermeasure — verify fingerprints out of band
 - **Rollback resistance.** A whole image swapped for an older copy is currently undetectable
@@ -93,7 +91,7 @@ Countermeasures, enforcement points, and current status for the 14 threats are i
 | Ubuntu 22.04+ | FUSE3 | Mount point | Real machine + real QEMU kernel |
 | Arch / KDE Plasma 6 | FUSE3 | Mount point | Reference platform, same code |
 
-The GUI is egui/eframe + OpenGL (llvmpipe software rendering without a GPU) with both X11 and Wayland compiled in. **CJK fonts are not embedded** (saves 20 MB); at runtime it looks for `NotoSansCJK` → `wqy-microhei` → `DejaVuSans`, and still opens a window when none is found, but CJK text renders as boxes and the log records it.
+The GUI is egui/eframe + OpenGL (llvmpipe software rendering without a GPU) with both X11 and Wayland compiled in. At runtime CJK fonts are looked up as `NotoSansCJK` → `wqy-microhei` → `DejaVuSans`; with none of them the window still opens, but CJK text renders as boxes and the log records it.
 
 ## Building
 
@@ -115,12 +113,12 @@ cargo build --release -p qzsfs-gui --features gui    # the GUI requires the feat
 
 Two ordering pitfalls:
 
-- **Test first, build the GUI last.** `cargo test --workspace` builds the bin target without `gui` and overwrites the previous exe with a ~129 KB stub (double-clicking the stub shows "GUI not compiled" rather than exiting silently)
+- **Test first, then remember to build the GUI (if you need it).** `cargo test --workspace` builds the bin target without `gui` and overwrites the GUI exe with a ~129 KB stub (double-clicking the stub shows a "GUI not compiled" dialog rather than exiting silently)
 - Line-ending and encoding conversion are globally disabled by `.gitattributes` (`* -text`); do not change `core.autocrlf`
 
 Packaging: `scripts/package-zip.ps1` (Windows), `scripts/package-deb.sh`, `scripts/package-appimage.sh`, `packaging/PKGBUILD` (Arch). Each turns a local build into a zip / deb / AppImage / Arch package; anything passed on to someone else must carry the corresponding source alongside (see [licensing](#licensing)).
 
-The project publishes no binaries and no crates.io packages (every workspace crate is `publish = false`): build from source, or use the scripts above to produce a deb / PKGBUILD / zip yourself.
+The project does not publish binaries for now (every workspace crate is `publish = false`): build from source, or use the scripts above to produce a deb / PKGBUILD / zip yourself.
 
 ## Quick start
 
@@ -167,7 +165,7 @@ crates/
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qz-cli-support/  argv plumbing (the only place that reads process arguments)
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              design documents (16, see below)
+docs/              design documents (15, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
@@ -207,30 +205,28 @@ Tests come in six layers: unit / golden vectors / real-mount semantics / crash i
 
 A few manual acceptance runs cannot be replaced by `cargo test`; the scripts live in `scripts/`: `mount-readonly-smoke.sh`, `mount-rw-smoke.sh` (real Linux mounts), `qemu-smoke.sh` (real QEMU kernel, standing in for `/dev/fuse`), `crash-200.sh` / `crash-smoke.ps1` (200 forced process kills), `scripts/powercut/` (200 rounds of whole-VM `kill -9` in QEMU: `prepare.sh` + `run.py`), `security-check.sh` / `.ps1`, `policy-check.sh`, `bench.sh`.
 
-One rule: **green CI ≠ the two sides agree**. A cross-platform conclusion comes only from running both sides and comparing, see [dual-platform development](docs/DUAL-PLATFORM.md).
+On cross-platform: **green CI ≠ the two sides agree**. A cross-platform conclusion comes only from running both sides and comparing, see [dual-platform development](docs/DUAL-PLATFORM.md).
 
 ## Licensing
 
 **GPL-3.0-or-later**: full text in [LICENSE](LICENSE), and every source file carries an SPDX header (`GPL-3.0-or-later`). Use, modify, and redistribute freely, commercially included; when you distribute, you must pass on the same license and provide the corresponding source, and you may not add further restrictions.
 
-One distinction has to be stated: **a Windows build is, as a whole, GPL-3.0 (v3)**. Not because of WinFsp itself — that is a runtime prerequisite, never bundled, licensed GPLv3 with a FLOSS exception — but because the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 and are statically linked into the exe. So a Windows build, once handed to someone else, must carry the source archive of the same commit alongside. Linux and Arch builds contain neither crate and are plain or-later.
+**A Windows build is, as a whole, GPL-3.0 (v3)**. The reason is that the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 themselves and are statically linked into the exe. So handing a Windows build to someone else means shipping the source archive of the same commit alongside. Linux and Arch builds contain neither crate and are plain or-later.
 
 - Third-party inventory, where each GPL obligation applies, and why a Windows build is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - License texts for the embedded fonts (Hack / Noto Emoji / Ubuntu Light / emoji-icon-font): [LICENSES/](LICENSES/) — keep them with any binary you redistribute
 - Security policy and disclosure channel: [SECURITY.md](SECURITY.md)
 
-**No warranty, and no third-party security audit.** A careful format and a thick test suite still do not mean "reviewed by cryptographers" — do not put data you cannot lose into it.
+**No warranty, and no third-party security audit!**
 
 ## Contributing
 
-The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile). Issues and pull requests are welcome, including ones that only poke holes in the design docs. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
+The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile). Issues and pull requests are welcome, including ones that only poke holes in the design. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
 
-- The rules are not negotiable: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
+- The rules are unchanged: single profile, no semantic downgrade, unknown means reject, no home-grown cryptography
 - `unsafe_code = "deny"` plus clippy's `unwrap_used` / `expect_used` / `panic` are the baseline; anything needing `unsafe` starts as an issue
 - One gate command: `scripts/gate.sh` (`pwsh scripts/gate.ps1` on Windows) — the same one CI runs
 - Branches: `dev` is the integration line (daily work lands here, normally ahead of `main`, not promised stable); `main` is the stable line (releases and hotfixes only); **open PRs against `dev`**
 - A new dependency is a review: `docs/DEPENDENCIES.md` §3, `deny.toml`, and `THIRD-PARTY-NOTICES.md` change in the same commit
 
-Security is the exception: **do not** open a public issue, use the private channel in [SECURITY.md](SECURITY.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
-
-The v0.1.0 design, implementation, and acceptance work was done by the original author. The project is maintained by [@NormalTable5801](https://github.com/NormalTable5801), and outside contributions go through the same gate as everything else.
+Security: **do not** open a public issue — **use the private channel in [SECURITY.md](SECURITY.md)**. Release history is in [CHANGELOG.md](CHANGELOG.md).
