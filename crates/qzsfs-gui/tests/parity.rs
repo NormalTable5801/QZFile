@@ -79,7 +79,10 @@ fn every_gui_command_is_a_cli_subcommand() {
 
     let mut known: BTreeSet<&str> = qzsfs_cli::SUBCOMMANDS.iter().copied().collect();
     known.extend(qzsbox_cli::SUBCOMMANDS.iter().copied());
-    let unknown: Vec<&String> = used.iter().filter(|c| !known.contains(c.as_str())).collect();
+    let unknown: Vec<&String> = used
+        .iter()
+        .filter(|c| !known.contains(c.as_str()))
+        .collect();
     assert!(
         unknown.is_empty(),
         "GUI 调了命令表里没有的子命令：{unknown:?}（已扫到 {used:?}）"

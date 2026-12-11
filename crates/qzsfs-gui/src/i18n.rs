@@ -107,7 +107,9 @@ fn en(zh: &'static str) -> &'static str {
             "This only stops waiting; the job keeps running"
         }
         "已放弃等待" => "Gave up waiting",
-        "已提权运行（root）：挂载已禁用" => "Running elevated (root): mounting is disabled",
+        "已提权运行（root）：挂载已禁用" => {
+            "Running elevated (root): mounting is disabled"
+        }
         "挂载需要普通用户身份：root 挂载会让挂载点与文件属主变成 root，且本进程的防 dump 失效" => {
             "Mounting needs a normal account: as root the mountpoint and files become root-owned, and this process's dump protection stops applying"
         }
