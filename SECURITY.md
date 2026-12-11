@@ -6,9 +6,8 @@ confidentiality or lost data. Read the scope first: much of what a storage tool 
 
 ## Not audited
 
-**This project has not been through an independent security audit.** The format is frozen and the tests are thorough,
-but "no known break" is not "reviewed by cryptographers". Do not put data you cannot lose into it, and do not deploy it
-where a failure is somebody else's incident.
+**This project has not been through an independent security audit.** "No known break" is not "reviewed by cryptographers".
+Do not put data you cannot lose into it, and do not deploy it where a failure is somebody else's incident.
 
 ## Reporting a vulnerability
 

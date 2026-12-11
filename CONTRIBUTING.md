@@ -13,7 +13,7 @@ same commit that grants someone commit access.
 
 ## Ground rules
 
-The five rules come from the design and are not negotiable in a pull request:
+The five rules come from the design:
 
 1. **Single profile.** No compatibility switches, no "lenient read" path, no version negotiation.
 2. **No semantic downgrade.** A feature is either implemented or explicitly refused; nothing silently degrades.
@@ -126,4 +126,4 @@ bug.
 Use the issue templates. For anything that looks like a security problem, stop and read [SECURITY.md](SECURITY.md) —
 do not open a public issue with details.
 
-Small, focused PRs get reviewed faster than large ones. For something big, open an issue with the design sketch first.
+For something big, open an issue with the design sketch first.

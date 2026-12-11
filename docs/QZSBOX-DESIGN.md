@@ -2,14 +2,13 @@
 
 > Positioning: the sibling project of QZSFS — a **public-key envelope**. Generate a key pair locally and hand out the public key; the other side uses a small tool to seal any file into a single `.bin` that **only your local private key can open**. The sender needs no keys, no network, and no prior negotiation.
 > **v1's positioning must be nailed down: this is "a confidentiality tool between acquaintances on a trusted channel", not "a trusted-delivery tool".** It guarantees content is not seen by bystanders; it **does not guarantee who sent the file**. Capability boundaries are in §7.
-> This document is planning and decision freezing only, with no implementation. Once approved, work starts per §11.
 > It shares QZSFS's cryptographic choices, its "single profile, zero degradation" rules, and its CLI taste; it **does not share the on-disk format** (QZSFS is "a mountable encrypted volume", QZSBOX is "an envelope torn open once" — two different things).
 
 ---
 
-## 0. Four things to state up front (to avoid directional misjudgment)
+## 0. Four things to state up front
 
-1. **A public key cannot encrypt a file directly.** RSA-4096 encrypts only about 190 bytes at a time; X25519 is key agreement, not an encryption function at all. So **hybrid encryption** is inevitable: the public key protects only a random 32 B file key, and the file itself is streamed through a symmetric AEAD in chunks. age, GPG, and libsodium's sealed box are all this structure. If you expect "feed the public key straight into the `.bin`", you will find it mathematically impossible — settled here, not discussed again.
+1. **A public key cannot encrypt a file directly.** RSA-4096 encrypts only about 190 bytes at a time; X25519 is key agreement, not an encryption function at all. So **hybrid encryption** is inevitable: the public key protects only a random 32 B file key, and the file itself is streamed through a symmetric AEAD in chunks. age, GPG, and libsodium's sealed box are all this structure. If you expect "feed the public key straight into the `.bin`", you will find it mathematically impossible.
 
 2. Handing out a public key ≠ being able to verify the other side's identity. Anyone holding your public key can send you a `.bin`, including an impersonator. You can open it but do not know who sent it. v1 has no solution for this (signing is scheduled for v2); §7 lists the consequences one by one, and all v1 can do is two manual actions: "verify out of band" and "use only trusted channels".
 
@@ -71,7 +70,7 @@
 - **No compression, no multi-volume, no incremental**: one file, one capsule; whether to compress is the user's business.
 - **No "forgot passphrase" recovery**: a forgotten private-key passphrase means it is gone, consistent with QZSFS.
 
-### 2.3 Threat model (the lifeline of an encryption project, must be nailed down)
+### 2.3 Threat model
 
 **Protection goals** (once the capsule leaves your machine):
 

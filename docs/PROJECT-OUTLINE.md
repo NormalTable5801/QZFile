@@ -9,9 +9,6 @@ This document covers only the abstract layer: what the project is, what it belie
 
 ## 0. Positioning
 
-QZFile was written and reviewed by one person, against standards written for a much larger project. Since open-sourcing
-it is maintained by [@NormalTable5801](https://github.com/NormalTable5801); the standards themselves have not changed.
-
 - It serves insiders first, not a market. **Open source since 2026-12-09 under GPL-3.0-or-later**: implementation, both byte-level SPECs, and the test vectors are published together, for audit and interoperability rather than for adoption targets.
 - No pursuit of ecosystem, compatibility, or user numbers.
 - Features may be sacrificed for "cleanliness" — the one luxury available to a project that does not have to chase users.
@@ -22,8 +19,6 @@ it is maintained by [@NormalTable5801](https://github.com/NormalTable5801); the 
 ## 1. Spirit
 
 ### 1.1 Paranoia: two behaviors is a defect
-
-This is not self-deprecating humor; it is a criterion.
 
 - For the same image, the set of executable operations and their results must be byte-identical on both platforms (Strict Profile, zero semantic downgrade). The only exception is the mandatory byte lock in the WinFsp driver layer (see QZSFS §7.4.4): it changes neither the format, the data, nor the return codes; it only decides whether unruly concurrent writes are stopped by the kernel.
 - Volume creation has no `--portable`, `--case-sensitive`, `--cipher` — with no second mode, there can be no mode mismatch.
@@ -78,13 +73,13 @@ The shared answer to all three. Currently parasitic on the members; it should st
 
 ### 2.4 Admission criteria
 
-A member must meet three criteria; otherwise it is only a script:
+A member must meet three criteria:
 
 1. It corresponds to a clear "loss of control" mode, and "what remains" can be stated in one line.
 2. One object, one file, one magic; anything unknown is rejected.
 3. It uses only primitives from the foundation allowlist and has its own SPEC and threat model.
 
-**Corollary**: a fourth member appears only when a fourth loss mode appears. The roster is open, but not expanded by "having an idea".
+**Corollary**: a fourth member appears only when a fourth loss mode appears.
 
 ---
 

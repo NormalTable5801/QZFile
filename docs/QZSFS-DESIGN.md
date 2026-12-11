@@ -1,7 +1,6 @@
 # QZSFS (QZSafeFileSystem) Design (v0.8, pending review)
 
 > Goal: an **encrypted file system** carried in a single `.bin` image, with the full feature set of a standard file system, read and written directly by ordinary programs on **Windows (as a drive letter)** and **Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend)**.
-> This document is planning and decision freezing only, with no implementation. Once approved, work starts per the milestones in §11.
 
 ---
 
@@ -26,7 +25,7 @@
 
 ## 2. Requirements and security boundary
 
-### 2.1 Functional requirements (the "all features" list)
+### 2.1 Functional requirements
 
 1. Files: create, open, read, write, append, truncate, sparse, `fallocate`, `SEEK_DATA/HOLE`, 64-bit size, `fsync`, file locks.
 2. Directories: multi-level, `readdir(plus)`, atomic `rename` (including across directories), correct `.`/`..` semantics, large-directory indexing.
@@ -36,11 +35,11 @@
 6. Encryption: passphrase/key-file unlock, rekey, add/remove key slots, whole-volume wipe (fast key destruction).
 7. Operations and lifecycle: `create / mount / status / unmount / info / doctor / passwd / fsck / bench / recover / rekey / lease break / destroy / cancel` (authoritative command table in §10).
 
-### 2.2 Explicitly not done (written down to avoid "missing feature" disputes)
+### 2.2 Explicitly not done
 
 Device nodes, FIFO/socket files (consistent `EPERM` on both ends); extended attributes (xattr), alternate data streams (ADS), immutable/append-only flags (all three consistently `ENOTSUP` on both ends); mandatory locks (not implemented in core; the Windows driver-level byte lock cannot be disabled, see 7.4.4); setuid/setgid/sticky bits preserved while execution semantics are consistently not in force on both ends (Linux mounts fixed `nosuid,nodev`, see 7.4.2, without returning `ENOTSUP`); plus SELinux/AppArmor labels, full POSIX ACLs, quotas, snapshots/CoW, online compression, and TRIM passthrough (mapped to punch-hole). Scenarios that need extra metadata travelling with a file use ordinary files inside the volume (for example a conventional `.qzsfsmeta/` directory).
 
-### 2.3 Threat model (must be explicit — this is the lifeline of an encryption project)
+### 2.3 Threat model
 
 **Protection goals**: when the image file is copied away, synced to a cloud drive, on a stolen laptop, or read offline from the disk, the attacker learns no file names, directory structure, file contents, or file sizes (approximately).
 
@@ -378,7 +377,7 @@ WinFsp's byte-range locks are enforced **in the driver** and cannot be turned of
 6. **Zero copy**: `BlockDevice` does `pread/pwrite` directly against `Vec<u8>` buffers, avoiding repeated copies; Windows uses overlapped `ReadFile` I/O.
 7. **Benchmarks**: `fio` (Linux), `diskspd` (Windows), and the built-in `qzsfs bench` (identical methodology across platforms).
 
-### 8.3 Known performance costs (say them up front)
+### 8.3 Known performance costs
 
 - A user-mode FS has 1–2 context switches per I/O, so small 4K random I/O loses 20–40% versus native NTFS/ext4 — an inherent WinFsp/FUSE cost, not an implementation problem.
 - Encryption raises CPU usage; on low-power machines sequential throughput hits the CPU limit before the disk limit.
