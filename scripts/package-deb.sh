@@ -46,7 +46,7 @@ else
     bindir="$root/target/debug"
 fi
 
-# crate 名 ≠ bin 名：这几个必须一一对上（见 docs/KICKOFF-PLAN §6.2）
+# crate 名 ≠ bin 名：这几个必须一一对上
 for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-unlock:qzsfs-unlock \
             qzsfs-fuse:qzsfs-fuse qzsfs-gui:qzsfs-gui qzsfs-mkfs:mini-mkfs; do
     src=${pair%%:*}; bin=${pair##*:}

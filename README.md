@@ -46,7 +46,7 @@ What they share are four hard rules: a single profile (no compatibility switches
 
 ## Status
 
-Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The design is frozen (QZSFS v0.8 / QZSBOX v0.6 / two byte-level SPECs v0.1); implementation proceeds per the [kickoff plan](docs/KICKOFF-PLAN.md).
+Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The design is frozen (QZSFS v0.8 / QZSBOX v0.6 / two byte-level SPECs v0.1); implementation proceeds per the [test plan](docs/TEST-PLAN.md).
 
 | Member | Status | Available commands |
 |---|---|---|
@@ -187,7 +187,6 @@ src/               README figures (block-level layout, EN and CN)
 | [Threat model](docs/THREAT-MODEL.md) | Attacker model, four ledgers, what can leak, threat → enforcement point → status |
 | [Error code table](docs/ERRORS.md) | Family exit codes 0–9, errno mapping, control protocol, message rules |
 | [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, vector and golden registry, tamper matrix, outstanding debt |
-| [Kickoff plan](docs/KICKOFF-PLAN.md) | Phase order and rationale, open decisions, negative acceptance |
 | [UI technology selection](docs/UI-ASSESSMENT.md) | Runtime form, security invariants I1–I6, control protocol |
 | [Control channel v1](docs/CONTROL-CHANNEL-V1.md) | One JSON per line, session directory, state machine |
 | [Dual-platform development](docs/DUAL-PLATFORM.md) | Which side each phase happens on, how code flows, daily commands, six pitfalls |

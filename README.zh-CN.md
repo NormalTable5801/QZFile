@@ -47,7 +47,7 @@
 
 ## 现状
 
-版本 `0.1.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。设计已冻结（QZSFS v0.8 / QZSBOX v0.6 / 两份字节级 SPEC v0.1），实现按 [开工计划](docs/KICKOFF-PLAN.md) 推进。
+版本 `0.1.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。设计已冻结（QZSFS v0.8 / QZSBOX v0.6 / 两份字节级 SPEC v0.1），实现按 [测试计划](docs/TEST-PLAN.md) 推进。
 
 | 成员 | 状态 | 可用命令 |
 |---|---|---|
@@ -188,7 +188,6 @@ src/               README 插图（块级结构，中英各一份）
 | [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、四张账、泄露面、威胁 → 落点 → 状态 |
 | [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
 | [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、篡改矩阵、欠账 |
-| [开工计划](docs/KICKOFF-PLAN.md) | 阶段顺序与理由、待决项、负向验收 |
 | [UI 技术选型评估](docs/UI-ASSESSMENT.md) | 运行形态、安全不变量 I1–I6、控制协议 |
 | [控制通道 v1](docs/CONTROL-CHANNEL-V1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
 | [双系统开发](docs/DUAL-PLATFORM.md) | 每阶段在哪边做、代码怎么流、日常命令、六个坑 |

@@ -6,8 +6,8 @@
 # 然后逐个核对：文件在不在、是不是可执行、GUI 是不是"真 GUI"（不是没带
 # --features gui 的桩）、动态依赖是不是只有 glibc 那一层。
 #
-# 真正的 `makepkg -f` 仍然要在 Arch 上跑（本机没有 pacman/makepkg）——
-# 这条限制写在 docs/KICKOFF-PLAN.md §6.11，这里只把"能验证的部分"验掉。
+# 真正的 `makepkg -f` 仍然要在 Arch 上跑（本机没有 pacman/makepkg），
+# 这里只把"能验证的部分"验掉。
 #
 # 用法：scripts/check-pkgbuild.sh
 set -eu
