@@ -54,14 +54,24 @@ eframe = { version = "0.38", optional = true, default-features = false, features
 
 [dev-dependencies]
 qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
+# 报告里的子集断言要读 CLI 的命令表，只读常量，不执行二进制。
+qzsfs-cli = { path = "../qzsfs-cli", version = "0.1.0" }
+qzsbox-cli = { path = "../qzsbox-cli", version = "0.1.0" }
 # 测试要造一个真卷（TEST 槽参数，秒级）；只在测试里用，不进产物。
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
+# 界面回归：无显示器也能把整窗画一帧，再按无障碍树断言文字与控件。
+# 只测结构（谁出现、写了什么），不做像素比对——像素取决于跑测试那台机器的字形栅格化。
+egui_kittest = "0.38"
 
 # 桩（无 `gui` feature）在 Windows 上要弹框说明"这个 exe 没编 GUI"，
 # 否则双击只有控制台闪一下。一条 MessageBoxW，别的什么都不用。
 #
 # `Win32_Globalization` 只为一个函数：`GetUserDefaultUILanguage`——界面语言默认
 # 跟随系统（见 `i18n::detect`）。它是拿系统设置，不读用户数据、不改任何状态。
+# 提权检查只有 `geteuid` 能给；和 CLI 那边一样，就这一个调用。
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",

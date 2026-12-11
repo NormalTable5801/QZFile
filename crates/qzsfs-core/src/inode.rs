@@ -97,11 +97,16 @@ impl Inode {
             if len == 0 {
                 continue;
             }
-            inline_extents.push(Extent {
-                logic: u32_at(base),
-                phys: u32_at(base + 4),
-                len,
-            });
+            let logic = u32_at(base);
+            let phys = u32_at(base + 4);
+            // `logic + len` / `phys + len` 回绕后，映射会落到合法范围之外：读端拿到
+            // 一个「起点看着正常、长度绕过 2^32」的 extent，就会去读不属于它的块。
+            // 这一步不做，就不算「解析过」——模糊测试（fuzz/fuzz_targets/qzsfs_inode.rs）
+            // 就是拿这条断言把这个洞钉住的。
+            if logic.checked_add(len).is_none() || phys.checked_add(len).is_none() {
+                return Err(MountError::Format("inode extent overflows its 32-bit range"));
+            }
+            inline_extents.push(Extent { logic, phys, len });
         }
 
         Ok(Self {

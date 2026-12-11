@@ -71,10 +71,15 @@ function Assert-DiskRoom([int]$NeedGiB, [string]$Why) {
     }
 }
 
-if ($WithGolden -or $WithScale) {
-    Assert-DiskRoom 12 '带 -WithGolden / -WithScale 的门禁'
+if ($WithScale) {
+    Assert-DiskRoom 12 '10 万文件规模用例'
 }
-else {
+if ($WithGolden) {
+    # 8 GiB 卷只有 8 个块是实写的，占盘约 137 MiB；要的是给全量哈希留出余量，
+    # 不是给 8 GiB 数据。用 -WithScale 那个阈值会把它挡在门外。
+    Assert-DiskRoom 1 '8 GiB 整镜像 golden'
+}
+if (-not $WithScale -and -not $WithGolden) {
     # 不带开关也可能撞上满盘，只是门槛低得多；不够就警告，不拦。
     $drive = (Get-Item -LiteralPath $scratchRoot).PSDrive
     if ($drive -and $drive.Free -lt 4GB) {
@@ -175,7 +180,7 @@ if (Get-Command fsutil -ErrorAction SilentlyContinue) {
         }
         $text = ($out | ForEach-Object { "$_" }) -join "`n"
         $text | Write-Host
-        if ($text -notmatch '稀疏已生效') {
+        if ($text -notmatch 'sparse layout active') {
             Write-Host 'FAIL（create 没有报出「稀疏已生效」）' -ForegroundColor Red
             exit 1
         }

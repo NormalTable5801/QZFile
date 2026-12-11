@@ -50,6 +50,9 @@ Progress:
 Exit codes: 0 success / 1 usage / 2 I/O / 3 authentication failure / 4 key mismatch / 5 unlock failure / 6 format / 7 state conflict
 ";
 
+/// 命令表，与下面的 `match` 一致。
+pub const SUBCOMMANDS: &[&str] = &["keygen", "export-pub", "seal", "open", "inspect"];
+
 pub fn run(argv: &[String]) -> Result<(), BoxError> {
     let Some(command) = argv.first() else {
         print!("{USAGE}");

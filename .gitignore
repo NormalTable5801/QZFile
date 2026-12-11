@@ -29,3 +29,8 @@ qzsfs-state/
 # agent 工作相关
 /agent_read/
 AGENTS.md
+.pjdf-work/
+.pjdf-work-*/
+.crash-qemu/
+.tear-work/
+.perf/

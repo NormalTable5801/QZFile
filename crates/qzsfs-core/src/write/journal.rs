@@ -40,22 +40,31 @@ impl Volume {
             let at = frame_offset(self.body.journal_start, self.body.journal_frames, seq);
             self.write_at(at, frame)?;
         }
-        self.file.sync_all()?;
-
-        let old_tail = self.body.journal_tail;
+        // 第 1 次 fsync：journal 帧（含 commit 帧）+ "脏"超级块一起刷。
+        //
+        // 脏标记必须在这次 fsync 里落下去，否则崩在这里会留下一个"看起来干净、
+        // 其实 home 还没写"的卷——只读打开就会拿着过期的元数据继续用。超级块自己
+        // 的 fsync 省掉（那次是纯冗余，`journal_tail` 根本没动），两次写一起刷。
         self.body.journal_head = commit_seq + 1;
-        self.body.journal_tail = old_tail;
-        self.write_superblock()?;
+        self.write_superblock_unsynced()?;
+        self.file.sync_all()?;
         #[cfg(test)]
         if self.crash_at == Some(1) {
             self.crash_at = None;
             return Ok(());
         }
 
+        // 第 2 次 fsync（在 `write_superblock` 里）：home 的所有块 + 新超级块一起刷。
+        //
+        // 这里原本还有一次"写完 journal 就先写超级块 + fsync"，那是纯冗余：那个
+        // 超级块只改 `journal_head`（内存里的优化值），`journal_tail` 没动，
+        // 恢复扫 journal 本来就从 tail 开始扫、看到 commit 帧就重放。省掉它以后
+        // 一个事务 4 次 fsync 变 2 次，写放大与延迟都降一半（P3 的口径）。
+        // 顺序仍然安全：崩溃在两次 fsync 之间时，超级块还是旧的 `last_seq`，
+        // 重放同一批块是幂等的（写进去的内容完全相同）。
         for p in &pending {
             self.apply_write(p)?;
         }
-        self.file.sync_all()?;
 
         self.body.last_seq = commit_seq;
         self.body.journal_head = commit_seq + 1;
@@ -90,15 +99,33 @@ impl Volume {
         }
         let commit_seq = seq;
         buf.extend_from_slice(&Frame::commit(commit_seq).encode(&self.keys.k_mac));
-        for (i, frame) in buf.chunks(FRAME_LEN).enumerate() {
-            let seq = base + i as u64;
-            let at = frame_offset(self.body.journal_start, self.body.journal_frames, seq);
-            self.write_at(at, frame)?;
-        }
+        self.write_frames(base, &buf)?;
         self.file.sync_all()?;
         self.body.journal_head = commit_seq + 1;
         self.body.last_seq = commit_seq;
         self.write_superblock()
+    }
+
+
+    /// 把一串 journal 帧连着写出去。
+    ///
+    /// 之前是"一帧一次 `write_at`"：一个 3 MiB 事务就是 ~750 次 seek+write。
+    /// 帧在环里是**连续**的（只在绕回开头时断一次），所以按圈段合并成大块写，
+    /// 系统调用数从"帧数"降到"绕圈数+1"。
+    fn write_frames(&mut self, base: u64, buf: &[u8]) -> Result<(), MountError> {
+        let frames = self.body.journal_frames;
+        let total = buf.len() / FRAME_LEN;
+        let start = self.body.journal_start;
+        let mut done = 0usize;
+        while done < total {
+            let seq = base + done as u64;
+            let pos = (seq % frames) as usize;
+            let run = (frames as usize - pos).min(total - done);
+            let at = frame_offset(start, frames, seq);
+            self.write_at(at, &buf[done * FRAME_LEN..(done + run) * FRAME_LEN])?;
+            done += run;
+        }
+        Ok(())
     }
 
     /// 写一块到 home。数据块拆三处，元数据块整块写。
@@ -118,8 +145,8 @@ impl Volume {
         Ok(())
     }
 
-    /// 把当前 `body` 封进**另一份**超级块槽位，`sb_seq + 1`。
-    pub(crate) fn write_superblock(&mut self) -> Result<(), MountError> {
+    /// 写超级块但不 fsync：给"这次刷盘要和 journal 帧一起做"的场合用。
+    pub(crate) fn write_superblock_unsynced(&mut self) -> Result<(), MountError> {
         let new_seq = self.seq + 1;
         let slot = if new_seq % 2 == 1 { 0 } else { 1 };
         let mut block = self.sb_raw;
@@ -129,9 +156,15 @@ impl Volume {
         let plain = self.body.encode();
         let sealed = qzsfs_crypto::seal_superblock(&self.keys.k_meta, &block, &plain)?;
         self.write_at(slot * BLOCK_SIZE, &sealed)?;
-        self.file.sync_all()?;
         self.sb_raw = sealed;
         self.seq = new_seq;
+        Ok(())
+    }
+
+    /// 写超级块并刷盘（绝大多数调用点要的就是这个）。
+    pub(crate) fn write_superblock(&mut self) -> Result<(), MountError> {
+        self.write_superblock_unsynced()?;
+        self.file.sync_all()?;
         Ok(())
     }
 

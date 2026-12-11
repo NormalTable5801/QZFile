@@ -564,3 +564,27 @@ impl eframe::App for OutcomeRecorder {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::only_printable_ascii;
+
+    /// H1 的落点：口令框只留 ASCII，别的字符在进门时就没掉。
+    ///
+    /// 这条用例是 `scripts/gui-ime-check.sh` 的对照：那个脚本证明"帧里只有 ASCII"，
+    /// 这里证明"滤的是这些类别"，两边合起来才排得掉"其实什么都没滤"。
+    #[test]
+    fn only_ascii_survives_the_passphrase_box() {
+        assert_eq!(only_printable_ascii("p@ss w0rd"), "p@ss w0rd");
+        assert_eq!(only_printable_ascii("密码"), "");
+        assert_eq!(only_printable_ascii("密码abc"), "abc");
+        // 全角、零宽、控制字符、换行、制表符一律不留；空格留。
+        assert_eq!(only_printable_ascii("ａｂｃ"), "");
+        assert_eq!(only_printable_ascii("a\u{200b}b"), "ab");
+        assert_eq!(only_printable_ascii("a\tb\nc\rd"), "abcd");
+        assert_eq!(only_printable_ascii(" a "), " a ");
+        // 组合形式（e + U+0301）留下 e，丢掉组合符——派生密钥用的只有字节。
+        assert_eq!(only_printable_ascii("e\u{0301}"), "e");
+    }
+}

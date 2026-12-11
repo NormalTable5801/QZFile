@@ -1,4 +1,4 @@
-# QZFile Windows 便携包（F12）
+﻿# QZFile Windows 便携包（F12）
 #
 # 只做"往自己机器上装"的那一份：解压即用的目录 + zip。
 # 不内置 WinFsp、不打 MSI（MSI 是后置项）：WinFsp 是**前置依赖**，
@@ -66,8 +66,19 @@ if ($gui.Length -lt 1MB) {
 }
 
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root 'README.zh-CN.md') -Destination $stage
 if (Test-Path -LiteralPath (Join-Path $root 'docs')) {
     Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $stage -Recurse
+}
+# 分发义务：GPL-3.0 全文 + 第三方许可（WinFsp 绑定 GPL-3.0、四个内嵌字体），
+# START-HERE 里点了名，就必须真的打进去。
+foreach ($f in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
+    $src = Join-Path $root $f
+    if (-not (Test-Path -LiteralPath $src)) { Write-Host "缺许可文件：$src" -ForegroundColor Red; exit 1 }
+    Copy-Item -LiteralPath $src -Destination $stage
+}
+if (Test-Path -LiteralPath (Join-Path $root 'LICENSES')) {
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSES') -Destination $stage -Recurse
 }
 
 @"

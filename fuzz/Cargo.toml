@@ -1,0 +1,73 @@
+# 模糊测试工作区（cargo-fuzz）。
+#
+# 刻意**不**进根 workspace：libfuzzer 需要 nightly 与 sanitizer，
+# 而产品构建固定在 stable（rust-toolchain.toml），两者不能共用一份配置。
+# 下面的空 `[workspace]` 就是这条边界。
+#
+# 用法（需要 nightly + clang）：
+#   cargo +nightly fuzz run qzsfs_header -- -max_total_time=60
+#   cargo +nightly fuzz run qzsfs_inode  -- -max_total_time=60
+# 语料与崩溃现场落在 fuzz/corpus/<target>/ 与 fuzz/artifacts/<target>/。
+
+[package]
+name = "qzsfs-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+qzsfs-format = { path = "../crates/qzsfs-format" }
+qzsfs-core = { path = "../crates/qzsfs-core" }
+qzsfs-crypto = { path = "../crates/qzsfs-crypto" }
+qzsfs-journal = { path = "../crates/qzsfs-journal" }
+qzsbox-format = { path = "../crates/qzsbox-format" }
+
+# 每个目标一个 bin：libfuzzer 一次只驱动一个入口。
+[[bin]]
+name = "qzsfs_header"
+path = "fuzz_targets/qzsfs_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qzsfs_body"
+path = "fuzz_targets/qzsfs_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qzsfs_inode"
+path = "fuzz_targets/qzsfs_inode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qzsfs_frame"
+path = "fuzz_targets/qzsfs_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qzsbox_header"
+path = "fuzz_targets/qzsbox_header.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+
+# 种子生成器（scripts/fuzz.sh 先跑它，再跑目标）。
+[[bin]]
+name = "seeds"
+path = "src/seeds.rs"
+test = false
+doc = false
+bench = false

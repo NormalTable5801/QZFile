@@ -360,24 +360,39 @@ Self-check: if deleting a line costs the user no information, delete it.
 - [x] During a socket session, the `info` body contains no key fields (`security-check.sh` §6 measured; contract tests additionally assert field names)
 - [x] Another user (`sudo -u` / another Windows account) connecting to the socket → denied
   (`security-check.sh` §4: `nobody` gets `DENIED 13`, with layer-by-layer `chmod 711` to exclude path factors; the Windows side still needs manual verification)
-- [ ] After a GUI crash (`kill -9`) the volume remains readable and writable, `fsck -n` zero errors
-- [ ] Launching the GUI elevated → refuse to mount with guidance
+- [x] After a GUI crash (`kill -9`) the volume remains readable and writable, `fsck -n` zero errors
+  (两段：宿主 `scripts/gui-crash-check.sh` 三轮 kill -9 后卷字节未变、`fsck -n` 干净；真内核路径在客户机
+  `scripts/mount-crash-qemu.sh`——前端被硬杀后照写不误并卸载成功，后端被硬杀后 `fsck -n` 仍 `clean: 0 problems`，
+  第三次挂载读回旧文件、写入新文件成功，卸载后前端/后端进程数 0)
+- [x] Launching the GUI elevated → refuse to mount with guidance
+  (`ui::util::elevated()` + 顶栏红字 + 挂载按钮禁用；端到端 A/B：root 下顶栏红字像素 601、普通用户 0，
+  root 下 `qzsfs mount` 子进程数 0。Windows 的 UAC 提权侧见平台矩阵空白行)
 - [x] No regex for validating file names exists **anywhere** in GUI frontend code (CI static check)
   (`scripts/policy-check.sh` §3)
-- [ ] With fcitx5 enabled, typing CJK in the passphrase box → characters rejected, no composition events, the IME process receives no passphrase content (H1)
+- [x] With fcitx5 enabled, typing CJK in the passphrase box → characters rejected, no composition events, the IME process receives no passphrase content (H1)
+  (`scripts/gui-ime-check.sh`：判据只看 `qzsfs-unlock --fd=1` 写进管道的帧字节，帧为 `abc`。
+  A/B 变异：把 `only_printable_ascii` 改成恒等 → 帧变 `密码abc` 判 FAIL，恢复后 PASS，证明过滤器是唯一拦截层。
+  补充事实：该环境 fcitx5 载入的 addon 无 xim 前端，client 连接数 0，组合输入通道本身不存在；
+  `xdotool type` 走 XTEST 直达，所以"直接打不进 CJK"这条被测的是最终的字节判据而不是输入法行为)
 - [x] The GUI dependency tree contains no `image` / `webbrowser` / any HTTP client (`cargo tree` assertion)
   (`policy-check.sh` §1; `image` may exist but **only if pulled in by eframe**, and the parent node is asserted)
 - [x] The binary contains no auto-update mechanism and no network connection (symbol table + runtime packet capture spot checks)
   (symbol/string level: dependency tree + `policy-check.sh` §4 source literals + binary domain whitelist; **runtime packet capture not done**)
-- [ ] Zero passphrase hits in a long-lived GUI process dump (H4's structural acceptance)
-- [ ] The GUI's visible handle table contains only pipe numbers, and pipe contents never appear in GUI process memory
-- [ ] helper crash / user cancel / mount crash: no leftover processes, no half-products, mount's exit code stably 5
+- [x] Zero passphrase hits in a long-lived GUI process dump (H4's structural acceptance)
+  (`scripts/h4-dump-check.sh`：拿一次性标记当口令跑完真实交接，扫 GUI 可写内存 94 段 / 105 MB，
+  hits=0；同一扫描器在"确实持有标记"的对照进程上 hits=3，证明 0 命中不是扫描器失灵)
+- [x] The GUI's visible handle table contains only pipe numbers, and pipe contents never appear in GUI process memory
+  (`scripts/h4-dump-check.sh` 顺带记的 `/proc/<pid>/fd`：`pipe:[…]`、X11 的 `socket:[…]`、
+  `eventpoll/eventfd/timerfd`，没有卷镜像的 fd；内存侧同上一条的 0 命中)
+- [x] helper crash / user cancel / mount crash: no leftover processes, no half-products, mount's exit code stably 5
+  (`scripts/h4-failure-matrix.sh`：mount 读帧遇 EOF → 5、helper 取消 → 3 且帧 0 字节、helper 写遇 EPIPE → 4，
+  三条之后都无残留进程、会话目录与挂载点为空)
 - [x] `qzsfs-unlock`'s dependency tree contains no `egui_extras` / `egui_plot` / `rfd` / `qzsfs-crypto` (`cargo tree` assertion)
   (`policy-check.sh` §2)
 
 **Parity**
-- [ ] The subset assertions of §3.2 pass in CI
-- [ ] With the GUI feature off, `cargo build`'s dependency tree and artifact size are unchanged
+- [x] The subset assertions of §3.2 pass in CI (`crates/qzsfs-gui/tests/parity.rs`: 扫 GUI 源码里的子命令字面量，断言 ⊆ `qzsfs_cli::SUBCOMMANDS` ∪ `qzsbox_cli::SUBCOMMANDS`；事件那一半由 `Event` 的类型匹配保证)
+- [x] With the GUI feature off, `cargo build`'s dependency tree and artifact size are unchanged (`scripts/gui-check.sh`: 树里无 eframe/egui、桩 4,507,560 B < 6 MiB、退出码 2 并提示重编)
 
 **Platform matrix smoke**
 
@@ -388,15 +403,17 @@ Self-check: if deleting a line costs the user no information, delete it.
 | Start the UI under Wayland | | ✅ sway headless (pixman backend, `1280x800`, complete UI, CJK glyphs normal) | ✅ same wlroots/EGL path, no branch in winit |
 | Start the UI under GNOME (mutter) | | ✅ mutter 42 `--headless --virtual-monitor 1280x800`, `wl_surface.attach`+`commit` producing frames for 12 s without errors | |
 | Start the UI under KDE (KWin) | | ⏳ KWin virtual backend not yet working (the container forbids capability-bearing binaries) | ⏳ same |
-| 150% scaling without blur | | | |
-| fcitx5 / Microsoft Pinyin in the passphrase and volume-name boxes | | | |
+| 150% scaling without blur | | ✅ X11 `WINIT_X11_SCALE_FACTOR=1.5`：窗口 1080x720→1620x1080（1.50x），边缘幅度 p99 是"100% 图放大 1.5 倍"参照的 2.08 倍，缩回 100% 后平均绝对差 2.0/255（`scripts/gui-hidpi-check.sh`） | |
+| fcitx5 / Microsoft Pinyin in the passphrase and volume-name boxes | | ✅ fcitx5 + Xvfb，判据为管道帧字节（见 §8 H1 条） | |
 | Drag a `.bin` from the file manager | | | |
 | Tray icon appears (GNOME may lack it) | | not applicable (no tray in this version) | |
 | `qzsfs status --json` queryable while the GUI runs | | ✅ 11 contract tests + real-machine `status` | |
 | Memory curve stable over 8 hours | | | |
 
 **Regression**
-- [ ] `egui_kittest` snapshot coverage: mount list, key slot table, error hints, progress states
+- [x] `egui_kittest` snapshot coverage: mount list, key slot table, error hints, progress states
+  (`ui/snapshot.rs` 6 条结构断言，全套 11 条绿；变异测试把期望文案改错即 FAIL，证明断言非空洞。
+  有意不做像素比对：像素依赖跑测试机器的字形栅格化)
 - [x] Control protocol golden event streams compared byte for byte
   (`crates/qzsfs-control/tests/contract.rs`, 11 cases)
 - [x] The control protocol is transport-agnostic (Linux socket and Windows named pipe both verified with the same JSONL contract tests; stdio is cut and no longer an acceptance item)

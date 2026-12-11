@@ -37,6 +37,8 @@ use qzsfs_gui::state::{App, FsckView, Job, MountJob};
 mod jobs;
 mod panels;
 mod shell;
+#[cfg(test)]
+mod snapshot;
 mod util;
 
 pub(crate) use shell::run;
@@ -94,6 +96,8 @@ pub(crate) struct Gui {
     lang: Lang,
     /// 设置窗口开着没有。
     settings_open: bool,
+    /// 以 root 起的：挂载一律拒绝，顶栏给一句话说明。
+    elevated: bool,
 }
 
 impl Gui {
@@ -133,6 +137,7 @@ impl Gui {
             lang_pref,
             lang,
             settings_open: false,
+            elevated: util::elevated(),
         };
         if let Some(problem) = problem {
             gui.app.log.push(problem);

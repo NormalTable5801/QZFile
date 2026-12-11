@@ -24,6 +24,8 @@ struct MountArgs {
     control: Option<String>,
     /// 会话 id（`--session-id=ID`）。GUI 自己起会话时用它对齐记录。
     session_id: Option<String>,
+    /// 原样转发给后端的挂载选项（`--allow-other` / `--default-permissions`）。
+    opts: Vec<&'static str>,
 }
 
 /// `qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件]`
@@ -39,6 +41,7 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
         m.pass_fd,
         m.control.as_deref(),
         m.session_id.as_deref(),
+        &m.opts,
     )
 }
 
@@ -47,6 +50,7 @@ fn parse(args: &[String]) -> Result<MountArgs, u8> {
     let mut rw = false;
     let mut pass_file: Option<String> = None;
     let mut pass_fd: Option<i32> = None;
+    let mut opts: Vec<&'static str> = Vec::new();
     let mut control = Some(String::new());
     let mut session_id: Option<String> = None;
     let mut i = 0;
@@ -55,6 +59,14 @@ fn parse(args: &[String]) -> Result<MountArgs, u8> {
         match arg {
             "--rw" | "--read-write" => {
                 rw = true;
+                i += 1;
+            }
+            "--allow-other" => {
+                opts.push("--allow-other");
+                i += 1;
+            }
+            "--default-permissions" => {
+                opts.push("--default-permissions");
                 i += 1;
             }
             "--no-control" => {
@@ -101,6 +113,7 @@ fn parse(args: &[String]) -> Result<MountArgs, u8> {
             pass_fd,
             control,
             session_id,
+            opts,
         }),
         [image, mnt] => Ok(MountArgs {
             image: image.clone(),
@@ -110,10 +123,12 @@ fn parse(args: &[String]) -> Result<MountArgs, u8> {
             pass_fd,
             control,
             session_id,
+            opts,
         }),
         _ => {
             eprintln!(
-                "usage: qzsfs mount <image> [mount-point] [--rw] [--passphrase-file FILE] [--passphrase-fd N]"
+                "usage: qzsfs mount <image> [mount-point] [--rw] [--passphrase-file FILE] [--passphrase-fd N]\\n\\
+                 [--allow-other] [--default-permissions]"
             );
             Err(1)
         }

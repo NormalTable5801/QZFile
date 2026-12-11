@@ -33,6 +33,7 @@ const STATUS_MEDIA_WRITE_PROTECTED: u32 = 0xC000_00A2;
 const STATUS_DIRECTORY_NOT_EMPTY: u32 = 0xC000_0101;
 const STATUS_FILE_CORRUPT_ERROR: u32 = 0xC000_0102;
 const STATUS_NOT_A_DIRECTORY: u32 = 0xC000_0103;
+const STATUS_FILE_IS_A_DIRECTORY: u32 = 0xC000_00BA;
 const STATUS_INVALID_PARAMETER: u32 = 0xC000_000D;
 
 /// `create_options` 里的两个关键位。
@@ -151,6 +152,8 @@ fn map_err(e: MountError) -> FspError {
         MountError::NoSpace => err(STATUS_DISK_FULL),
         MountError::ReadOnly => err(STATUS_MEDIA_WRITE_PROTECTED),
         MountError::NotEmpty => err(STATUS_DIRECTORY_NOT_EMPTY),
+        MountError::NotDir => err(STATUS_NOT_A_DIRECTORY),
+        MountError::IsDir => err(STATUS_FILE_IS_A_DIRECTORY),
         MountError::Auth => err(STATUS_ACCESS_DENIED),
         MountError::Unlock => err(STATUS_ACCESS_DENIED),
         MountError::Format(_) | MountError::Layout(_) => err(STATUS_FILE_CORRUPT_ERROR),

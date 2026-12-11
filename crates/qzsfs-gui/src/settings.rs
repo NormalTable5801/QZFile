@@ -127,22 +127,21 @@ impl Settings {
     /// → `~/.config/qzfile`。都拿不到（没有 HOME 的怪环境）就不落盘。
     #[must_use]
     pub fn path() -> Option<PathBuf> {
-        if let Some(dir) = std::env::var_os("QZFILE_CONFIG_DIR") {
-            if !dir.is_empty() {
-                return Some(Path::new(&dir).join("settings.json"));
-            }
+        if let Some(dir) = std::env::var_os("QZFILE_CONFIG_DIR")
+            && !dir.is_empty()
+        {
+            return Some(Path::new(&dir).join("settings.json"));
         }
-        if cfg!(windows) {
-            if let Some(dir) = std::env::var_os("APPDATA") {
-                if !dir.is_empty() {
-                    return Some(Path::new(&dir).join("QZFile").join("settings.json"));
-                }
-            }
+        if cfg!(windows)
+            && let Some(dir) = std::env::var_os("APPDATA")
+            && !dir.is_empty()
+        {
+            return Some(Path::new(&dir).join("QZFile").join("settings.json"));
         }
-        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
-            if !dir.is_empty() {
-                return Some(Path::new(&dir).join("qzfile").join("settings.json"));
-            }
+        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME")
+            && !dir.is_empty()
+        {
+            return Some(Path::new(&dir).join("qzfile").join("settings.json"));
         }
         let home = std::env::var_os("HOME")?;
         if home.is_empty() {

@@ -54,7 +54,7 @@ Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). Th
 | QZSFS | **Available** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
 | GUI | **Available** (`--features gui`) | Create volume / mount / doctor / change passphrase / QZSBOX workbench / drag-and-drop import |
 
-Both mount backends have been accepted on real machines: Windows WinFsp (drive letter plus 1 GiB read/write), Linux FUSE3 (mount point, plus one extra smoke round on a real QEMU kernel). `cargo test --workspace` passes 227 cases with 4 ignored (the `#[ignore]` cases that need a real mount).
+Both mount backends have been accepted on real machines: Windows WinFsp (drive letter plus 1 GiB read/write), Linux FUSE3 (mount point, plus one extra smoke round on a real QEMU kernel). `cargo test --workspace` passes 242 cases with 4 ignored on Windows (the `#[ignore]` cases that need a real mount).
 
 **Known unimplemented**, explicitly rejected or failing outright, with no pretense of support:
 

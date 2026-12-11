@@ -34,6 +34,8 @@ use crate::volume::{MountError, Volume};
 
 /// 普通文件。
 pub const MODE_FILE: u16 = 0o100_644;
+/// 目录的默认权限位（`mkdir` 没给 mode 时用）。
+pub const MODE_DIR: u16 = 0o040_755;
 
 /// 单位常量：真正的每事务块数见 `Volume::txn_blocks()`：`journal_frames - 16`
 /// （留 16 帧给元数据），再夹在 `1..=CHUNK_BLOCKS * 3`。

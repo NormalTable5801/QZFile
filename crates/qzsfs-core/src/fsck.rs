@@ -17,11 +17,54 @@
 //!    一个目录不许有两个父（目录硬链接）；
 //! 10. 目录既没被任何目录项引用、又不在根上，算孤儿目录。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::inode::Inode;
 use crate::volume::{MountError, Volume};
+use crate::write::Pending;
 use qzsfs_crypto::BlockClass;
+
+/// 一条被修掉的项。`code` 与 `Issue::code` 共用一套词表，脚本一条规则处理两边。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fix {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+/// `fsck -y` 的结果：改了什么、改完还剩什么、或者为什么整体拒绝动手。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepairResult {
+    pub fixes: Vec<Fix>,
+    /// 修完再扫一遍剩下的问题。
+    pub remaining: Vec<Issue>,
+    /// 见到结构性损坏就整体拒绝：一个字节都不改。
+    pub refused: Option<String>,
+}
+
+impl RepairResult {
+    pub fn is_clean(&self) -> bool {
+        self.refused.is_none() && self.remaining.is_empty()
+    }
+}
+
+/// 见到这些就只能停手。
+///
+/// 它们的共同点是"已经不知道哪些块还活着"：extent 表破了、inode 解不开、同一块
+/// 被两个 inode 认领。这种情况下按现有信息重建块位图，会把**仍在使用的块标成空闲**，
+/// 下一个新文件分配到这里就直接盖掉旧数据——比不修更糟。宁可报"修不了，请导出后
+/// 手工处理"，也不做这种猜测。能修的只有记账（位图/计数/nlink）和命名空间
+/// （悬挂目录项、重名、`.`/`..`）这两类，它们都不涉及"这块数据到底是谁的"。
+const STRUCTURAL: &[(&str, &str)] = &[
+    ("inode-page-unreadable", "inode 表整页解不开，那 15 个 inode 是死是活不知道"),
+    ("inode-unreadable", "inode 解不开，它占哪些块不知道"),
+    ("extent-walk", "extent 树走到一半断了"),
+    ("extent-node-unreadable", "extent 叶节点解不开"),
+    ("extent-out-of-range", "extent 指到数据区外面去了"),
+    ("extent-coverage", "extent 表有洞、有重叠或伸过 size"),
+    ("dir-unreadable", "目录块解不开"),
+    ("block-double-owned", "同一块被两个 inode 认领，删谁都是错的"),
+    ("dir-multi-parent", "一个目录被两个父目录引用"),
+];
 
 /// 一项不一致。`code` 是给脚本看的短标识，`detail` 给人看。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -467,6 +510,285 @@ impl<'a> Scan<'a> {
             }
         }
     }
+}
+
+impl Volume {
+    /// `fsck -y`：先重放 journal，再扫一遍，然后只修能确定的那两类问题。
+    ///
+    /// 修的顺序刻意是"先命名空间、再位图"：位图最后写，崩溃在这个中间时位图是
+    /// **多标**（泄漏块、不会复用），而不是少标（复用活块、丢数据）。
+    pub fn repair(&mut self) -> Result<RepairResult, MountError> {
+        self.require_rw()?;
+        self.replay()?;
+        let mut scan = Scan::open(self)?;
+        scan.check_bitmap_counts();
+        scan.check_inodes();
+        scan.check_dirs();
+        scan.check_parent_links();
+        scan.check_links();
+        scan.check_leaks();
+        scan.repair_now()
+    }
+}
+
+impl<'a> Scan<'a> {
+    fn repair_now(&mut self) -> Result<RepairResult, MountError> {
+        if let Some((code, detail)) = self.report.issues.iter().find_map(|i| {
+            STRUCTURAL
+                .iter()
+                .find(|(c, _)| *c == i.code)
+                .map(|(c, why)| (*c, format!("{why}（{}）", i.detail)))
+        }) {
+            return Ok(RepairResult {
+                refused: Some(code.to_string()).map(|c| format!("{c}: {detail}")),
+                remaining: self.report.issues.clone(),
+                ..RepairResult::default()
+            });
+        }
+
+        let root = self.vol.body.root_inode;
+        let mut fixes: Vec<Fix> = Vec::new();
+
+        // 1) 孤儿普通文件 / 符号链接：没有任何目录项引用它，直接回收。
+        //    目录不在这里处理：删一棵树要先确认整棵子树都是孤儿，那是另一件事。
+        let mut doomed: BTreeSet<u64> = BTreeSet::new();
+        for (ino, node) in &self.inodes {
+            if *ino == root || node.is_dir() {
+                continue;
+            }
+            if self.refs.get(ino).copied().unwrap_or(0) == 0 {
+                doomed.insert(*ino);
+                fixes.push(Fix {
+                    code: "inode-orphan",
+                    detail: format!("inode {ino} 没有任何目录项引用，已回收（{} 块）", node.blocks),
+                });
+            }
+        }
+
+        // 2) 逐目录重算该有的条目：丢悬挂项、去重、补齐并修正 `.` 与 `..`。
+        let dirs: Vec<u64> = self
+            .inodes
+            .iter()
+            .filter(|(_, n)| n.is_dir())
+            .map(|(i, _)| *i)
+            .collect();
+        let mut refs: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut subdirs: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut pending: Vec<Pending> = Vec::new();
+        let mut pages: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+
+        for d in dirs {
+            let node = self.inodes[&d].clone();
+            let Ok(entries) = self.vol.read_dir(d) else {
+                continue;
+            };
+            let generation = self.vol.dir_generation(&node)?;
+            let mut want: Vec<(Vec<u8>, u64)> = Vec::new();
+            let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
+            for e in &entries {
+                if e.name == b"." || e.name == b".." {
+                    continue;
+                }
+                if !seen.insert(e.name.clone()) {
+                    fixes.push(Fix {
+                        code: "dir-duplicate-name",
+                        detail: format!(
+                            "目录 {d} 里 {:?} 重名，只留第一条",
+                            String::from_utf8_lossy(&e.name)
+                        ),
+                    });
+                    continue;
+                }
+                if !self.inodes.contains_key(&e.inode) || doomed.contains(&e.inode) {
+                    fixes.push(Fix {
+                        code: "dir-entry-dangling",
+                        detail: format!(
+                            "目录 {d} 里的 {:?} 指向不存在的 inode {}，已删",
+                            String::from_utf8_lossy(&e.name),
+                            e.inode
+                        ),
+                    });
+                    continue;
+                }
+                want.push((e.name.clone(), e.inode));
+            }
+            want.push((b".".to_vec(), d));
+            let up = if d == root {
+                root
+            } else {
+                self.parents
+                    .get(&d)
+                    .copied()
+                    .filter(|p| *p != d)
+                    .unwrap_or(root)
+            };
+            want.push((b"..".to_vec(), up));
+
+            for (name, ino) in &want {
+                if name == b"." || name == b".." {
+                    continue;
+                }
+                *refs.entry(*ino).or_default() += 1;
+                if self.inodes.get(ino).is_some_and(Inode::is_dir) {
+                    *subdirs.entry(d).or_default() += 1;
+                }
+            }
+
+            let mut have: Vec<(Vec<u8>, u64)> =
+                entries.iter().map(|e| (e.name.clone(), e.inode)).collect();
+            have.sort();
+            let mut sorted = want.clone();
+            sorted.sort();
+            if have == sorted {
+                continue;
+            }
+            let mut rows = Vec::with_capacity(sorted.len());
+            for (name, ino) in &sorted {
+                rows.push(self.vol.dir_row(d, generation, name, *ino)?);
+            }
+            rows.sort_by_key(|r| r.0);
+            self.vol
+                .apply_dir(d, &node, generation, rows, &mut pending, &mut pages)?;
+            fixes.push(Fix {
+                code: "dir-entries",
+                detail: format!("目录 {d} 的条目按真实 inode 重建（含 `.` 与 `..`）"),
+            });
+        }
+
+        // 3) nlink 按"现在真的有谁引用我"重算。
+        for (ino, node) in &self.inodes {
+            if doomed.contains(ino) {
+                continue;
+            }
+            let want = if node.is_dir() {
+                2 + subdirs.get(ino).copied().unwrap_or(0)
+            } else {
+                refs.get(ino).copied().unwrap_or(0)
+            };
+            if u64::from(node.nlink) == want {
+                continue;
+            }
+            let mut nm = node.clone();
+            nm.nlink = u16::try_from(want).unwrap_or(u16::MAX);
+            self.vol.stage_inode(&mut pages, *ino, &nm)?;
+            fixes.push(Fix {
+                code: "nlink-mismatch",
+                detail: format!("inode {ino} 的 nlink {} → {want}", node.nlink),
+            });
+        }
+
+        // 4) 被回收的 inode 清零（mode = 0 就是"这个槽是空的"）。
+        for ino in &doomed {
+            let zero = Inode {
+                mode: 0,
+                nlink: 0,
+                uid: 0,
+                gid: 0,
+                size: 0,
+                blocks: 0,
+                atime: 0,
+                mtime: 0,
+                ctime: 0,
+                crtime: 0,
+                flags: 0,
+                generation: 0,
+                inline_extents: Vec::new(),
+                extent_root: 0,
+                symlink_inline: [0u8; 60],
+            };
+            self.vol.stage_inode(&mut pages, *ino, &zero)?;
+        }
+
+        if !pending.is_empty() || !pages.is_empty() {
+            self.vol.flush_inode_pages(pages, &mut pending)?;
+            self.vol.commit(std::mem::take(&mut pending))?;
+        }
+
+        // 5) 两张位图按真实占用重建（这才是 `fsck -y` 的主活：泄漏块、漏标块）。
+        let data_start = self.vol.body.data_start;
+        let blk_pages = self.vol.body.block_bitmap_blocks;
+        let ino_pages = self.vol.body.inode_bitmap_blocks;
+        let mut blk = vec![0u8; (blk_pages * qzsfs_crypto::META_PLAIN_LEN as u64) as usize];
+        for (&phys, &owner) in &self.owners {
+            if doomed.contains(&owner) {
+                continue;
+            }
+            let idx = phys.saturating_sub(data_start);
+            if idx < self.data_blocks {
+                blk[(idx / 8) as usize] |= 1 << (idx % 8);
+            }
+        }
+        let mut ino_bits = vec![0u8; (ino_pages * qzsfs_crypto::META_PLAIN_LEN as u64) as usize];
+        for ino in self.inodes.keys() {
+            if doomed.contains(ino) {
+                continue;
+            }
+            if (*ino / 8) as usize >= ino_bits.len() {
+                return Err(MountError::Format("inode number beyond the inode bitmap"));
+            }
+            ino_bits[(*ino / 8) as usize] |= 1 << (ino % 8);
+        }
+
+        let chunk = usize::try_from(self.vol.body.journal_frames.saturating_sub(8))
+            .unwrap_or(1)
+            .max(1);
+        let blk_start = self.vol.body.block_bitmap_start;
+        for (i, page) in blk.chunks(qzsfs_crypto::META_PLAIN_LEN).enumerate() {
+            let p = self.vol.pending_meta(blk_start + i as u64, page)?;
+            pending_mark(&mut pending, p, chunk, &mut *self.vol)?;
+        }
+        self.vol.commit(std::mem::take(&mut pending))?;
+
+        let ino_start = self.vol.body.inode_bitmap_start;
+        for (i, page) in ino_bits.chunks(qzsfs_crypto::META_PLAIN_LEN).enumerate() {
+            let p = self.vol.pending_meta(ino_start + i as u64, page)?;
+            pending_mark(&mut pending, p, chunk, &mut *self.vol)?;
+        }
+        self.vol.commit(std::mem::take(&mut pending))?;
+
+        let used_inodes = count_bits(&ino_bits);
+        let used_blocks = count_bits(&blk);
+        self.vol.body.free_inodes = self.vol.body.inode_count.saturating_sub(used_inodes);
+        self.vol.body.free_blocks = self.data_blocks.saturating_sub(used_blocks);
+        self.vol.blk_bits = None;
+        self.vol.ino_bits = None;
+        self.vol.write_superblock()?;
+        fixes.push(Fix {
+            code: "bitmap-rebuilt",
+            detail: format!(
+                "位图按真实占用重写：inode {used_inodes}/{}，数据块 {used_blocks}/{}",
+                self.vol.body.inode_count, self.data_blocks
+            ),
+        });
+
+        // 6) 修完再扫一遍：剩下的是这次不肯猜的部分。
+        let mut after = Scan::open(&mut *self.vol)?;
+        after.check_bitmap_counts();
+        after.check_inodes();
+        after.check_dirs();
+        after.check_parent_links();
+        after.check_links();
+        after.check_leaks();
+        Ok(RepairResult {
+            fixes,
+            remaining: after.report.issues,
+            refused: None,
+        })
+    }
+}
+
+/// 攒够 `chunk` 页就提交一次：一个事务放不下整张位图（大卷上一次就是几百页）。
+fn pending_mark(
+    pending: &mut Vec<Pending>,
+    p: Pending,
+    chunk: usize,
+    vol: &mut Volume,
+) -> Result<(), MountError> {
+    pending.push(p);
+    if pending.len() >= chunk {
+        vol.commit(std::mem::take(pending))?;
+    }
+    Ok(())
 }
 
 /// 目录的 `..` 是否和"真正含它的父目录"一致。

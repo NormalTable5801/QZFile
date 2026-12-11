@@ -256,9 +256,9 @@ What does not change: **the WinFsp MSI is never bundled** — the runtime stays 
 1. W4 (save from VS Code) passes manually; it is the only checklist cell that needs a human.
 2. Symlinks, hard links, and named streams are unsupported.
 3. `creation_time` is not writable; ACLs are not mapped.
-4. **Write throughput**: a release rerun gives 1 GiB write ≈102 MiB/s, read ≈182 MiB/s, 32 MiB write
-   ≈48 MiB/s; an earlier 0.44 MiB/s could not be reproduced. If it regresses, check the
-   "block count × extent count" path first.
+4. **Write throughput**: no relative baseline yet, so no figure is quoted here (see `TEST-PLAN.md`
+   §13 item 7, which records the numbers and no longer grades a ratio). One shape is worth remembering: an early release run collapsed to
+   0.44 MiB/s and never reproduced; if it returns, look at the "block count × extent count" path first.
 5. Debug switch: `QZSFS_WINFSP_DEBUG=1` prints write/flush call counts and cache flush counts on unmount.
 6. Power loss is verified only up to "process killed" (W9); real disk removal / power loss with sector-level tearing is covered only by Linux's
    `crash-200.sh`.

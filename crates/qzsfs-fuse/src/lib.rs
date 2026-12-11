@@ -45,16 +45,22 @@ pub enum FileKind {
     Dir,
     File,
     Symlink,
+    Fifo,
+    CharDev,
+    BlockDev,
+    Socket,
 }
 
 impl FileKind {
     fn of(node: &Inode) -> Self {
-        if node.is_dir() {
-            Self::Dir
-        } else if node.is_symlink() {
-            Self::Symlink
-        } else {
-            Self::File
+        match node.mode & 0o170_000 {
+            0o040_000 => Self::Dir,
+            0o120_000 => Self::Symlink,
+            0o010_000 => Self::Fifo,
+            0o020_000 => Self::CharDev,
+            0o060_000 => Self::BlockDev,
+            0o140_000 => Self::Socket,
+            _ => Self::File,
         }
     }
 
@@ -63,6 +69,10 @@ impl FileKind {
             Self::Dir => FileType::Directory,
             Self::File => FileType::RegularFile,
             Self::Symlink => FileType::Symlink,
+            Self::Fifo => FileType::NamedPipe,
+            Self::CharDev => FileType::CharDevice,
+            Self::BlockDev => FileType::BlockDevice,
+            Self::Socket => FileType::Socket,
         }
     }
 }
@@ -181,16 +191,61 @@ impl Tree {
     }
 
     /// 建文件（内容为空；写内容走 `write`）。返回新属性。
-    pub fn create(&mut self, parent: u64, name: &str) -> Result<FileAttr, MountError> {
+    ///
+    /// `mode` 是内核传下来的权限位（已经按 umask 掩过），必须落到 inode 上：
+    /// 丢了它，`mkdir 0151` / `open(O_CREAT, 0600)` 一律变回默认值。
+    pub fn create(
+        &mut self,
+        parent: u64,
+        name: &str,
+        mode: u32,
+        uid: u32,
+        gid: u32,
+    ) -> Result<FileAttr, MountError> {
         let parent = Self::qz_ino(parent)?;
-        let ino = self.vol.put_file(parent, name, &[])?;
+        let ino = self
+            .vol
+            .put_file_mode_owned(parent, name, &[], low_mode(mode), uid, gid)?;
         let node = self.vol.read_inode(ino)?;
         Ok(to_attr(Self::fuse_ino(ino), &node))
     }
 
-    pub fn mkdir(&mut self, parent: u64, name: &str) -> Result<FileAttr, MountError> {
+    pub fn mkdir(
+        &mut self,
+        parent: u64,
+        name: &str,
+        mode: u32,
+        uid: u32,
+        gid: u32,
+    ) -> Result<FileAttr, MountError> {
         let parent = Self::qz_ino(parent)?;
-        let ino = self.vol.mkdir(parent, name)?;
+        let ino = self
+            .vol
+            .mkdir_mode_owned(parent, name, low_mode(mode), uid, gid)?;
+        let node = self.vol.read_inode(ino)?;
+        Ok(to_attr(Self::fuse_ino(ino), &node))
+    }
+
+    /// 建特殊文件（FIFO / 设备 / socket）。设备号由内核按 `mode` 里的类型位传入。
+    pub fn mknod(
+        &mut self,
+        parent: u64,
+        name: &str,
+        mode: u32,
+        uid: u32,
+        gid: u32,
+        rdev: u32,
+    ) -> Result<FileAttr, MountError> {
+        let parent = Self::qz_ino(parent)?;
+        let kind = u16::try_from(mode & 0o170_000).map_err(|_| MountError::Format("bad mode"))?;
+        // 内核给的是 32 位 rdev（旧编码），转成 st_rdev 用的新编码。
+        let dev = u64::from(rdev);
+        let major = (dev >> 8) & 0xfff;
+        let minor = (dev & 0xff) | ((dev >> 12) & 0xfff00);
+        let packed = (minor & 0xff) | ((major & 0xfff) << 8) | ((minor & !0xff) << 12);
+        let ino = self
+            .vol
+            .mknod_owned(parent, name, kind | low_mode(mode), uid, gid, packed)?;
         let node = self.vol.read_inode(ino)?;
         Ok(to_attr(Self::fuse_ino(ino), &node))
     }
@@ -295,6 +350,11 @@ impl Tree {
     }
 }
 
+/// 内核给的 mode 是 u32（可能带 S_IFMT 或高位垃圾），inode 里只存 12 位。
+fn low_mode(mode: u32) -> u16 {
+    u16::try_from(mode & 0o7777).unwrap_or(0o644)
+}
+
 fn to_attr(ino: u64, node: &Inode) -> FileAttr {
     FileAttr {
         ino,
@@ -309,9 +369,21 @@ fn to_attr(ino: u64, node: &Inode) -> FileAttr {
         nlink: u32::from(node.nlink),
         uid: node.uid,
         gid: node.gid,
-        rdev: 0,
+        rdev: node_rdev(node),
         blksize: 4096,
         flags: 0,
+    }
+}
+
+/// 设备号：只有 `chr`/`blk` 有，存在 inode 的 `symlink_inline` 前 8 字节里。
+fn node_rdev(node: &Inode) -> u32 {
+    let kind = node.mode & 0o170_000;
+    if kind == 0o020_000 || kind == 0o060_000 {
+        let mut raw = [0u8; 8];
+        raw.copy_from_slice(&node.symlink_inline[..8]);
+        u32::try_from(u64::from_le_bytes(raw)).unwrap_or(0)
+    } else {
+        0
     }
 }
 
@@ -347,6 +419,8 @@ fn errno(e: &MountError) -> i32 {
         MountError::NotFound => libc::ENOENT,
         MountError::Exists => libc::EEXIST,
         MountError::NotEmpty => libc::ENOTEMPTY,
+        MountError::NotDir => libc::ENOTDIR,
+        MountError::IsDir => libc::EISDIR,
         MountError::NoSpace => libc::ENOSPC,
         MountError::ReadOnly => libc::EROFS,
         MountError::Auth => libc::EIO,
@@ -585,10 +659,10 @@ impl Filesystem for Tree {
 
     fn create(
         &mut self,
-        _req: &Request<'_>,
+        req: &Request<'_>,
         parent: u64,
         name: &OsStr,
-        _mode: u32,
+        mode: u32,
         _umask: u32,
         _flags: i32,
         reply: ReplyCreate,
@@ -597,7 +671,8 @@ impl Filesystem for Tree {
             reply.error(libc::EINVAL);
             return;
         };
-        match self.create(parent, name) {
+        // 新 inode 的属主 = 发起请求的进程（FUSE 约定），不是挂载者。
+        match self.create(parent, name, mode, req.uid(), req.gid()) {
             Ok(attr) => reply.created(&TTL, &attr, 0, 0, 0),
             Err(e) => reply.error(errno(&e)),
         }
@@ -605,10 +680,10 @@ impl Filesystem for Tree {
 
     fn mkdir(
         &mut self,
-        _req: &Request<'_>,
+        req: &Request<'_>,
         parent: u64,
         name: &OsStr,
-        _mode: u32,
+        mode: u32,
         _umask: u32,
         reply: ReplyEntry,
     ) {
@@ -616,7 +691,27 @@ impl Filesystem for Tree {
             reply.error(libc::EINVAL);
             return;
         };
-        match self.mkdir(parent, name) {
+        match self.mkdir(parent, name, mode, req.uid(), req.gid()) {
+            Ok(attr) => reply.entry(&TTL, &attr, 0),
+            Err(e) => reply.error(errno(&e)),
+        }
+    }
+
+    fn mknod(
+        &mut self,
+        req: &Request<'_>,
+        parent: u64,
+        name: &OsStr,
+        mode: u32,
+        _umask: u32,
+        rdev: u32,
+        reply: ReplyEntry,
+    ) {
+        let Some(name) = name.to_str() else {
+            reply.error(libc::EINVAL);
+            return;
+        };
+        match self.mknod(parent, name, mode, req.uid(), req.gid(), rdev) {
             Ok(attr) => reply.entry(&TTL, &attr, 0),
             Err(e) => reply.error(errno(&e)),
         }

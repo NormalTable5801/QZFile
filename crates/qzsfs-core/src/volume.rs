@@ -59,6 +59,10 @@ pub enum MountError {
     Exists,
     /// 目录非空（码 7，`ENOTEMPTY`）。
     NotEmpty,
+    /// 该是目录却不是（`ENOTDIR`，码 7）。
+    NotDir,
+    /// 该是文件却是目录（`EISDIR`，码 7）。
+    IsDir,
     /// 只读卷上要求写（码 7；后端映射 `EROFS`）。
     ReadOnly,
 }
@@ -74,7 +78,7 @@ impl MountError {
             Self::Auth => 3,
             Self::NotFound => 1,
             Self::NoSpace => 2,
-            Self::Exists | Self::NotEmpty | Self::ReadOnly => 7,
+            Self::Exists | Self::NotEmpty | Self::ReadOnly | Self::NotDir | Self::IsDir => 7,
         }
     }
 }
@@ -93,6 +97,8 @@ impl fmt::Display for MountError {
             Self::NotFound => write!(f, "path does not exist"),
             Self::NoSpace => write!(f, "out of space: the volume has no free blocks"),
             Self::Exists => write!(f, "target already exists"),
+            Self::NotDir => write!(f, "a path component is not a directory"),
+            Self::IsDir => write!(f, "target is a directory"),
             Self::NotEmpty => write!(f, "directory is not empty"),
             Self::ReadOnly => write!(f, "opened read-only; cannot write"),
         }
@@ -694,12 +700,34 @@ fn pick_superblock(
 /// 那不是"卷坏了某一块"，而是整卷不可用：在开卷处一次拒掉（码 6）。
 fn check_image_len(file: &File, layout: &Layout) -> Result<(), MountError> {
     let expected = layout.image_blocks * BLOCK_SIZE;
-    if file.metadata()?.len() < expected {
+    if image_len(file)? < expected {
         return Err(MountError::Format(
             "image is shorter than expected; it looks truncated",
         ));
     }
     Ok(())
+}
+
+/// 镜像的字节长度。
+///
+/// `stat` 对**块设备**返回 `st_size = 0`（大小在内核的 gendisk 里，不在 inode 里），
+/// 所以卷放在裸分区 / 块设备上时，只信 `metadata().len()` 会把一个完好的卷判成
+/// "截断"。这里在长度为 0 时补一次 `SEEK_END`：对块设备它问的是设备容量，
+/// 对普通文件它返回同一个数，两条路给出同一个答案。
+pub fn image_len(file: &File) -> Result<u64, MountError> {
+    let len = file.metadata()?.len();
+    if len != 0 {
+        return Ok(len);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if file.metadata()?.file_type().is_block_device() {
+            let mut probe = file.try_clone()?;
+            return Ok(probe.seek(SeekFrom::End(0))?);
+        }
+    }
+    Ok(0)
 }
 
 /// 没拿 allow_dirty 时，needs_recovery 或 journal 未清空都拒挂。

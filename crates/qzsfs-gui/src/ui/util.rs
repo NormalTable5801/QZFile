@@ -31,6 +31,27 @@ pub(crate) fn p_hint(unix: &'static str, win: &'static str) -> &'static str {
     if cfg!(windows) { win } else { unix }
 }
 
+/// 本进程是不是以提权身份在跑。
+///
+/// 挂载必须以普通用户身份进行：root 下挂出来的挂载点与文件属主都是 root，
+/// 会话目录与 socket 也只对 root 开放，桌面上其他程序连不上；而且 H3 的
+/// `PR_SET_DUMPABLE` 对 root 无效，防 dump 那层整个失效。所以宁可不挂。
+///
+/// Windows 侧没有做等价判断：要查令牌的 elevation 类型得再引一组 `windows-sys`
+/// 安全 API，且拿到真机才能验证。文档里记为限制（与 H3 同一条）。
+#[cfg(unix)]
+pub(crate) fn elevated() -> bool {
+    // SAFETY: `geteuid` 只读本进程的凭证，无副作用，也不涉及任何借用。
+    #[allow(unsafe_code)]
+    let uid = unsafe { libc::geteuid() };
+    uid == 0
+}
+
+#[cfg(not(unix))]
+pub(crate) fn elevated() -> bool {
+    false
+}
+
 /// 拖进来的文件要落到哪里。
 ///
 /// `pub(crate)`：`jobs.rs` 里 `accept_dropped` 要按它分派，拆分出去之后就跨模块了。

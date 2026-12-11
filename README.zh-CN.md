@@ -55,7 +55,7 @@
 | QZSFS | **可用** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
 | GUI | **可用**（`--features gui`） | 建卷 / 挂载 / 体检 / 改密 / QZSBOX 工作台 / 拖放导入 |
 
-双挂载后端都在真机上验收过：Windows WinFsp（盘符 + 1 GiB 读写）、Linux FUSE3（挂载点，另用 QEMU 真内核补跑过一轮冒烟）。`cargo test --workspace` 227 条通过、4 条忽略（需真机挂载的 `#[ignore]` 用例）。
+双挂载后端都在真机上验收过：Windows WinFsp（盘符 + 1 GiB 读写）、Linux FUSE3（挂载点，另用 QEMU 真内核补跑过一轮冒烟）。`cargo test --workspace` 在 Windows 上 242 条通过、4 条忽略（需真机挂载的 `#[ignore]` 用例）。
 
 **已知未实现**，会明确拒绝或直接报错，不假装支持：
 

@@ -213,6 +213,32 @@ fn empty_8gib_golden() {
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
 
+/// 64 MiB 整镜像 golden。每次 `cargo test` 都跑：69,799,936 B，读一遍不到一秒。
+///
+/// 参数全部来自 `ImageSpec::empty_64mib()`（`total_blocks = 16_384`，其余沿用 8 GiB 那份：
+/// seed 32 × `0x5a`、口令 `qzsfs-test`、label `qzsfs-empty-8gib`、`created_at = 0`）。
+/// 它钉住单页位图、256 帧 journal 这条缩放分支；跨页位图与 4224 块 journal 仍由 8 GiB 那条覆盖。
+#[test]
+fn empty_64mib_golden() {
+    let spec = ImageSpec::empty_64mib();
+    let path = scratch("64mib");
+    let report = build(&path, &spec).unwrap();
+    assert_eq!(report.layout.total_blocks, 16_384);
+    assert_eq!(report.image_bytes, 69_799_936);
+    let hash = image_hash(&path).unwrap();
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+
+    let golden_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/empty-64mib.blake3");
+    if let Ok(want) = std::fs::read_to_string(&golden_path) {
+        assert_eq!(hex, want.trim(), "64 MiB 空卷 golden 不符");
+    } else {
+        std::fs::create_dir_all(golden_path.parent().unwrap()).unwrap();
+        std::fs::write(&golden_path, format!("{hex}\n")).unwrap();
+        eprintln!("已写出 golden：{hex}");
+    }
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
 /// 布局参数与 SPEC §2 的 8 GiB 表逐行对齐（不写盘，纯算术）。
 #[test]
 fn layout_matches_spec_table() {

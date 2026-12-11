@@ -165,7 +165,7 @@ fn crash_after_journal_is_recovered() {
     let data = b"survives a crash".to_vec();
     {
         let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
-        vol.put_file_inner(0, "c.txt", &data, true).unwrap();
+        vol.put_file_inner_mode(0, "c.txt", &data, true, 0o644, 0, 0).unwrap();
     }
     assert!(matches!(
         Volume::open(&path, &spec.passphrase),
@@ -634,5 +634,122 @@ fn too_big_file_is_no_space() {
     ));
     let report = vol.fsck().unwrap();
     assert!(report.issues.is_empty(), "{:?}", report.issues);
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+// ---------------------------------------------------------------------------
+// `fsck -y`：修复引擎
+//
+// 这些用例故意用写路径的内部件（stage_inode / alloc_run / apply_dir）造出
+// "只可能是坏卷才有"的状态，再看修复器能不能把它收回到 fsck 干净。
+// ---------------------------------------------------------------------------
+
+/// 改 nlink + 造一个泄漏块 → 修完 fsck 必须干净。
+#[test]
+fn repair_fixes_nlink_and_reclaims_leaked_block() {
+    let (path, spec) = fixture("repair-nlink");
+    {
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        vol.put_file(0, "a.txt", b"x").unwrap();
+        let mut node = vol.read_inode(1).unwrap();
+        node.nlink = 9;
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        vol.stage_inode(&mut pages, 1, &node).unwrap();
+        vol.flush_inode_pages(pages, &mut pending).unwrap();
+        // 再白拿一个块：位图会置位，但没有任何 inode 认领它 = 泄漏
+        vol.alloc_run(1, &mut pending).unwrap();
+        vol.commit(pending).unwrap();
+    }
+    let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+    let before = vol.fsck().unwrap();
+    assert!(before.issues.iter().any(|i| i.code == "nlink-mismatch"));
+    assert!(before.issues.iter().any(|i| i.code == "block-leak"));
+
+    let result = vol.repair().unwrap();
+    assert!(result.refused.is_none(), "{:?}", result.refused);
+    assert!(result.remaining.is_empty(), "{:?}", result.remaining);
+    assert!(result.fixes.iter().any(|f| f.code == "nlink-mismatch"));
+    assert!(result.fixes.iter().any(|f| f.code == "bitmap-rebuilt"));
+    let after = vol.fsck().unwrap();
+    assert!(after.issues.is_empty(), "{:?}", after.issues);
+    assert_eq!(vol.read_inode(1).unwrap().nlink, 1);
+    drop(vol);
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+/// 目录项指向一个根本不存在的 inode → 修掉这条项，目录本身还在。
+#[test]
+fn repair_drops_dangling_directory_entry() {
+    let (path, spec) = fixture("repair-dangling");
+    {
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        vol.put_file(0, "keep.txt", b"keep").unwrap();
+        let root = vol.read_inode(0).unwrap();
+        let dgen = vol.dir_generation(&root).unwrap();
+        let mut rows = vol.rows_of(0, dgen).unwrap();
+        rows.push(vol.dir_row(0, dgen, b"ghost.txt", 400).unwrap());
+        rows.sort_by_key(|r| r.0);
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        vol.apply_dir(0, &root, dgen, rows, &mut pending, &mut pages)
+            .unwrap();
+        vol.flush_inode_pages(pages, &mut pending).unwrap();
+        vol.commit(pending).unwrap();
+    }
+    let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+    let before = vol.fsck().unwrap();
+    assert!(
+        before.issues.iter().any(|i| i.code == "dir-entry-dangling"),
+        "{:?}",
+        before.issues
+    );
+    let result = vol.repair().unwrap();
+    assert!(result.remaining.is_empty(), "{:?}", result.remaining);
+    assert!(matches!(vol.resolve("/ghost.txt"), Err(MountError::NotFound)));
+    assert_eq!(vol.resolve("/keep.txt").unwrap(), 1);
+    assert!(vol.fsck().unwrap().issues.is_empty());
+    drop(vol);
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+/// 一块被两个 inode 认领：修不了，必须整体拒绝，而且一个字节都不改。
+#[test]
+fn repair_refuses_when_a_block_has_two_owners() {
+    let (path, spec) = fixture("repair-refuse");
+    {
+        let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+        vol.put_file(0, "a.txt", &[0x11u8; 8192]).unwrap();
+        vol.put_file(0, "b.txt", &[0x22u8; 4096]).unwrap();
+        let a = vol.read_inode(1).unwrap();
+        let mut b = vol.read_inode(2).unwrap();
+        // 让 b 的 extent 指向 a 的第一块
+        b.inline_extents = vec![Extent {
+            logic: 0,
+            phys: a.inline_extents[0].phys,
+            len: 1,
+        }];
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+        vol.stage_inode(&mut pages, 2, &b).unwrap();
+        vol.flush_inode_pages(pages, &mut pending).unwrap();
+        vol.commit(pending).unwrap();
+    }
+    let mut vol = Volume::open_rw(&path, &spec.passphrase).unwrap();
+    assert!(
+        vol.fsck()
+            .unwrap()
+            .issues
+            .iter()
+            .any(|i| i.code == "block-double-owned")
+    );
+    let result = vol.repair().unwrap();
+    assert!(
+        result.refused.as_deref().unwrap_or("").contains("block-double-owned"),
+        "{:?}",
+        result.refused
+    );
+    assert!(result.fixes.is_empty(), "拒绝时不许改任何东西");
+    drop(vol);
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }

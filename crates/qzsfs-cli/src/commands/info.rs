@@ -42,12 +42,15 @@ fn read_block(image: &Path) -> Result<[u8; 4096], u8> {
 /// 物理占用才是真吃掉的磁盘。**两者差得远，说明稀疏生效；差不多，说明没生效**
 /// —— 磁盘占用是不是真的只随写入增长，看的就是它。
 fn image_sizes(image: &Path) -> (u64, Alloc) {
-    let len = std::fs::metadata(image).map(|m| m.len()).unwrap_or(0);
-    let alloc = match std::fs::File::open(image) {
-        Ok(f) => allocated_bytes(&f),
-        Err(_) => Alloc::Unsupported,
-    };
-    (len, alloc)
+    // 长度走 core 的口径：块设备的 `st_size` 是 0，直接读 metadata 会把一个
+    // 完好的裸分区印成 0 B。
+    match std::fs::File::open(image) {
+        Ok(f) => {
+            let len = qzsfs_core::image_len(&f).unwrap_or(0);
+            (len, allocated_bytes(&f))
+        }
+        Err(_) => (0, Alloc::Unsupported),
+    }
 }
 
 /// 数一遍用掉的密钥槽：标识区清零、盐区非零，才算一个槽。
@@ -137,6 +140,19 @@ fn body_kv(vol: &Volume) -> Vec<(&'static str, String)> {
         ("write_ops", vol.body.write_ops.to_string()),
         ("journal_frames", vol.body.journal_frames.to_string()),
         ("journal_blocks", vol.body.journal_blocks.to_string()),
+        // 结构起始块：故障注入（TEST-PLAN §8 第 4 级）与外部工具要按块定位，
+        // 又不该在脚本里重算一遍布局公式（layout.rs 是唯一实现）。
+        ("journal_start", vol.body.journal_start.to_string()),
+        (
+            "inode_bitmap_start",
+            vol.body.inode_bitmap_start.to_string(),
+        ),
+        (
+            "block_bitmap_start",
+            vol.body.block_bitmap_start.to_string(),
+        ),
+        ("inode_table_start", vol.body.inode_table_start.to_string()),
+        ("data_start", vol.body.data_start.to_string()),
     ]
 }
 

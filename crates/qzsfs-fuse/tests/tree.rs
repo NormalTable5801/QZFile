@@ -152,8 +152,8 @@ fn writable_tree_creates_writes_and_unlinks() {
     {
         let mut tree = fx.tree_rw();
         assert!(tree.is_writable());
-        let dir = tree.mkdir(1, "newdir").unwrap();
-        let file = tree.create(dir.ino, "made.txt").unwrap();
+        let dir = tree.mkdir(1, "newdir", 0o755, 0, 0).unwrap();
+        let file = tree.create(dir.ino, "made.txt", 0o644, 0, 0).unwrap();
         assert_eq!(tree.write(file.ino, 0, b"hello via fuse").unwrap(), 14);
         let got = tree.read(file.ino, 0, 100).unwrap();
         assert_eq!(got, b"hello via fuse");
@@ -205,11 +205,11 @@ fn read_only_tree_refuses_writes() {
     let fx = Fixture::new("ro");
     let mut tree = fx.tree();
     assert!(matches!(
-        tree.create(1, "nope.txt"),
+        tree.create(1, "nope.txt", 0o644, 0, 0),
         Err(qzsfs_core::MountError::ReadOnly)
     ));
     assert!(matches!(
-        tree.mkdir(1, "nope"),
+        tree.mkdir(1, "nope", 0o755, 0, 0),
         Err(qzsfs_core::MountError::ReadOnly)
     ));
 }
@@ -228,8 +228,8 @@ fn set_size_truncates_through_tree() {
 fn write_back_cache_batches_small_writes_and_shows_size_before_flush() {
     let fx = Fixture::new("wbatch");
     let mut tree = fx.tree_rw();
-    let dir = tree.mkdir(1, "d").unwrap();
-    let file = tree.create(dir.ino, "f.bin").unwrap();
+    let dir = tree.mkdir(1, "d", 0o755, 0, 0).unwrap();
+    let file = tree.create(dir.ino, "f.bin", 0o644, 0, 0).unwrap();
 
     for i in 0..4u64 {
         let byte = (i + 1) as u8;
@@ -253,8 +253,8 @@ fn write_back_cache_batches_small_writes_and_shows_size_before_flush() {
 fn write_back_cache_splits_distant_writes_and_flushes_on_truncate() {
     let fx = Fixture::new("wsplit");
     let mut tree = fx.tree_rw();
-    let dir = tree.mkdir(1, "d").unwrap();
-    let file = tree.create(dir.ino, "f.bin").unwrap();
+    let dir = tree.mkdir(1, "d", 0o755, 0, 0).unwrap();
+    let file = tree.create(dir.ino, "f.bin", 0o644, 0, 0).unwrap();
 
     tree.write(file.ino, 0, &[0xAA; 4096]).unwrap();
     tree.write(file.ino, 1 << 20, &[0xBB; 4096]).unwrap();
@@ -276,8 +276,8 @@ fn write_back_cache_splits_distant_writes_and_flushes_on_truncate() {
 fn readahead_serves_sequential_small_reads() {
     let fx = Fixture::new("ahead");
     let mut tree = fx.tree_rw();
-    let dir = tree.mkdir(1, "d").unwrap();
-    let file = tree.create(dir.ino, "f.bin").unwrap();
+    let dir = tree.mkdir(1, "d", 0o755, 0, 0).unwrap();
+    let file = tree.create(dir.ino, "f.bin", 0o644, 0, 0).unwrap();
     let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
     tree.write(file.ino, 0, &data).unwrap();
 

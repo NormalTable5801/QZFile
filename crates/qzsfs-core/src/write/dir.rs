@@ -172,6 +172,11 @@ impl Volume {
         }
 
         let mut nm = node.clone();
+        // 目录项变了，目录自己的 mtime/ctime 就得跟着走（POSIX 要求）。少了这两行，
+        // pjdfstest 里"建完子项后父目录时间没变"那一类断言会直接红。
+        let now = self.now_ft();
+        nm.mtime = now;
+        nm.ctime = now;
         nm.size = n * BLOCK_SIZE;
         nm.blocks = n;
         nm.extent_root = 0;

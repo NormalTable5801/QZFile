@@ -11,16 +11,44 @@ impl Volume {
     /// M3 的边界（写进 `docs/KICKOFF-PLAN.md`）：父目录 ≤ 4 块（不新建 extent 树），
     /// 文件按连续 extent 分配（≤ 4 块走 inline，> 4 块用一个 extent 叶节点）。
     pub fn put_file(&mut self, parent: u64, name: &str, data: &[u8]) -> Result<u64, MountError> {
-        self.put_file_inner(parent, name, data, false)
+        self.put_file_mode(parent, name, data, 0o644)
+    }
+
+    /// 带权限位建文件（`create` 走这条；只取低 12 位，类型位是普通文件）。
+    pub fn put_file_mode(
+        &mut self,
+        parent: u64,
+        name: &str,
+        data: &[u8],
+        mode: u16,
+    ) -> Result<u64, MountError> {
+        self.put_file_inner_mode(parent, name, data, false, mode, 0, 0)
+    }
+
+    /// 带权限位与属主建文件（FUSE `create` 走这条）。
+    pub fn put_file_mode_owned(
+        &mut self,
+        parent: u64,
+        name: &str,
+        data: &[u8],
+        mode: u16,
+        uid: u32,
+        gid: u32,
+    ) -> Result<u64, MountError> {
+        self.put_file_inner_mode(parent, name, data, false, mode, uid, gid)
     }
 
     /// `stop_after_journal` 只给崩溃测试用：写完 journal 就返回，不写 home。
-    pub(crate) fn put_file_inner(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn put_file_inner_mode(
         &mut self,
         parent: u64,
         name: &str,
         data: &[u8],
         stop_after_journal: bool,
+        mode: u16,
+        uid: u32,
+        gid: u32,
     ) -> Result<u64, MountError> {
         self.require_rw()?;
         let bytes = name.as_bytes();
@@ -35,7 +63,7 @@ impl Volume {
             return Err(MountError::Exists);
         }
         if data.len() as u64 > self.txn_blocks() * BLOCK_SIZE && !stop_after_journal {
-            return self.put_large_file(parent, name, data);
+            return self.put_large_file(parent, name, data, mode, uid, gid);
         }
         if pnode.data_blocks() == 0 {
             return Err(MountError::Format("parent directory has no blocks"));
@@ -59,6 +87,9 @@ impl Volume {
             &run,
             &mut pending,
             &mut inode_pages,
+            mode,
+            uid,
+            gid,
         )?;
 
         self.add_dir_entry(parent, generation, bytes, ino, &mut pending, inode_pages)?;
@@ -79,8 +110,11 @@ impl Volume {
         parent: u64,
         name: &str,
         data: &[u8],
+        mode: u16,
+        uid: u32,
+        gid: u32,
     ) -> Result<u64, MountError> {
-        let ino = self.put_file_inner(parent, name, &[], false)?;
+        let ino = self.put_file_inner_mode(parent, name, &[], false, mode, uid, gid)?;
         let step = (self.txn_blocks() * BLOCK_SIZE) as usize;
         let mut off = 0usize;
         while off < data.len() {
@@ -133,14 +167,17 @@ impl Volume {
         run: &[u64],
         pending: &mut Vec<Pending>,
         inode_pages: &mut std::collections::BTreeMap<u64, Vec<u8>>,
+        mode: u16,
+        uid: u32,
+        gid: u32,
     ) -> Result<u64, MountError> {
         let now = self.now_ft();
         let ino = self.alloc_inode(pending)?;
         let mut node = Inode {
-            mode: MODE_FILE,
+            mode: 0o100_000 | (mode & 0o7777),
             nlink: 1,
-            uid: 0,
-            gid: 0,
+            uid,
+            gid,
             size: data.len() as u64,
             blocks: nblocks,
             atime: now,

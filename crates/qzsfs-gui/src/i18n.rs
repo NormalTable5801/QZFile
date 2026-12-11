@@ -89,6 +89,8 @@ pub fn tr(lang: Lang, zh: &'static str) -> &'static str {
 }
 
 /// 中文原文 → 英文。表里没有的原样退回（调用方给的都是 `&'static str`）。
+// 翻译表，条目数就是长度；拆成函数没有好处。
+#[allow(clippy::too_many_lines)]
 fn en(zh: &'static str) -> &'static str {
     match zh {
         // 外壳
@@ -105,6 +107,10 @@ fn en(zh: &'static str) -> &'static str {
             "This only stops waiting; the job keeps running"
         }
         "已放弃等待" => "Gave up waiting",
+        "已提权运行（root）：挂载已禁用" => "Running elevated (root): mounting is disabled",
+        "挂载需要普通用户身份：root 挂载会让挂载点与文件属主变成 root，且本进程的防 dump 失效" => {
+            "Mounting needs a normal account: as root the mountpoint and files become root-owned, and this process's dump protection stops applying"
+        }
         "会话" => "session",
         "卷" => "Volumes",
         // 状态字

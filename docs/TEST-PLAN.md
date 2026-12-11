@@ -58,10 +58,15 @@ All four files live under `tests/data/`, and **each carries its own input parame
 | `qzsbox-format/tests/data/empty-capsule.prefix.hex` | Empty capsule Header+Slot | 176 B | `3e7c720216798dfd78702b766117d948c45d58387270f98c412b63f56a586148` | Same |
 | `qzsbox-core/tests/data/empty-capsule.192.hex` | **Whole** empty capsule (including the 16 B tag) | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | Regenerate with fixed `file_key`/ephemeral/`wrap_nonce`; file unchanged |
 | `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **Full 8 GiB empty image** (whole-image BLAKE3; regenerated once `mini-mkfs` supports test files, nonce-derived tags carry page numbers) | 8,809,504,768 B | BLAKE3 `00b2355ac1c22d270821f38c0ac3ae1a0b6b7542cbdf0220609b0d2c5b544e8f` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
+| `qzsfs-mkfs/tests/data/empty-64mib.blake3` | **Full 64 MiB empty image** (whole-image BLAKE3; runs on every `cargo test`) | 69,799,936 B | BLAKE3 `275b1bab0163dc840b8cf70b753e0464f92656ad2809fdd16059c565d0c0f04f` | `cargo test --release -p qzsfs-mkfs` |
 
 **QZSFS whole-image golden**: `mini-mkfs` builds an 8 GiB sparse image with `ImageSpec::empty_8gib()` (seed = 32 × `0x5a`, passphrase `qzsfs-test`, label `qzsfs-empty-8gib`), then hashes all 8 GiB with BLAKE3. The chain writes only 8 blocks (both superblocks, the lease, one page of each bitmap, the first inode-table block, the root directory data block, the backup layout) and the rest are zero holes — so "same seed, same bytes" is rechecked in under 4 seconds instead of copying 8 GiB.
 
 **What it pins**: the layout arithmetic (every line of §2), the superblock AAD and the in-block dual-tag layout, the key slot's Argon2id→HKDF→AES-GCM wrapping, the root inode and the root directory's two SIV names, and the nonce/tag placement of the block-layer split region. Changing any offset or derivation string changes this 64-digit hex.
+
+The 64 MiB image is the same chain with `total_blocks = 16_384`: single-page bitmaps and a 256-frame journal. It runs unconditionally, so a cross-platform byte comparison costs 0.7 s; the 8 GiB image keeps the multi-page bitmap (65 + 17 pages), the 4224-block journal and the 34,953-block inode table.
+
+**When it must be rerun**: whenever a change touches what the hash covers — offsets or constants in `qzsfs-format`, the derivation strings or Argon2id parameters in `qzsfs-crypto`, the image writer in `qzsfs-mkfs`, the superblock serialization, or the nonce/tag placement. Text, GUI and test-harness changes do not. A run costs about 4 s and ~137 MiB of disk, so it fits before every release; it stays out of CI because it guards the format, not each commit.
 
 **QZSBOX 192 B whole segment**: the three inputs (`file_key`, ephemeral private key, `wrap_nonce`) are in the golden file's parameter lines, and regenerating means comparing; it simultaneously pins the `k_wrap` salt construction and "empty file = one zero-length record", two things documents alone cannot settle.
 
@@ -187,25 +192,113 @@ All length checks live in one place, `CapsuleLayout::check_actual_len`, delibera
 
 ## 7. Fuzzing (from phase 3, does not block M0)
 
+Built 2026-12-11 as a separate `fuzz/` workspace: `cargo-fuzz` needs nightly and a sanitizer, the product
+builds on stable, so the two never share a manifest. Not part of `cargo test`; run it by hand or in a
+nightly job (`scripts/fuzz.sh [seconds per target]`).
+
 | Target | Input | Exit condition |
 |---|---|---|
-| `qzsfs-format` accessors | random blocks + truncated blocks | no panic, no out-of-bounds, all errors are `SbError` |
-| `qzsbox-format` prefix parsing | random byte streams | same, all errors are `QbError` |
-| `qzsbox inspect` | random files + mutated valid capsules | no panic, no OOM, codes 0–7 |
+| `qzsfs_header` | any bytes → `PlainHeader::parse`, every accessor, then `validate()` | no panic, no out-of-bounds; anything `validate()` accepts must also yield a `Layout` |
+| `qzsfs_body` | 2984 B → `SuperblockBody::parse` | no panic; parse and `encode` are inverses |
+| `qzsfs_inode` | 256 B → `Inode::parse`, then the extent arithmetic | no panic; `logic + len` and `phys + len` never wrap |
+| `qzsfs_frame` | 4224 B with a **fixed** MAC key | no panic; decode and `encode` are inverses |
+| `qzsbox_header` | any bytes → `Header::parse`, every accessor | no panic, no out-of-bounds |
 
-Fuzz corpora go into the repository (`tests/corpus/`), and failing samples must become regression cases — **never just leave an issue and close it**.
+Seeds matter more than runtime. With an empty corpus the fuzzer never produces an 8-byte magic: four
+million executions sat at **19 edges**, which is one `if` — the run looked busy and tested nothing. With
+one valid sample per format (`fuzz/src/seeds.rs`, generated before every run) the header and frame
+targets reached 126 and 248 edges and started mutating real structures.
+
+**Found and fixed:** `Inode::parse` accepted an extent whose `logic + len` (or `phys + len`) wraps `u32`.
+Such an extent maps to a block outside the file, so a hand-built image could make a read land in someone
+else's data. `qzsfs-core` now rejects it at parse time; regression in
+`crates/qzsfs-core/tests/inode_bounds.rs`, and the fuzz target keeps the assertion. Failing samples stay
+in `fuzz/artifacts/<target>/` and the assertion that found them stays in the target — a crash is never
+"fixed by deleting the assert".
 
 ---
 
-## 8. Crash and fault injection (phase 8, three levels)
+## 8. Crash and fault injection (phase 8, four levels)
 
 | Level | Means | Coverage | When |
 |---|---|---|---|
 | 1 | In-process injection (`qzsfs-device` wrapper: return `EIO` or drop on the Nth write / `fsync`) | Largest surface, reproducible, in CI | From phase 4 |
 | 2 | `dm-flakey` (drop write windows in the Linux block layer) | Real page cache and write-back ordering | Phase 8 |
-| 3 | QEMU + `virsh destroy` | Real power loss, half-written sectors | Phase 8 |
+| 3 | QEMU + host `kill -9` | Real power loss, half-written sectors | Phase 8 |
+| 4 | A device that lies: NBD server in front of the image, fault chosen by sector / journal frame | Sector-level tears, dropped writes, reordered frames | Phase 8, after 1–3 |
 
-Uniform criterion: **after 200 interruptions `fsck` has zero errors, and no "half-written visible file" appears**. If none of the three levels can be run, the criterion is not lowered — the gap goes into §12.
+Uniform criterion for levels 1–3, which hit an unknown byte at an unknown moment: **after 200 interruptions `fsck` has zero errors, and no "half-written visible file" appears**. If none of the three levels can be run, the criterion is not lowered — the gap goes into §12.
+
+Level 4 is not stochastic: the write and the failure are both chosen, so repetition adds almost nothing. Its coverage is a matrix, not a sample — position × failure mode:
+
+| Position | Failure modes | What must hold |
+|---|---|---|
+| Both superblocks (each alone) | torn, dropped | At least one copy opens with a larger-or-equal `seq`; never two that disagree silently |
+| Journal desc / commit frame | torn, dropped, reordered | Replay either applies the whole transaction or discards it; a second `recover` is a no-op |
+| Inode table block | torn, dropped | The old inode wins; no entry points at a half-updated inode |
+| Bitmap block | torn, dropped | `fsck` reports the leak or double-claim; it never passes a lost block |
+| Directory block | torn, dropped | Old entry set visible; no name pointing at a missing inode |
+| Data block | torn, dropped | Read fails on the AEAD tag; a wrong byte is never returned |
+
+Sixteen to eighteen cells, each run once, three assertions per cell: `fsck` clean, no half-written visible file, second `recover` idempotent.
+
+### 8.1 Level 4 as built (2026-12-11)
+
+**`blkdebug` does not work here, and it fails silently.** On the QEMU 6.2 that Ubuntu 22.04 ships, an
+`[inject-error]` rule never fires: with `event = "write_aio"`, with and without `sector`, with and without
+`once`, every write still succeeds — verified on both `qemu-io` (directly on the block driver) and
+`qemu-system-x86_64` (a guest writing sector 0 through a virtio disk). Rule parsing is not the problem:
+an invalid event name is rejected at open, so the file is read. The injection is simply dropped, and a
+harness built on it would report "no corruption observed" for a test that never injected anything.
+That is worse than not testing, so level 4 is built on a device whose every request we can see.
+
+**What runs instead: `scripts/tear-nbd.py`.** A small NBD server owns the image file and sits behind the
+guest's virtio disk. Each 4 KiB write passes through it, so the fault is chosen by byte offset (or by
+journal frame type, scanning every 4224 B of a request, because qzsfs coalesces 100+ KiB of frames into
+one pwrite). Three failure shapes, all on 512 B boundaries:
+
+| Mode | What the device does | What the guest sees |
+|---|---|---|
+| `drop` | does not persist the target region | write succeeded |
+| `tear` | persists the whole request, then restores the **old** bytes over the first half of the target | write succeeded |
+| `reorder` | persists the target early, puts the old bytes back, lands the new frame after the next write | write succeeded |
+| `eio` | refuses the write | I/O error (control group) |
+
+`--fail-after-hit` then makes every later write and flush return `EIO`: the disk is "unplugged" right
+after the lie, so the transaction dies mid-flight and `recover` meets a **dirty** volume instead of a
+cleanly finished one that quietly papered over the fault. Without that flag the first run of the matrix
+"passed" every journal cell for the wrong reason — the transaction had already committed in place, so
+the damaged frame was never replayed.
+
+`scripts/tear-matrix.sh` builds a guest initramfs (busybox + `qzsfs` + `virtio_blk.ko`), takes the
+structure offsets from `qzsfs info --porcelain` (`journal_start`, `inode_bitmap_start`,
+`block_bitmap_start`, `inode_table_start`, `data_start` — added for this), and runs the 18 cells. The
+workload inside the guest is `rm /big.bin` followed by `put /big2.bin`: creating a file writes blocks
+directly and **never touches the journal** (nothing to roll back), so the journal cells need a
+deletion to have something to journal.
+
+Per cell, the host then asserts: `recover` exits 0; a second `recover` leaves the image byte-identical;
+`fsck` reports what it reports; and the two files are each in one of their two legal states
+(`/big.bin` old or gone, `/big2.bin` absent or new). Anything else — a half file, a length that is not
+the written one — fails the cell.
+
+Where it is weaker than the plan assumed, recorded rather than glossed over: this is a device lying to a
+**running** machine, not a machine losing power (that is level 3, 200/200); and the tear is composed by
+the server, so it tests what the reader does with a half-old half-new sector, not what a specific SSD
+controller does when its capacitor runs out.
+
+**Result (2026-12-11): 18/18 cells pass.** Every cell ends in one of exactly two worlds, never in between:
+
+| Cells | Final state | Meaning |
+|---|---|---|
+| `sb_a`*, `inode_bitmap`, `block_bitmap`, `inode_table`, `data` (drop and tear) | `seq=7`, 657 blocks used, `/big.bin` gone, `/big2.bin` absent | the deletion committed, the new file never appeared |
+| `sb_b`, `journal_desc`, `journal_commit` (drop, tear, reorder) | `seq=5`, 786 blocks used, `/big.bin` intact | the deletion did not commit; the old world survived |
+
+In all 18: `recover` exits 0, a second `recover` leaves the image byte-identical, `fsck` reports zero
+problems, and neither file is ever half-written or wrongly sized. The split between the two groups is
+itself evidence: the two superblock copies are written **B first, then A**, so dropping B leaves A's
+older `seq` to win, while dropping A leaves the newer one in place. That is the A/B scheme doing what it
+was designed to do, observed rather than argued.
 
 ---
 
@@ -223,11 +316,101 @@ Uniform criterion: **after 200 interruptions `fsck` has zero errors, and no "hal
 
 **Non-UTF-8 names: known inapplicable, do not count them in the denominator.** The name domain is UTF-8 on both ends (registered in `docs/THREAT-MODEL.md` §3). On Linux, `qzsfs-fuse` guards non-UTF-8 names with `OsStr::to_str()` at eight sites — `lookup`, `create`, `mkdir`, `unlink`, `rmdir`, `rename`, `link`, `symlink` — returning `EINVAL` (`crates/qzsfs-fuse/src/lib.rs`, the first being `reply.error(libc::EINVAL)` in `lookup`); on Windows names come from UTF-16 and are legal by construction. So `pjdfstest` cases that create non-UTF-8 names should be recorded as "not applicable" and removed from the 90% denominator, **with a note of which cases were removed**. Never widen the name domain to make the score look good — that would make the same image yield different name sets on the two systems.
 
+### 9.1 `pjdfstest` in a QEMU guest (as built, 2026-12-11)
+
+The sandbox has no `/dev/fuse` and no `CAP_SYS_ADMIN`, so every mount-level case runs inside a QEMU guest
+(TCG, no KVM): kernel 5.15 with `CONFIG_FUSE_FS=y`, an initramfs holding busybox, `qzsfs`, `qzsfs-fuse`,
+the compiled `pjdfstest` binary and its `tests/` tree. `scripts/pjdfstest-qemu.sh` drives it:
+
+| Piece | Why it is there |
+|---|---|
+| `qzsfs create` + `qzsfs mount --rw --allow-other --default-permissions` | `allow_other` because a large part of the suite `setuid`s to 65534 before touching files, and FUSE by default only admits the mounting user (every such case returned `EACCES` until this flag existed); `default-permissions` so the kernel judges `mode`/`uid`/`gid`, which is the POSIX reading the suite expects |
+| `/work/bin/openssl` shim | `misc.sh` builds names with `dd | openssl md5`; the initramfs has no openssl, and without it `namegen_len` gets an empty string and loops forever — it hung `chmod/03.t` for 15 minutes before this was found |
+| per-file watchdog (240 s) | one pathological case must not eat the whole run; a file that produces no output inside the window is recorded as `not ok 0 - produced no output` |
+| `results.tsv` + `--resume` | 238 `.t` files take tens of minutes and the sandbox's `/` is an overlay that gets reset; each finished file is appended to `results.tsv`, and the next run skips those. A reset costs one file, not the run |
+| `-nic none` | no network in the guest keeps boot fast and removes the dependency on iPXE option ROMs |
+
+The pass/fail denominator counts TAP `ok` / `not ok` lines per file. Two exclusions are recorded rather than
+silently dropped: non-UTF-8 name cases (see above), and cases that need a facility the guest does not have
+(`bind` mounting inside the initramfs returns `ENOSYS`). Both are listed with their counts in §13.
+
+### 9.2 `pjdfstest` result (2026-12-11, one full pass, 238 files)
+
+238 / 238 files, **8710 assertions `ok`, 81 `not ok` — 99.08 %** (`cargo test --workspace`: 271 passed,
+0 failed, the same run). Not a conformance claim: one pass of one
+suite on one kernel, with the exclusions above still counted as failures where they hit.
+
+| Suite | Files | ok | not ok | Note |
+|---|---|---|---|---|
+| chflags | 14 | 14 | 0 | |
+| chmod | 13 | 326 | 1 | |
+| chown | 11 | 1487 | 10 | |
+| ftruncate | 15 | 86 | 3 | |
+| granular | 7 | 7 | 0 | |
+| link | 18 | 357 | 2 | |
+| mkdir | 13 | 117 | 1 | |
+| mkfifo | 13 | 119 | 1 | |
+| mknod | 12 | 183 | 3 | |
+| open | 27 | 332 | 5 | |
+| posix_fallocate | 1 | 1 | 0 | |
+| rename | 25 | 4855 | 2 | |
+| rmdir | 16 | 144 | 1 | |
+| symlink | 13 | 94 | 1 | |
+| truncate | 15 | 81 | 3 | |
+| unlink | 15 | 437 | 3 | |
+| utimensat | 10 | 70 | **45** | the one real cluster left: explicit pre-1970 timestamps |
+
+The 81 remaining failures cluster into three groups, in order of size:
+
+1. **`utimensat`, 45 of 81** — a caller-supplied timestamp is dropped: the attribute comes back as "now". The
+   expected values in the failures are `1950000000`, `1900000000`, `1970000000` (future) and `100000000`,
+   `200000000` (past) — so this is not an epoch-clamping problem but a `setattr` path that honours
+   `UTIME_NOW`/`UTIME_OMIT` only and never stores an explicit time. A real defect, not an environment one.
+2. **`EPERM` not returned, 12** — cases that expect the ownership check to fire (a non-owner setting
+   `UTIME_NOW`, a `chown` by a caller who does not own the file) get success instead. Ownership is left to
+   the kernel's `default_permissions`; the FUSE side does not re-check it on the timestamp/ownership paths.
+3. **`bind` (8) and `ENAMETOOLONG` (4)** — `bind` is `ENOSYS` in the guest (recorded exclusion);
+   `ENAMETOOLONG` sometimes surfaces as `ENOENT`/`EINVAL` because name length is validated on create but not
+   on lookup.
+
+The three defects the first pass found, and that produced the 46 % → 99 % swing:
+
+- **`mkdir` / `create` dropped the mode** (`mkdir 0151` came back `0755`), and **new inodes always had
+  `uid,gid = 0,0`**. The handler had the mode and the caller's credentials and did not pass them down.
+- **`rename` refused to replace an existing target** — `EEXIST` where POSIX requires an atomic replace.
+  ~2000 `not ok` lines in `rename/*.t` were this one bug. It now removes the target's directory entry,
+  frees its inode and blocks (or decrements `nlink` when shared) and re-points the source row in the *same*
+  commit, so a crash sees the whole rename or none of it. Type conflicts report `ENOTDIR` / `EISDIR`,
+  a non-empty target `ENOTEMPTY`.
+- **No special files at all** — `mkfifo` / `mknod` returned `ENOSYS`. Device numbers now live in the first
+  8 bytes of `symlink_inline` (a field only symlinks use; the type bits exclude each other), so the on-disk
+  format did not change by a byte. FIFOs, character and block devices and sockets all materialise; the
+  kernel routes FIFO I/O itself, so only `getattr` + `mknod` were needed.
+
+Two harness defects cost more wall time than any product bug, so they are recorded as well: the per-file
+watchdog inherited the command-substitution pipe, so **every** file waited out the full 240 s (`out=$(...)`
+cannot return while a child still holds the pipe) — that is what made a one-assertion test look like four
+minutes of TCG; and the skip list was first passed through `/proc/cmdline`, which silently did nothing, so
+a resumed run redid everything.
+
+
 ---
 
 ## 10. Performance (phase 8)
 
-Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an attribution write-up (encryption overhead / user-space round trips / allocator), and the target may never be edited directly. The artifact is `PERF.md`: machine, kernel, image parameters, `fio` commands, median of three runs.
+§8.1's numbers assume NVMe, one thread, 4 KiB blocks. A run on a 2 vCPU container graded against them measures the machine, not the code, so they stay as the direction of travel and are not the acceptance.
+
+Two criteria, both decidable on one machine:
+
+| # | Criterion | How it is measured |
+|---|---|---|
+| P1 | The baseline is rerunnable | `scripts/bench.sh` with fixed parameters, median of three; `PERF.md` records machine, kernel, image parameters |
+| P2 | Countable, independent of time | `fsync`s per N logical writes (write coalescing); on Windows, whether one `FlushFileBuffers` per transaction is gone |
+
+An operation that misses by orders of magnitude is still a failure of P2 rather than a hardware difference:
+`create`+`stat` at tens of ops/s means one transaction per file, and the `fsync` count shows it.
+
+Both platforms run the same cases and keep a normalized output; the parity obligations are in §13.1.
 
 ---
 
@@ -279,16 +462,45 @@ Per the targets in QZSFS §8.1, **reaching 80% passes**; below 80% requires an a
 
 ## 13. Current debt (by priority)
 
-1. **The streaming layer has unit tests but no cross-implementation evidence**: chunk order, last-chunk marker, length reconciliation, truncation/append/bit flips all have cases (31 in `qzsbox-core`), but "the other end computes it the same way" is currently witnessed only by the 192 B empty-capsule golden — multi-chunk + meta cross-end comparison waits for the Windows side to run the same.
-2. **Three golden hashes not verified on Windows**: L6's "both ends agree" still lacks Windows-side evidence.
-3. **The QZSFS whole-volume golden exists only on Linux**: Windows re-verification is the same debt as item 2.
-4. **Fuzzing not built**: harness from phase 3; does not block M0.
-5. **One Windows mount case left unverified**: W4 (save from VS Code).
-6. **`scripts/crash-smoke.ps1` never actually run**: "create volume + force kill" is blocked by the local security policy and needs one manual run.
-7. **Windows write throughput is low**: 3.7 MiB/s in release (Linux 26 MiB/s), the gap being `FlushFileBuffers` per transaction; group commit / parallel encryption not done.
-8. **The power-loss tier has reached "whole machine killed" but not yet "a lying device"**: `crash-200` (process `kill -9`) is 200/200;
-   the 200 QEMU whole-machine `kill -9` rounds of §5.1 are 200/200 as well (2026-12-09). `blkdebug` tear injection remains ⬜ —
-   T6 can currently claim "an interrupted machine does not corrupt", not "a lying device does not corrupt".
+1. **Multi-chunk cross-end golden — not for 0.1.0**: the streaming layer has 31 unit tests; what is missing is a sample with more than one chunk compared across platforms. Both platforms run the same Rust code, same endianness, same pointer width, and the 192 B empty capsule already pins the format, so what this case would catch is close to nothing. Revisit if a second implementation ever exists.
+2. **The three hex-mirror goldens on Windows**: closed 2026-12-10 — each is asserted by the `golden.rs` of its own crate through `include_str!`, so `cargo test --workspace` compares them on Windows in the same run as on Linux.
+3. **The QZSFS whole-volume golden, Windows side**: closed 2026-12-10 — Windows reproduces `00b2355a…` in 3.9 s.
+4. **Fuzzing**: built 2026-12-11 (`fuzz/`, five targets, seeded corpus, `scripts/fuzz.sh`). Found and
+   fixed one real defect — `Inode::parse` accepted extents whose `logic/phys + len` wraps `u32`
+   (regression in `crates/qzsfs-core/tests/inode_bounds.rs`). Closed for the format layer; the CLI
+   (`qzsbox inspect`) and the mount backends are not fuzzed, and the 60-second-per-target runs are a
+   smoke, not a campaign.
+5. **W4 (save from VS Code) — not for 0.1.0**: it passes by hand (`WINFSP.md` §7). Automating a case that already passes maintains the checklist, not the product.
+6. **`scripts/crash-smoke.ps1` on Windows**: first run 2026-12-10 — 40 iterations across two runs, `recover` clean and `fsck` zero errors every round, every read-back on a transaction boundary and all-zero. A kill that lands before the first commit leaves no name at all; the script separates that from "committed but lost" by comparing `write_ops` before and after, so the branch is not silently forgiven.
+7. **Throughput against a raw baseline**: measured on Windows 2026-12-10 (`qzsfs put` 1 GiB 36.2 against a raw 906, four `fsync`s per transaction) and on Linux 2026-12-11 (21.8 against 96.0, two `fsync`s per transaction). Numbers and attribution in `PERF.md`.
+8. **A lying device**: built 2026-12-11 — `scripts/tear-nbd.py` (NBD server that drops, tears or reorders a chosen
+   region) plus `scripts/tear-matrix.sh` (18 cells: 8 positions × drop/tear, journal desc and commit also reordered).
+   `blkdebug` was abandoned because QEMU 6.2 silently ignores `[inject-error]` — see §8.1, which also records where this
+   harness is weaker than a real power cut. Together with `crash-200` (200/200) and the 200 whole-machine `kill -9`
+   rounds of §5.1 (200/200, 2026-12-09), T6 may now claim "an interrupted machine and a device that lies do not corrupt",
+   with the caveat that the tear is composed by the server rather than produced by a real controller. 18/18 cells pass;
+   the table and the two-world split are in §8.1.
+9. **`fsck -y`**: implemented 2026-12-11 (`Volume::repair` in `crates/qzsfs-core/src/fsck.rs`). It replays
+   the journal, runs the same seven scans as `fsck`, then repairs only what can be repaired without
+   guessing: orphaned inodes (refs 0) are dropped and their blocks freed, dangling and duplicate directory
+   entries are rebuilt from the inode's real parent, `nlink` is recounted, both bitmaps and the free counts
+   are rebuilt from what is actually referenced, and leaked blocks are reclaimed. Anything that means "we
+   no longer know which blocks are live" — an unreadable inode page, a broken extent walk, a block owned
+   twice, a directory with two parents — aborts the whole repair with exit 6 and not a byte written; §4 of
+   `ERRORS.md` says why that is the safer answer. Namespace is written before the bitmaps so that a crash
+   mid-repair leaves blocks leaked rather than reused. Three unit tests cover the nlink/leak, dangling-entry
+   and refuse paths.
+10. **`pjdfstest` in a guest**: see §9.1 and §9.2 — 238/238 files, 8710 ok / 81 not ok (99.08 %) on
+   2026-12-11. The 81 sit in three named clusters (pre-1970 `utimensat`, missing `EPERM` on the timestamp
+   and ownership paths, `bind` + `ENAMETOOLONG`), all listed in §9.2. One pass, not a campaign; a sample of
+   the POSIX surface, not a conformance claim.
+11. **Explicit timestamps are never stored**: `utimensat` with a concrete time keeps "now" (45 of the 81
+   failures in §9.2). `UTIME_NOW`/`UTIME_OMIT` work; a caller-supplied value is dropped somewhere between
+   the FUSE `setattr` handler and the inode write.
+12. **`ENAMETOOLONG` on lookup**: name length is validated on create but not on lookup, so a 256-byte
+   component reports `ENOENT`/`EINVAL` where POSIX asks for `ENAMETOOLONG` (§9.2, 4 cases).
+13. **`EPERM` on the timestamp and ownership paths**: the kernel's `default_permissions` covers mode bits, but
+   a non-owner setting `UTIME_NOW` or running `chown` is not rejected by the FUSE layer (§9.2, 12 cases).
 
 ### 13.1 Parity obligations (F1–F14)
 

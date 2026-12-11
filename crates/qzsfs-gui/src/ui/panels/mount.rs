@@ -126,13 +126,20 @@ impl Gui {
         let mnt_ok = !self.mountpoint.trim().is_empty();
         let busy = self.job.is_some();
         ui.horizontal(|ui| {
-            let can = mnt_ok && !busy && other.is_none() && self.tools.complete();
+            let can = mnt_ok && !busy && other.is_none() && self.tools.complete() && !self.elevated;
             let btn = ui.add_enabled(can, egui::Button::new(tr(lang, "挂载")));
-            let btn = match &other {
-                Some(_) => btn.on_disabled_hover_text(tr(lang, "先卸载那个会话")),
-                None => btn.on_hover_text(tr(lang, "弹小窗输口令")),
+            let btn = if self.elevated {
+                btn.on_disabled_hover_text(tr(
+                    lang,
+                    "挂载需要普通用户身份：root 挂载会让挂载点与文件属主变成 root，且本进程的防 dump 失效",
+                ))
+            } else {
+                match &other {
+                    Some(_) => btn.on_disabled_hover_text(tr(lang, "先卸载那个会话")),
+                    None => btn.on_hover_text(tr(lang, "弹小窗输口令")),
+                }
             };
-            if btn.clicked() && mnt_ok {
+            if btn.clicked() && mnt_ok && !self.elevated {
                 match MountJob::start(
                     image.clone(),
                     PathBuf::from(self.mountpoint.trim()),

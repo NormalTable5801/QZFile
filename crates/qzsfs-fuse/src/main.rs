@@ -247,6 +247,10 @@ struct Opts {
     session_id: Option<String>,
     control_only: bool,
     events_stdout: bool,
+    /// `--allow-other`：允许非挂载者访问。默认不开（FUSE 默认只给挂载者）。
+    allow_other: bool,
+    /// `--default-permissions`：权限判定交给内核（按 inode 的 mode/uid/gid）。
+    default_permissions: bool,
     pass: Option<zeroize::Zeroizing<Vec<u8>>>,
 }
 
@@ -262,6 +266,8 @@ impl Opts {
             session_id: None,
             control_only: false,
             events_stdout: false,
+            allow_other: false,
+            default_permissions: false,
             pass: std::env::var_os("QZSFS_PASSPHRASE")
                 .map(|v| zeroize::Zeroizing::new(v.to_string_lossy().into_owned().into_bytes())),
         }
@@ -352,6 +358,14 @@ fn parse_args(args: &[String]) -> Result<Opts, ExitCode> {
             }
             "--events=jsonl" => {
                 o.events_stdout = true;
+                i + 1
+            }
+            "--allow-other" => {
+                o.allow_other = true;
+                i + 1
+            }
+            "--default-permissions" => {
+                o.default_permissions = true;
                 i + 1
             }
             "--passphrase-file" => o.take_pass_file(args, i)?,
@@ -458,7 +472,7 @@ fn run_control_only(session: Option<&Session>, mountpoint: &Path) -> ExitCode {
 }
 
 #[cfg(unix)]
-fn mount_options(rw: bool) -> Vec<MountOption> {
+fn mount_options(rw: bool, opts: &Opts) -> Vec<MountOption> {
     let mut options = vec![
         MountOption::FSName("qzsfs".to_string()),
         MountOption::Subtype("qzsfs".to_string()),
@@ -466,6 +480,13 @@ fn mount_options(rw: bool) -> Vec<MountOption> {
         MountOption::NoSuid,
         MountOption::NoExec,
     ];
+    // 两条都是显式选择：默认只给挂载者访问、权限判定由 qzsfs 自己决定。
+    if opts.allow_other {
+        options.push(MountOption::AllowOther);
+    }
+    if opts.default_permissions {
+        options.push(MountOption::DefaultPermissions);
+    }
     options.push(if rw { MountOption::RW } else { MountOption::RO });
     options
 }
@@ -570,7 +591,7 @@ fn run() -> ExitCode {
     install_teardown_watcher(session.as_ref(), mountpoint);
     install_mounted_reporter(session.as_ref(), mountpoint);
 
-    match fuser::mount2(tree, mountpoint, &mount_options(opts.rw)) {
+    match fuser::mount2(tree, mountpoint, &mount_options(opts.rw, &opts)) {
         Ok(()) => {
             if let Some(s) = session.as_ref() {
                 s.shared.set_mounted(false);

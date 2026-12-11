@@ -35,7 +35,7 @@ pub(crate) fn run(initial: Option<String>) -> eframe::Result {
         title,
         options,
         Box::new(move |cc| {
-            install_cjk_font(&cc.egui_ctx);
+            init_ctx(&cc.egui_ctx);
             let mut gui = Gui::new();
             if let Some(path) = initial.as_ref() {
                 match gui.app.add_volume(PathBuf::from(path)) {
@@ -46,6 +46,14 @@ pub(crate) fn run(initial: Option<String>) -> eframe::Result {
             Ok(Box::new(gui))
         }),
     )
+}
+
+/// 窗口与无头测试共用的上下文准备。测试也走这条，界面差异就不会来自"测试没装字体"。
+pub(crate) fn init_ctx(ctx: &egui::Context) {
+    // 缺字形画空框。默认策略是 panic：系统字体少一个 "✓" 就让整个界面挂掉，
+    // 对一个本地文件管理器来说这是纯粹的可用性事故。
+    ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    install_cjk_font(ctx);
 }
 
 /// 不内嵌字体（省 ~20 MB）：运行时从系统取一份 CJK，缺了就退回 ASCII 并提示。
@@ -82,6 +90,13 @@ fn install_cjk_font(ctx: &egui::Context) {
 
 impl eframe::App for Gui {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(root);
+    }
+}
+
+impl Gui {
+    /// 画一帧。窗口入口与无头测试走同一条路，界面差异只可能来自状态，不会来自"测试画法"。
+    pub(crate) fn draw(&mut self, root: &mut egui::Ui) {
         self.tick(root.ctx());
         self.top_bar(root);
         self.notice_tick();
@@ -179,6 +194,16 @@ impl Gui {
                         self.settings_open = true;
                     }
                     ui.separator();
+                    if self.elevated {
+                        ui.label(
+                            RichText::new(tr(lang, "已提权运行（root）：挂载已禁用"))
+                                .color(Color32::from_rgb(0xc0, 0x39, 0x2b)),
+                        )
+                        .on_hover_text(tr(
+                            lang,
+                            "挂载需要普通用户身份：root 挂载会让挂载点与文件属主变成 root，且本进程的防 dump 失效",
+                        ));
+                    }
                     if !self.tools.complete() {
                         ui.label(
                             RichText::new(format!(

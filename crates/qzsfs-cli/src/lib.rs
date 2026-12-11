@@ -29,6 +29,14 @@ mod usage;
 /// 跑一条命令。参数里**不含**程序名（`env::args().skip(1)` 之后的那一段）。
 ///
 /// 返回 `Err(code)` 表示已经打印过原因，调用方只需要把它变成退出码。
+/// 命令表。`run` 的 `match` 与这张表必须一致（`tests/parity.rs` 在 GUI 侧按它求子集，
+/// `--help` 快照也按它列出），改 `match` 时同改这里。
+pub const SUBCOMMANDS: &[&str] = &[
+    "create", "passwd", "destroy", "doctor", "bench", "mount", "unmount", "status", "cancel",
+    "info", "ls", "cat", "recover", "fsck", "rekey", "lease", "stat", "mkdir", "rm", "unlink",
+    "rmdir", "mv", "truncate", "put",
+];
+
 pub fn run(args: &[String]) -> Result<(), u8> {
     let Some(cmd) = args.first() else {
         usage::print();

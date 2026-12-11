@@ -1,4 +1,4 @@
-# QZFile Windows 侧安全检查（F6）
+﻿# QZFile Windows 侧安全检查（F6）
 #
 # 对应 scripts/security-check.sh 的 Windows 半边。Linux 那 7 节里，
 # 只有 4 节在 Windows 上有意义；其余（0700/0600、sudo -u nobody、prctl）

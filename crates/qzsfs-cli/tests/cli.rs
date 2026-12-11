@@ -543,8 +543,10 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
 
     let mut expected = vec![
         "allocated_bytes",
+        "block_bitmap_start",
         "block_size",
         "body_total_blocks",
+        "data_start",
         "epoch",
         "feature_flags",
         "format_ver",
@@ -555,8 +557,11 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
         "image_uuid",
         "inodes",
         "journal",
+        "inode_bitmap_start",
+        "inode_table_start",
         "journal_blocks",
         "journal_frames",
+        "journal_start",
         "label",
         "nominal_bytes",
         "seq",

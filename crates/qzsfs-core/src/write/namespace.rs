@@ -7,7 +7,33 @@ use super::*;
 
 impl Volume {
     /// 建目录。父目录 `nlink += 1`（子目录计数），新目录 `nlink = 2`（`.` 与父项）。
+    ///
+    /// 不给 mode 时按 0755 建（CLI / 测试用）；FUSE 的 `mkdir` 会把内核传来的
+    /// mode 透过来——内核已经按 umask 掩过一次，这里不再掩。
     pub fn mkdir(&mut self, parent: u64, name: &str) -> Result<u64, MountError> {
+        self.mkdir_mode(parent, name, MODE_DIR & 0o7777)
+    }
+
+    /// 带权限位建目录：只取低 12 位，类型位是目录。
+    pub fn mkdir_mode(
+        &mut self,
+        parent: u64,
+        name: &str,
+        mode: u16,
+    ) -> Result<u64, MountError> {
+        self.mkdir_mode_owned(parent, name, mode, 0, 0)
+    }
+
+    /// 带权限位与属主建目录。FUSE 会把请求进程的 uid/gid 传进来：POSIX 要求新目录
+    /// 的 uid 是调用者的 euid、gid 是父目录的 gid（父目录有 setgid 位时）或调用者的 egid。
+    pub fn mkdir_mode_owned(
+        &mut self,
+        parent: u64,
+        name: &str,
+        mode: u16,
+        uid: u32,
+        gid: u32,
+    ) -> Result<u64, MountError> {
         self.require_rw()?;
         let bytes = name.as_bytes();
         if bytes.is_empty() || bytes.len() > 255 {
@@ -37,11 +63,13 @@ impl Volume {
         pending.push(self.pending_data(block, &blocks[0])?);
 
         let now = self.now_ft();
+        // 父目录带 setgid 时，子目录继承父目录的组（POSIX 语义）。
+        let gid = if pnode.mode & 0o2000 != 0 { pnode.gid } else { gid };
         let child = Inode {
-            mode: 0o040_755,
+            mode: 0o040_000 | (mode & 0o7777),
             nlink: 2,
-            uid: 0,
-            gid: 0,
+            uid,
+            gid,
             size: BLOCK_SIZE,
             blocks: 1,
             atime: now,
@@ -69,6 +97,76 @@ impl Volume {
 
         self.body.free_inodes -= 1;
         self.body.free_blocks -= 1;
+        self.commit(pending)?;
+        Ok(ino)
+    }
+
+    /// 建特殊文件（FIFO / 字符设备 / 块设备 / socket）。
+    ///
+    /// 0.1.0 起支持特殊文件，但没有第二个存储位置放设备号：`chr`/`blk` 的 `rdev`
+    /// 以小端 u64 落在 `symlink_inline` 的前 8 字节——这个字段只有符号链接在用，
+    /// 类型位不会同时是 `S_IFLNK`，所以不冲突。格式上不改一个字节。
+    pub fn mknod_owned(
+        &mut self,
+        parent: u64,
+        name: &str,
+        mode: u16,
+        uid: u32,
+        gid: u32,
+        rdev: u64,
+    ) -> Result<u64, MountError> {
+        self.require_rw()?;
+        let bytes = name.as_bytes();
+        if bytes.is_empty() || bytes.len() > 255 {
+            return Err(MountError::Format("invalid name length"));
+        }
+        let kind = mode & 0o170_000;
+        if kind != 0o010_000 && kind != 0o020_000 && kind != 0o060_000 && kind != 0o140_000 {
+            return Err(MountError::Format("not a special file type"));
+        }
+        let pnode = self.read_inode(parent)?;
+        if !pnode.is_dir() {
+            return Err(MountError::NotDir);
+        }
+        if self.lookup(parent, bytes)?.is_some() {
+            return Err(MountError::Exists);
+        }
+        let generation = self.dir_gen(parent, &pnode)?;
+        let mut pending = Vec::new();
+        let mut pages = std::collections::BTreeMap::new();
+
+        let ino = self.alloc_inode(&mut pending)?;
+        let now = self.now_ft();
+        let gid = if pnode.mode & 0o2000 != 0 { pnode.gid } else { gid };
+        let mut inline = [0u8; 60];
+        if kind == 0o020_000 || kind == 0o060_000 {
+            inline[..8].copy_from_slice(&rdev.to_le_bytes());
+        }
+        let child = Inode {
+            mode: kind | (mode & 0o7777),
+            nlink: 1,
+            uid,
+            gid,
+            size: 0,
+            blocks: 0,
+            atime: now,
+            mtime: now,
+            ctime: now,
+            crtime: now,
+            flags: 0,
+            generation: 1,
+            inline_extents: Vec::new(),
+            extent_root: 0,
+            symlink_inline: inline,
+        };
+        self.stage_inode(&mut pages, ino, &child)?;
+
+        let mut prows = self.rows_of(parent, generation)?;
+        prows.push(self.dir_row(parent, generation, bytes, ino)?);
+        self.apply_dir(parent, &pnode, generation, prows, &mut pending, &mut pages)?;
+        self.flush_inode_pages(pages, &mut pending)?;
+
+        self.body.free_inodes -= 1;
         self.commit(pending)?;
         Ok(ino)
     }
@@ -178,8 +276,12 @@ impl Volume {
         Err(MountError::Format("the `..` chain forms a cycle"))
     }
 
-    /// 改名 / 移动（同卷；文件与目录）。目标已存在 → 退出码 7。
-    /// 目录只能在同一卷内移动，且不能移进自己的子树。
+    /// 改名 / 移动（同卷；文件与目录）。
+    ///
+    /// POSIX 语义：目标已存在时被**覆盖**，且覆盖与改名在同一次 commit 里完成——
+    /// 崩溃只可能看到"整体生效"或"整体没发生"，不会看到"目标没了、源还在"。
+    /// 类型冲突按 rename(2) 报错：源是目录、目标是文件 → `ENOTDIR`；反之 → `EISDIR`；
+    /// 目标是非空目录 → `ENOTEMPTY`。
     pub fn rename(
         &mut self,
         parent: u64,
@@ -189,6 +291,9 @@ impl Volume {
     ) -> Result<(), MountError> {
         self.require_rw()?;
         let pnode = self.read_inode(parent)?;
+        if !pnode.is_dir() {
+            return Err(MountError::NotDir);
+        }
         let ino = self
             .lookup(parent, name.as_bytes())?
             .ok_or(MountError::NotFound)?;
@@ -201,34 +306,92 @@ impl Volume {
         }
         let qnode = self.read_inode(new_parent)?;
         if !qnode.is_dir() {
-            return Err(MountError::Format("target parent path is not a directory"));
+            return Err(MountError::NotDir);
         }
-        if self.lookup(new_parent, new_name.as_bytes())?.is_some() {
-            return Err(MountError::Exists);
+        if node.is_dir() && self.is_under(ino, new_parent)? {
+            return Err(MountError::Format(
+                "cannot move a directory into its own subtree",
+            ));
         }
+
+        // 目标已存在：先判定类型冲突与目录是否为空，再在同一事务里摘掉它。
+        let target = self.lookup(new_parent, new_name.as_bytes())?;
+        if let Some(tino) = target {
+            if tino == ino {
+                return Ok(());
+            }
+            let tnode = self.read_inode(tino)?;
+            if node.is_dir() && !tnode.is_dir() {
+                return Err(MountError::NotDir);
+            }
+            if !node.is_dir() && tnode.is_dir() {
+                return Err(MountError::IsDir);
+            }
+            if tnode.is_dir() {
+                let entries = self.read_dir(tino)?;
+                if entries.iter().any(|e| e.name != b"." && e.name != b"..") {
+                    return Err(MountError::NotEmpty);
+                }
+            }
+        }
+
         let mut pending = Vec::new();
         let mut pages = std::collections::BTreeMap::new();
         let gen_a = self.dir_gen(parent, &pnode)?;
+        let gen_b = if new_parent == parent {
+            gen_a
+        } else {
+            self.dir_gen(new_parent, &qnode)?
+        };
+
+        // 摘掉被覆盖的目标（与 unlink / rmdir 同一条路径，只是不单独 commit）。
+        let mut drop_dir = false;
+        if let Some(tino) = target {
+            let tnode = self.read_inode(tino)?;
+            if tnode.is_dir() {
+                drop_dir = true;
+                let owned = self.owned_blocks(&tnode)?;
+                self.free_blocks(&owned, &mut pending)?;
+                self.free_inode(tino, &mut pending, &mut pages)?;
+                self.body.free_blocks += owned.len() as u64;
+                self.body.free_inodes += 1;
+            } else if tnode.nlink > 1 {
+                let mut nm = tnode.clone();
+                nm.nlink -= 1;
+                nm.ctime = self.now_ft();
+                self.stage_inode(&mut pages, tino, &nm)?;
+            } else {
+                let owned = self.owned_blocks(&tnode)?;
+                self.free_blocks(&owned, &mut pending)?;
+                self.free_inode(tino, &mut pending, &mut pages)?;
+                self.body.free_blocks += owned.len() as u64;
+                self.body.free_inodes += 1;
+            }
+        }
 
         if node.is_dir() {
             if parent == new_parent {
-                let mut rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
-                rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);
-                self.apply_dir(parent, &pnode, gen_a, rows, &mut pending, &mut pages)?;
-            } else {
-                if self.is_under(ino, new_parent)? {
-                    return Err(MountError::Format(
-                        "cannot move a directory into its own subtree",
-                    ));
+                // 同目录内改名：源行与目标行都要从这一版目录里消失，再插回新名字。
+                let mut pnm = pnode.clone();
+                if drop_dir {
+                    pnm.nlink = pnm.nlink.saturating_sub(1);
                 }
-                let gen_b = self.dir_gen(new_parent, &qnode)?;
+                let mut rows =
+                    self.rows_of_excluding(parent, gen_a, &[name.as_bytes(), new_name.as_bytes()])?;
+                rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);
+                self.apply_dir(parent, &pnm, gen_a, rows, &mut pending, &mut pages)?;
+            } else {
+                // 跨目录搬目录：源父少一个子目录，新父多一个；若覆盖了一个目录则再减回来。
                 let mut pnm = pnode.clone();
                 pnm.nlink = pnm.nlink.saturating_sub(1);
-                let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
-                self.apply_dir(parent, &pnm, gen_a, a_rows, &mut pending, &mut pages)?;
                 let mut qnm = qnode.clone();
                 qnm.nlink += 1;
-                let mut b_rows = self.rows_of(new_parent, gen_b)?;
+                if drop_dir {
+                    qnm.nlink = qnm.nlink.saturating_sub(1);
+                }
+                let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
+                self.apply_dir(parent, &pnm, gen_a, a_rows, &mut pending, &mut pages)?;
+                let mut b_rows = self.rows_of_excluding(new_parent, gen_b, &[new_name.as_bytes()])?;
                 b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
                 self.apply_dir(new_parent, &qnm, gen_b, b_rows, &mut pending, &mut pages)?;
                 let gen_dir = self.dir_gen(ino, &node)?;
@@ -241,15 +404,14 @@ impl Volume {
         }
 
         if parent == new_parent {
-            let mut rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
+            let mut rows =
+                self.rows_of_excluding(parent, gen_a, &[name.as_bytes(), new_name.as_bytes()])?;
             rows.push(self.dir_row(parent, gen_a, new_name.as_bytes(), ino)?);
-            let pnm = pnode.clone();
-            self.apply_dir(parent, &pnm, gen_a, rows, &mut pending, &mut pages)?;
+            self.apply_dir(parent, &pnode, gen_a, rows, &mut pending, &mut pages)?;
         } else {
-            let gen_b = self.dir_gen(new_parent, &qnode)?;
             let a_rows = self.rows_of_excluding(parent, gen_a, &[name.as_bytes()])?;
             self.apply_dir(parent, &pnode, gen_a, a_rows, &mut pending, &mut pages)?;
-            let mut b_rows = self.rows_of(new_parent, gen_b)?;
+            let mut b_rows = self.rows_of_excluding(new_parent, gen_b, &[new_name.as_bytes()])?;
             b_rows.push(self.dir_row(new_parent, gen_b, new_name.as_bytes(), ino)?);
             self.apply_dir(new_parent, &qnode, gen_b, b_rows, &mut pending, &mut pages)?;
         }

@@ -416,6 +416,7 @@ pub(crate) fn mount(
     pass_fd: Option<i32>,
     control: Option<&str>,
     session_id: Option<&str>,
+    extra: &[&'static str],
 ) -> Result<(), u8> {
     let prepared = prepare_mountpoint(image, mountpoint)?;
     let name = if cfg!(windows) {
@@ -445,6 +446,9 @@ pub(crate) fn mount(
     }
     if let Some(n) = pass_fd {
         cmd.arg(format!("--passphrase-fd={n}"));
+    }
+    for opt in extra {
+        cmd.arg(opt);
     }
 
     println!(
