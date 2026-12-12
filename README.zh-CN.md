@@ -1,5 +1,7 @@
 # QZFile
 
+![QZFile](src/qzfile-banner.png)
+
 [![ci](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml)
 [![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![rust 1.98](https://img.shields.io/badge/rust-1.98-orange.svg?logo=rust)](rust-toolchain.toml)
@@ -120,8 +122,6 @@ cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
 - 换行与编码转换由 `.gitattributes` 全局禁止（`* -text`），别改 `core.autocrlf`
 
 打包：`scripts/package-zip.ps1`（Windows）、`scripts/package-deb.sh`、`scripts/package-appimage.sh`、`packaging/PKGBUILD`（Arch）。这几个脚本把本地构建打成 zip / deb / AppImage / Arch 包；转给别人时须按[许可](#许可)同时提供对应源码。
-
-项目暂时不发布二进制，（workspace 全部 `publish = false`）：从源码构建，或用上面这几个脚本打成 deb / PKGBUILD / zip 再装。
 
 ## 快速开始
 

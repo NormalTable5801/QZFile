@@ -1,5 +1,7 @@
 # QZFile
 
+![QZFile](src/qzfile-banner.png)
+
 [![ci](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NormalTable5801/QZFile/actions/workflows/ci.yml)
 [![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![rust 1.98](https://img.shields.io/badge/rust-1.98-orange.svg?logo=rust)](rust-toolchain.toml)
@@ -117,8 +119,6 @@ Two ordering pitfalls:
 - Line-ending and encoding conversion are globally disabled by `.gitattributes` (`* -text`); do not change `core.autocrlf`
 
 Packaging: `scripts/package-zip.ps1` (Windows), `scripts/package-deb.sh`, `scripts/package-appimage.sh`, `packaging/PKGBUILD` (Arch). Each turns a local build into a zip / deb / AppImage / Arch package; anything passed on to someone else must carry the corresponding source alongside (see [licensing](#licensing)).
-
-The project does not publish binaries for now (every workspace crate is `publish = false`): build from source, or use the scripts above to produce a deb / PKGBUILD / zip yourself.
 
 ## Quick start
 
