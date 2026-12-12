@@ -26,10 +26,16 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 arch=$(uname -m)
 
 echo "== 编译（release）"
-cargo build --release --manifest-path "$root/Cargo.toml" \
+cargo build --release --locked --manifest-path "$root/Cargo.toml" \
     -p qzsfs-cli -p qzsbox-cli -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
-cargo build --release --manifest-path "$root/Cargo.toml" -p qzsfs-gui --features gui
+cargo build --release --locked --manifest-path "$root/Cargo.toml" -p qzsfs-gui --features gui
 bindir="$root/target/release"
+
+# GUI 是桩（没带 --features gui）就不该发：约 129 KB，按体积判。
+[ "$(wc -c < "$bindir/qzsfs-gui")" -ge 1048576 ] || {
+    echo "$bindir/qzsfs-gui 是占位桩（忘了 --features gui）" >&2
+    exit 1
+}
 
 appdir="$root/target/QZFile.AppDir"
 rm -rf "$appdir"
@@ -42,24 +48,11 @@ for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-unlock:qzsfs-unlock \
     install -m 0755 "$bindir/$bin" "$appdir/usr/bin/$bin"
 done
 
-cat > "$appdir/usr/share/applications/qzfile.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=QZFile 管理台
-Comment=QZSFS 加密卷与 QZSBOX 公钥信封
-Exec=qzsfs-gui
-Terminal=false
-Categories=Utility;Security;
-EOF
-
-# 简单的占位图标：不引设计资源，先用一个能看懂的锁形
-cat > "$appdir/usr/share/icons/hicolor/scalable/apps/qzfile.svg" <<'EOF'
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="10" y="28" width="44" height="30" rx="6" fill="#3d9a5f"/>
-  <path d="M22 28v-8a10 10 0 0 1 20 0v8" fill="none" stroke="#3d9a5f" stroke-width="6"/>
-  <circle cx="32" cy="42" r="4" fill="#fff"/>
-</svg>
-EOF
+# desktop 与图标只有一份：packaging/ 里那两个文件，deb 脚本用的是同一对。
+install -m 0644 "$root/packaging/qzfile.desktop" \
+    "$appdir/usr/share/applications/qzfile.desktop"
+install -m 0644 "$root/packaging/qzfile.svg" \
+    "$appdir/usr/share/icons/hicolor/scalable/apps/qzfile.svg"
 
 ln -sf usr/share/applications/qzfile.desktop "$appdir/qzfile.desktop"
 ln -sf usr/share/icons/hicolor/scalable/apps/qzfile.svg "$appdir/qzfile.svg"

@@ -43,10 +43,13 @@ done
 [ -f "$pkgdir/usr/share/doc/qzfile/README.md" ] && printf '✓ README.md\n' || bad "README.md 没装上"
 
 echo "== 3 GUI 不是桩"
-if strings -a "$pkgdir/usr/bin/qzsfs-gui" | grep -q '这个二进制没有编译 GUI'; then
-    bad "装进去的 qzsfs-gui 是桩（build() 少了 --features gui）"
+# 按体积判：桩约 129 KB，真界面 7 MB 以上。别按提示语判——那是用户可见字符串，
+# 改成英文之后按中文 grep 只会一直"通过"。
+gui_bytes=$(wc -c < "$pkgdir/usr/bin/qzsfs-gui")
+if [ "$gui_bytes" -lt 1048576 ]; then
+    bad "装进去的 qzsfs-gui 只有 $gui_bytes 字节，是桩（build() 少了 --features gui）"
 else
-    printf '✓ qzsfs-gui 带 GUI\n'
+    printf '✓ qzsfs-gui 带 GUI（%s 字节）\n' "$gui_bytes"
 fi
 
 echo "== 4 动态依赖只到 glibc 那一层"

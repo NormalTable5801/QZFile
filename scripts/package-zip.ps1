@@ -5,6 +5,8 @@
 # 且 `winfsp` / `winfsp-sys` 两个 Rust 绑定是 GPL-3.0 静态链进产物——
 # 仓库已按 GPL-3.0-or-later 发布：带出去的每个包都必须同时附 LICENSE 与 THIRD-PARTY-NOTICES.md（README §许可）。
 #
+# VC++ 运行时按导入表拷进包内：exe 用动态 CRT，干净机器上没有 Redistributable 会缺 DLL。
+#
 # 用法：
 #   pwsh scripts/package-zip.ps1
 #   pwsh scripts/package-zip.ps1 -Out D:\dist
@@ -28,11 +30,13 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if (-not $Out) { $Out = Join-Path $root 'dist' }
 Set-Location $root
 
-$version = (Get-Content -LiteralPath 'Cargo.toml' -Raw -Encoding utf8 |
-    Select-String -Pattern '^version\s*=\s*"([^"]+)"' -AllMatches |
-    ForEach-Object { $_.Matches[0].Groups[1].Value } |
-    Select-Object -First 1)
-if (-not $version) { $version = '0.1.0' }
+# 按行读，不能 -Raw：整份 Cargo.toml 会变成一个字符串，`^version` 只在开头才匹配，
+# 匹配不到就悄悄退回写死的默认版本，包名会和 tag 对不上。读不到就报错，别猜。
+$versionMatch = Get-Content -LiteralPath 'Cargo.toml' -Encoding utf8 |
+    Select-String -Pattern '^version\s*=\s*"([^"]+)"' |
+    Select-Object -First 1
+if (-not $versionMatch) { throw '读不到 workspace 版本：Cargo.toml 里没有顶格的 version = "..."' }
+$version = $versionMatch.Matches[0].Groups[1].Value
 
 $triple = (rustc -vV | Select-String '^host:').Line.Split(':')[1].Trim()
 $name = "QZFile-$version-$triple"
@@ -65,6 +69,28 @@ if ($gui.Length -lt 1MB) {
     exit 1
 }
 
+# ── VC++ 运行时：按导入表实际引用的清单拷 ──
+# 系统自带的（kernel32 / user32 / opengl32 / ucrt api-set）不在此列。
+$vcRuntime = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')
+$needed = @()
+foreach ($b in $bins) {
+    $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $stage $b)))
+    foreach ($dll in $vcRuntime) {
+        if ($text.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $needed -notcontains $dll) {
+            $needed += $dll
+        }
+    }
+}
+foreach ($dll in $needed) {
+    $src = Join-Path $env:SystemRoot "System32\$dll"
+    if (-not (Test-Path -LiteralPath $src)) {
+        Write-Host "缺 $dll（$src）：装 Visual C++ 2015-2022 Redistributable (x64) 再打包" -ForegroundColor Red
+        exit 1
+    }
+    Copy-Item -LiteralPath $src -Destination $stage
+}
+Write-Host "== VC++ 运行时（包内）：$($needed -join ', ')"
+
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'README.zh-CN.md') -Destination $stage
 if (Test-Path -LiteralPath (Join-Path $root 'docs')) {
@@ -84,18 +110,26 @@ if (Test-Path -LiteralPath (Join-Path $root 'LICENSES')) {
 @"
 QZFile $version ($triple)
 
-前置依赖（必须）：
-  WinFsp 2.x  https://winfsp.dev/
-  没装的话 qzsfs-winfsp 会在第一次调用 DLL 时直接退出（0xC06D007E），
-  看不到别的提示。
+前置（自行安装，本包不含）：
+  WinFsp 2.x —— MSI 在 https://github.com/winfsp/winfsp 的 Releases 里。
+  装在非默认目录也能找到；找不到时 qzsfs mount 会说明原因再退出，也可以
+  设 WINFSP_ROOT，或把它的 bin 目录加进 PATH。
+
+包内已带：
+  VC++ 运行时 $($needed -join ' / ')，与 exe 同目录，不要单独挪走。
 
 先跑：
   .\qzsfs.exe --help
   .\qzsfs-gui.exe
 
-本包不随附 WinFsp（前置依赖，自行安装），也不随附其 MSI。
-本包按 GPL-3.0 分发，附带的 THIRD-PARTY-NOTICES.md 与 LICENSES/ 必须随包保留。
+校验和见 SHA256SUMS.txt。
+按 GPL-3.0 分发，随包的 THIRD-PARTY-NOTICES.md 与 LICENSES/ 必须保留。
 "@ | Set-Content -LiteralPath (Join-Path $stage 'START-HERE.txt') -Encoding utf8
+
+# 校验和只覆盖 exe：文档改一个字就变，没有比对价值。
+Get-ChildItem -LiteralPath $stage -Filter '*.exe' | Sort-Object Name | ForEach-Object {
+    '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+} | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding ascii
 
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal

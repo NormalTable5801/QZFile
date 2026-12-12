@@ -107,11 +107,14 @@ for bin in qzsfs-gui qzsfs qzsbox; do
 done
 
 echo "== 5 GUI 二进制是"真 GUI"（带 --features gui）"
-if [ -f target/debug/qzsfs-gui ]; then
-    if strings -a target/debug/qzsfs-gui | grep -q '这个二进制没有编译 GUI'; then
-        bad "target/debug/qzsfs-gui 是桩：要 cargo build -p qzsfs-gui --features gui"
+if [ -f "target/$PROFILE/qzsfs-gui" ]; then
+    # 按体积判：桩约 129 KB，真界面 7 MB 以上。提示语已经英文化，
+    # 按中文 grep 会永远"通过"，那是假绿。
+    gui_bytes=$(wc -c < "target/$PROFILE/qzsfs-gui")
+    if [ "$gui_bytes" -lt 1048576 ]; then
+        bad "target/$PROFILE/qzsfs-gui 只有 $gui_bytes 字节，是桩：要 cargo build -p qzsfs-gui --features gui"
     else
-        ok "target/debug/qzsfs-gui 是带 GUI 的构建"
+        ok "target/$PROFILE/qzsfs-gui 是带 GUI 的构建（$gui_bytes 字节）"
     fi
 fi
 

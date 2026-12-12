@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=QZFile
+Comment=QZSFS encrypted volumes and QZSBOX public-key envelopes
+Exec=qzsfs-gui
+Icon=qzfile
+Terminal=false
+Categories=Utility;Security;
+Keywords=encryption;filesystem;vault;
