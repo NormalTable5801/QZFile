@@ -28,6 +28,10 @@ zeroize.workspace = true
 rand_chacha.workspace = true
 getrandom.workspace = true
 
+[build-dependencies]
+# build.rs 给 exe 写 VERSIONINFO（msvc 目标默认不带资源）。
+winresource = "0.1"
+
 [dev-dependencies]
 # 夹具落 target/scratch，不进 %TEMP%。
 qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }

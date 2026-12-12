@@ -38,3 +38,7 @@ eframe = { version = "0.38", default-features = false, features = [
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = "0.6"
+
+[build-dependencies]
+# build.rs 给 exe 写 VERSIONINFO（msvc 目标默认不带资源）。
+winresource = "0.1"

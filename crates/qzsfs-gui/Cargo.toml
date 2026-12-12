@@ -73,6 +73,9 @@ egui_kittest = "0.38"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+# 挂载前问一句 WinFsp 装没装（`qzsfs_device::winfsp`）。只读到"文件在不在"，
+# 不把 DLL 载进 GUI 进程；不链 core / crypto / mkfs，与 H4 的隔离口径一致。
+qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
 windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Globalization",
@@ -81,3 +84,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_Security",
   "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+# build.rs 给 exe 写 VERSIONINFO（msvc 目标默认不带资源）。
+winresource = "0.1"

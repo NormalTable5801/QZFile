@@ -56,7 +56,7 @@ rustup toolchain install nightly --component llvm-tools   # fuzzing only, not in
 
 | Purpose | Windows | Ubuntu 22.04+ | Arch |
 |---|---|---|---|
-| Mount backend | **WinFsp 2.1 MSI** (admin, once) | `fuse3 libfuse3-dev` | `fuse3` |
+| Mount backend | **WinFsp 2.1 MSI** (admin, once; `github.com/winfsp/winfsp` → Releases) | `fuse3 libfuse3-dev` | `fuse3` |
 | Headers/discovery | — | `pkg-config build-essential` | `base-devel pkgconf` |
 | C toolchain | VS 2022 Build Tools | `gcc` | `base-devel` |
 | deb baseline packaging | — | **container: `ubuntu:22.04`** (glibc 2.35) | `podman` / `docker` |
@@ -108,10 +108,11 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 | `libc` | errno constants in `qzsfs-fuse` (`ENOENT`/`EROFS`/`EIO`); `prctl` in `qzsfs-device::harden` | MIT OR Apache-2.0 | Added in phase 5; harden does one `PR_SET_DUMPABLE` with a SAFETY comment |
 | `interprocess` | `LocalSocketStream` / `Listener` for Windows named pipes (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; the Unix side still uses `std::os::unix::net` untouched. Local IPC only, no networking |
 | `widestring` | Converts `PIPE_SDDL` into a `U16CString` for `SecurityDescriptor` (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; a direct dependency added in F4, already in `interprocess`'s tree, so the lockfile adds no downloads |
-| `windows-sys` | Process object DACL: `ConvertStringSecurityDescriptorToSecurityDescriptorW` / `SetSecurityInfo` (`qzsfs-device`) | MIT OR Apache-2.0 | `cfg(windows)` only; added in F5, pinned to 0.61 with only `Foundation`/`Security`/`Security_Authorization`/`System_Threading` enabled; F14 adds `Win32_Storage_FileSystem` + `Win32_System_IO` + `Win32_System_Ioctl` for `FSCTL_SET_SPARSE` (`FSCTL_SET_SPARSE` lives in `System_Ioctl`, not in `Storage_FileSystem`) and `FILE_STANDARD_INFO.AllocationSize` |
+| `windows-sys` | Process object DACL: `ConvertStringSecurityDescriptorToSecurityDescriptorW` / `SetSecurityInfo` (`qzsfs-device`) | MIT OR Apache-2.0 | `cfg(windows)` only; added in F5, pinned to 0.61 with only `Foundation`/`Security`/`Security_Authorization`/`System_Threading` enabled; F14 adds `Win32_Storage_FileSystem` + `Win32_System_IO` + `Win32_System_Ioctl` for `FSCTL_SET_SPARSE` (`FSCTL_SET_SPARSE` lives in `System_Ioctl`, not in `Storage_FileSystem`) and `FILE_STANDARD_INFO.AllocationSize`; `qzsfs_device::winfsp` adds `Win32_System_Registry` + `Win32_System_LibraryLoader` for the pre-check |
 | `serde` `serde_json` | JSON encoding for control channel v1 (`qzsfs-control`, GUI display layer) | MIT OR Apache-2.0 | Added 2026-12-07; is used only in `qzsfs-control` and the GUI inspector, **never** in `qzsfs-core`/`qzsfs-crypto` |
 | `eframe` `egui` `egui_extras` `egui_plot` | GUI | MIT OR Apache-2.0 | Always `default-features = false` |
 | `rfd` `single-instance` `tracing` | File dialogs / single instance / logging | MIT OR Apache-2.0 | GUI only |
+| `winresource` | Emits the exe `VERSIONINFO` block | MIT | Build-dependency only, nothing linked in; Windows targets only; version from `CARGO_PKG_VERSION` |
 | `egui_kittest` | GUI snapshot regression (dev) | MIT OR Apache-2.0 | |
 
 **`deny.toml` already encodes the allowed license set from this table**; adding a license requires a review.

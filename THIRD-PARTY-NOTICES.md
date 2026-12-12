@@ -53,12 +53,12 @@ No CJK font is embedded; Chinese text is rendered through a system font found at
 
 ## 2. Everything else
 
-The remaining 395 crates are permissive and are used under one of these, in descending frequency:
+The remaining 397 crates are permissive and are used under one of these, in descending frequency:
 
 | License expression | Crates |
 |---|---|
-| `MIT OR Apache-2.0` | 187 |
-| `MIT` | 77 |
+| `MIT OR Apache-2.0` | 188 |
+| `MIT` | 78 |
 | `Apache-2.0 OR MIT` / `MIT/Apache-2.0` / `MIT / Apache-2.0` | 59 |
 | `Apache-2.0` (alone or with LLVM exception) | 19 |
 | `Zlib` variants | 14 |

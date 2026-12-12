@@ -45,6 +45,10 @@ blake3.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_Console"] }
 
+[build-dependencies]
+# build.rs 给 exe 写 VERSIONINFO（msvc 目标默认不带资源）。
+winresource = "0.1"
+
 [dev-dependencies]
 # 夹具目录走 qzsfs-testkit，落 target/scratch 而不是 %TEMP%。
 # 不引入 tempfile：白名单里没有它，加一条要走 review。
