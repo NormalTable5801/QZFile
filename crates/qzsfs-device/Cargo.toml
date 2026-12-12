@@ -23,7 +23,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # F5：进程对象 DACL（SetSecurityInfo）与 SDDL 解析（advapi32）。
 # 版本与 interprocess 依赖树里的那一份对齐（锁文件已有 0.61.x）。
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",

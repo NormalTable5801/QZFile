@@ -43,7 +43,7 @@ blake3.workspace = true
 # F14：父进程要忽略 Ctrl-C，把收尾唯一地交给后端。
 # Unix 走 libc（已在上面）；Windows 要 SetConsoleCtrlHandler，只补这一个 feature。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Console"] }
+windows = { version = "0.101", features = ["Win32_System_Console"] }
 
 [build-dependencies]
 # build.rs 给 exe 写 VERSIONINFO（msvc 目标默认不带资源）。
