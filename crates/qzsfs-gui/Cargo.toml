@@ -76,7 +76,7 @@ libc = "0.2"
 # 挂载前问一句 WinFsp 装没装（`qzsfs_device::winfsp`）。只读到"文件在不在"，
 # 不把 DLL 载进 GUI 进程；不链 core / crypto / mkfs，与 H4 的隔离口径一致。
 qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Globalization",
   # 提权判断要读本进程令牌的 TokenElevation（见 ui/util.rs）。
