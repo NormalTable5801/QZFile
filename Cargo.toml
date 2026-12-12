@@ -59,24 +59,24 @@ repository = "https://github.com/NormalTable5801/QZFile"
 [workspace.dependencies]
 # QZSBOX 密码层（阶段 3）。只写主版本约束，实际版本由 Cargo.lock 冻结。
 # 每一条都已在 deny.toml 的许可白名单内（MIT / Apache-2.0 / BSD-3-Clause / CC0-1.0）。
-chacha20poly1305 = "0.10"
-hkdf = "0.12"
-sha2 = "0.10"
+chacha20poly1305 = "0.11"
+hkdf = "0.13"
+sha2 = "0.11"
 blake3 = { version = "1", default-features = false }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = { version = "1", features = ["derive"] }
-rand_chacha = "0.3"
-argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+rand_chacha = "0.10"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 ed25519-dalek = "3"
 bech32 = "0.11"
-getrandom = "0.3"
+getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # QZSFS 加密层（阶段 4）。aes-gcm / aes-siv 在 §3 白名单内；hmac 是第一次新增，见依赖清单。
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 aes-siv = { version = "0.7", features = ["std"] }
-hmac = "0.12"
+hmac = "0.13"
 
 # 测试专用
 hex = "0.4"

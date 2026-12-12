@@ -19,7 +19,7 @@ qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
 qzsfs-journal = { path = "../qzsfs-journal", version = "0.1.0" }
 zeroize.workspace = true
-getrandom = "0.2"
+getrandom = "0.4"
 
 [dev-dependencies]
 qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
