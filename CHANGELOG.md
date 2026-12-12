@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may break the CLI surface; the
 on-disk format changes only with a SPEC version bump.
 
+## [0.1.1] — 2026-12-12
+
+### Changed
+
+- Windows: every exe carries a `VERSIONINFO` block, and the zip bundles the CRT DLLs they import plus `SHA256SUMS.txt`.
+- A missing WinFsp is reported in one sentence instead of an exit code `0xC06D007E`.
+
 ## [0.1.0] — 2026-12-09
 
 First public release. The implementation covers the full CLI surface on both platforms.

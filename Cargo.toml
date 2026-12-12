@@ -36,7 +36,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # 不写死具体补丁版本：升级走一次 review 并同步 rust-toolchain.toml（依赖清单 §1）
 rust-version = "1.98"
