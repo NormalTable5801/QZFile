@@ -431,6 +431,13 @@ pub(crate) fn mount(req: MountRequest<'_>) -> Result<(), u8> {
         session_id,
         extra,
     } = req;
+    // WinFsp 不随包分发。先问一句再打印 "mounted"：后端在 delay-load 上死掉时
+    // 用户只看到退出码 2，而上面那行"已挂载"已经打出去了。
+    #[cfg(windows)]
+    if let Err(e) = qzsfs_device::winfsp::locate() {
+        eprintln!("{e}");
+        return Err(2);
+    }
     let prepared = prepare_mountpoint(image, mountpoint)?;
     let name = if cfg!(windows) {
         "qzsfs-winfsp"

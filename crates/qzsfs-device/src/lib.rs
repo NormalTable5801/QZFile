@@ -29,6 +29,10 @@ compile_error!("QZFile supports Windows and Linux only");
 /// 稀疏真正生效时才会不一致。
 pub mod fs;
 
+/// WinFsp 运行时的定位与加载。WinFsp 不随包分发，缺了要由前端说清楚。
+#[cfg(windows)]
+pub mod winfsp;
+
 /// H3 的实际结果。`Unsupported` 不是失败：那个平台确实没有等价能力。
 ///
 /// `Mitigated` 单列出来，是因为 Windows 那一档**不是等价物**：把"提高门槛"

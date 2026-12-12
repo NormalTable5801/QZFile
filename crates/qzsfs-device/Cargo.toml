@@ -33,6 +33,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_IO",
   "Win32_System_Ioctl",
   "Win32_System_Threading",
+  # winfsp 模块：从注册表 InstallDir 找 winfsp-x64.dll，再 LoadLibraryW 它。
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
 ] }
 
 [dev-dependencies]

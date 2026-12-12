@@ -707,6 +707,10 @@ impl MountJob {
         rw: bool,
         tools: &Tools,
     ) -> Result<Self, String> {
+        // WinFsp 是前置依赖，不随包分发。缺了就在这里说，别让后端在 delay-load
+        // 上死掉、GUI 只等到一句"已放弃等待"。
+        #[cfg(windows)]
+        qzsfs_device::winfsp::locate()?;
         let dir = qzsfs_control::session_dir();
         let session = format!("gui-{}-{}", std::process::id(), qzsfs_control::now_secs());
         let mut args = vec![
