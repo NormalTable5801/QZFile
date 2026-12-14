@@ -247,12 +247,13 @@ pub(crate) fn cancel_cmd(args: &[String]) -> Result<(), u8> {
 
 #[derive(Clone, clap::Args)]
 pub(crate) struct CancelArgs {
-    target: Option<String>
+    #[arg(long)]
+    json: bool,
+    target: Option<String>,
 }
 
 pub(crate) fn new_cancel_cmd(a: CancelArgs) -> crate::FinalResult<()> {
-    if a.target == Some("--json".to_string()) {  // 原实现恒不为 `--json`. 此处判断。
-        return Err(255);
-    }
+    // 老实现收下 `--json` 但不用它（`cancel` 没有 JSON 输出）；保持一致。
+    let _ = a.json;
     cancel(a.target.as_deref())
 }

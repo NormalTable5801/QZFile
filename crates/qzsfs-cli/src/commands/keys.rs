@@ -25,7 +25,8 @@ pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
     passwd(&a.image, old, new)
 }
 
-pub(crate) fn new_passwd_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_passwd_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let old = pass::require_pass(a.pass)?;
     let Some(new) = a.new_pass else {
         eprintln!(
@@ -52,13 +53,14 @@ pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
 
 #[derive(clap::Args)]
 pub(crate) struct DestroyArgs {
+    #[arg(long)]
     yes: bool,
 
     #[command(flatten)]
     other: Args
 }
 
-pub(crate) fn new_destroy_cmd(a: DestroyArgs) -> crate::FinalResult<()> {
+pub(crate) fn new_destroy_cmd(mut a: DestroyArgs) -> crate::FinalResult<()> {
     // let (yes, rest) = take_switch(args, "--yes");
     if !a.yes {
         eprintln!(
@@ -66,6 +68,7 @@ pub(crate) fn new_destroy_cmd(a: DestroyArgs) -> crate::FinalResult<()> {
         );
         return Err(1);
     }
+    a.other.resolve()?;
     destroy(&a.other.image, pass::require_pass(a.other.pass)?)
 }
 

@@ -25,7 +25,8 @@ pub(crate) fn mkdir_cmd(args: &[String]) -> Result<(), u8> {
     mkdir(&a.image, pass::require_pass(a.pass)?, path)
 }
 
-pub(crate) fn new_mkdir_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_mkdir_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let Some(path) = a.positional.first() else {
         eprintln!("qzsfs mkdir needs a path");
         return Err(1);
@@ -43,7 +44,8 @@ pub(crate) fn rm_cmd(args: &[String]) -> Result<(), u8> {
     remove(&a.image, pass::require_pass(a.pass)?, path, false)
 }
 
-pub(crate) fn new_rm_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_rm_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let Some(path) = a.positional.first() else {
         eprintln!("qzsfs rm needs a path");
         return Err(1);
@@ -61,7 +63,8 @@ pub(crate) fn rmdir_cmd(args: &[String]) -> Result<(), u8> {
     remove(&a.image, pass::require_pass(a.pass)?, path, true)
 }
 
-pub(crate) fn new_rmdir_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_rmdir_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let Some(path) = a.positional.first() else {
         eprintln!("qzsfs rmdir needs a path");
         return Err(1);
@@ -79,7 +82,8 @@ pub(crate) fn mv_cmd(args: &[String]) -> Result<(), u8> {
     rename(&a.image, pass::require_pass(a.pass)?, from, to)
 }
 
-pub(crate) fn new_mv_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_mv_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let (Some(from), Some(to)) = (a.positional.first(), a.positional.get(1)) else {
         eprintln!("qzsfs mv needs <source> <target>");
         return Err(1);
@@ -101,7 +105,8 @@ pub(crate) fn truncate_cmd(args: &[String]) -> Result<(), u8> {
     truncate(&a.image, pass::require_pass(a.pass)?, path, size)
 }
 
-pub(crate) fn new_truncate_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_truncate_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let (Some(path), Some(size)) = (a.positional.first(), a.positional.get(1)) else {
         eprintln!("qzsfs truncate needs <path> <bytes>");
         return Err(1);
@@ -128,7 +133,8 @@ pub(crate) fn put_cmd(args: &[String]) -> Result<(), u8> {
     )
 }
 
-pub(crate) fn new_put_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_put_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     let (Some(path), Some(local)) = (a.positional.first(), a.positional.get(1)) else {
         eprintln!("qzsfs put needs <path-in-volume> <local-file>");
         return Err(1);

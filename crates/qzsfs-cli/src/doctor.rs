@@ -54,7 +54,8 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     run(&a.image, a.pass)
 }
 
-pub(crate) fn new_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     run(&a.image, a.pass)
 }
 

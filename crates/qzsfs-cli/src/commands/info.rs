@@ -31,7 +31,8 @@ pub(crate) struct InfoArgs {
     other: Args
 }
 
-pub(crate) fn new_cmd(a: InfoArgs) -> crate::FinalResult<()> {
+pub(crate) fn new_cmd(mut a: InfoArgs) -> crate::FinalResult<()> {
+    a.other.resolve()?;
     info(&a.other.image, a.other.pass.as_deref(), a.porcelain)
 }
 

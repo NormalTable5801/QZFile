@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! `qzsfs` 可执行入口：argv → [`qzsfs_cli::run`] → `ExitCode`。
+//! `qzsfs` 可执行入口：argv → [`qzsfs_cli::new_run`] → `ExitCode`。
 //!
 //! 命令与解析都在 lib 侧（`qzsfs_cli`）：`main` 进不了 `cargo test`，逻辑放这里
 //! 就只能靠子进程测（The Book ch12-03）。
@@ -10,8 +10,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     ignore_sigpipe();
-    let args: Vec<String> = qz_cli_support::args();
-    match qzsfs_cli::run(&args) {
+    match qzsfs_cli::new_run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => ExitCode::from(code),
     }

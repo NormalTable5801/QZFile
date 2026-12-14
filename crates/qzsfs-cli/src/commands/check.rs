@@ -32,10 +32,10 @@ pub(crate) fn fsck_cmd(args: &[String]) -> Result<(), u8> {
 #[derive(clap::Args)]
 pub(crate) struct FsckArgs {
 
-    #[arg(short, long)]
+    #[arg(short = 'y')]
     repair: bool,
 
-    #[arg(short, long)]
+    #[arg(long)]
     porcelain: bool,
 
     #[command(flatten)]
@@ -43,7 +43,8 @@ pub(crate) struct FsckArgs {
 
 }
 
-pub(crate) fn new_fsck_cmd(a: FsckArgs) -> crate::FinalResult<()> {
+pub(crate) fn new_fsck_cmd(mut a: FsckArgs) -> crate::FinalResult<()> {
+    a.other.resolve()?;
     let pass = pass::require_pass(a.other.pass)?;
     if a.repair {
         repair_cmd(&a.other.image, pass, a.porcelain)
@@ -97,7 +98,8 @@ pub(crate) fn recover_cmd(args: &[String]) -> Result<(), u8> {
     recover(&a.image, pass::require_pass(a.pass)?)
 }
 
-pub(crate) fn new_recover_cmd(a: Args) -> crate::FinalResult<()> {
+pub(crate) fn new_recover_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     recover(&a.image, pass::require_pass(a.pass)?)
 }
 

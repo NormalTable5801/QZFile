@@ -115,7 +115,15 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     Ok(())
 }
 
-pub(crate) fn new_cmd(a: CreateArgs) -> crate::FinalResult<()> {
+pub(crate) fn new_cmd(mut a: CreateArgs) -> crate::FinalResult<()> {
+    if a.pass.is_none() {
+        a.pass = match (&a.pass_file, a.pass_fd) {
+            (Some(f), _) => Some(pass::read_pass_file(&f.to_string_lossy())?),
+            (None, Some(fd)) => Some(pass::read_pass_fd(fd)?),
+            (None, None) => std::env::var_os("QZSFS_PASSPHRASE")
+                .map(|e| e.to_string_lossy().into_owned().into_bytes()),
+        };
+    }
 
     let layout = Layout::from_size_bytes(a.size).map_err(|e| {
         eprintln!("invalid capacity: {e}");
@@ -219,10 +227,22 @@ pub(crate) fn new_cmd(a: CreateArgs) -> crate::FinalResult<()> {
 pub(crate) struct CreateArgs {
     image: PathBuf,
     /// 标称容量（字节），默认 8 GiB。
+    #[arg(long, default_value = "8G", value_parser = qzsfs_format::parse_size)]
     size: u64,
+    #[arg(long, default_value = "QZSFS")]
     label: String,
+    #[arg(long)]
     force: bool,
+    #[arg(skip)]
     pass: Option<Vec<u8>>,
+    #[arg(long = "passphrase-file", value_name = "FILE")]
+    pass_file: Option<PathBuf>,
+    #[arg(
+        long = "passphrase-fd",
+        value_name = "N",
+        value_parser = clap::value_parser!(i32).range(0..)
+    )]
+    pass_fd: Option<i32>,
 }
 
 /// `qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件 | --passphrase-fd N]`
@@ -305,5 +325,7 @@ fn parse(args: &[String]) -> Result<CreateArgs, u8> {
         label: label.unwrap_or_else(|| "QZSFS".to_string()),
         force,
         pass,
+        pass_file: None,
+        pass_fd: None,
     })
 }
