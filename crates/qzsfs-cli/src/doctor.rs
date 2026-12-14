@@ -17,6 +17,8 @@ use qzsfs_core::Volume;
 use qzsfs_crypto::{SlotParams, slot_params};
 use qzsfs_format::{BLOCK_SIZE, KEY_SLOTS, Layout, PlainHeader};
 
+use crate::args::Args;
+
 /// 体检报告：只数"✗"的条数，退出码由它决定（有 ✗ → 6）。
 #[derive(Default)]
 struct Report {
@@ -49,6 +51,10 @@ impl Report {
 /// [`crate::args::parse_common`]，doctor 没有自己的选项。
 pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     let a = crate::args::parse_common(args)?;
+    run(&a.image, a.pass)
+}
+
+pub(crate) fn new_cmd(a: Args) -> crate::FinalResult<()> {
     run(&a.image, a.pass)
 }
 

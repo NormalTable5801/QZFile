@@ -17,6 +17,7 @@ use crate::pass;
 use crate::usage;
 
 /// 一次解析的产物：镜像、口令、剩余位置参数。
+#[derive(clap::Args, Clone)]
 pub(crate) struct Args {
     pub(crate) image: PathBuf,
     pub(crate) pass: Option<Vec<u8>>,

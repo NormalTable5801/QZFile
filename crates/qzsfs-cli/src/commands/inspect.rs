@@ -10,7 +10,7 @@ use std::path::Path;
 
 use qzsfs_core::Volume;
 
-use crate::args::{self, take_switch};
+use crate::args::{self, Args, take_switch};
 use crate::pass;
 
 /// `qzsfs ls <镜像> [路径] [-l] [--passphrase-file 文件]`
@@ -19,6 +19,24 @@ pub(crate) fn ls_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(&rest)?;
     let path = a.positional.first().map_or("/", String::as_str);
     ls(&a.image, pass::require_pass(a.pass)?, path, long)
+}
+
+#[derive(Clone, clap::Args)]
+pub(crate) struct LsArgs {
+
+    #[arg(short, long)]
+    long: bool,
+
+    #[command(flatten)]
+    other: Args
+
+}
+
+pub(crate) fn new_ls_cmd(a: LsArgs) -> crate::FinalResult<()> {
+    ls(&a.other.image, 
+        pass::require_pass(a.other.pass)?, 
+        a.other.positional.first().map_or("/", String::as_str), 
+        a.long)
 }
 
 /// `qzsfs cat <镜像> <路径> [--passphrase-file 文件]`
@@ -31,9 +49,25 @@ pub(crate) fn cat_cmd(args: &[String]) -> Result<(), u8> {
     cat(&a.image, pass::require_pass(a.pass)?, path)
 }
 
+pub(crate) fn new_cat_cmd(a: Args) -> crate::FinalResult<()> {
+    let Some(path) = a.positional.first() else {
+        eprintln!("qzsfs cat needs a path");
+        return Err(1);
+    };
+    cat(&a.image, pass::require_pass(a.pass)?, path)
+}
+
 /// `qzsfs stat <镜像> <路径> [--passphrase-file 文件]`
 pub(crate) fn stat_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
+    let Some(path) = a.positional.first() else {
+        eprintln!("qzsfs stat needs a path");
+        return Err(1);
+    };
+    stat(&a.image, pass::require_pass(a.pass)?, path)
+}
+
+pub(crate) fn new_stat_cmd(a: Args) -> crate::FinalResult<()> {
     let Some(path) = a.positional.first() else {
         eprintln!("qzsfs stat needs a path");
         return Err(1);

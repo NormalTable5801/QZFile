@@ -12,13 +12,27 @@ use qzsfs_core::Volume;
 use qzsfs_device::fs::{Alloc, allocated_bytes};
 use qzsfs_format::PlainHeader;
 
-use crate::args::{self, take_switch};
+use crate::args::{self, Args, take_switch};
 use crate::render::hex;
 
 pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     let (porcelain, rest) = take_switch(args, "--porcelain");
     let a = args::parse_common(&rest)?;
     info(&a.image, a.pass.as_deref(), porcelain)
+}
+
+#[derive(Clone, clap::Args)]
+pub(crate) struct InfoArgs {
+
+    #[arg(long)]
+    porcelain: bool,
+
+    #[command(flatten)]
+    other: Args
+}
+
+pub(crate) fn new_cmd(a: InfoArgs) -> crate::FinalResult<()> {
+    info(&a.other.image, a.other.pass.as_deref(), a.porcelain)
 }
 
 /// 只读第一个块。比块还短的镜像在这里就报 2。

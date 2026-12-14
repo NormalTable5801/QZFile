@@ -9,7 +9,7 @@ use std::path::Path;
 
 use qzsfs_core::Volume;
 
-use crate::args::{self, take_switch};
+use crate::args::{self, Args, take_switch};
 use crate::pass;
 
 /// `qzsfs passwd <镜像> [--passphrase-file 旧] [--new-passphrase-file 新]`
@@ -25,9 +25,21 @@ pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
     passwd(&a.image, old, new)
 }
 
+pub(crate) fn new_passwd_cmd(a: Args) -> crate::FinalResult<()> {
+    let old = pass::require_pass(a.pass)?;
+    let Some(new) = a.new_pass else {
+        eprintln!(
+            "changing the passphrase needs the new one: --new-passphrase-file or QZSFS_NEW_PASSPHRASE"
+        );
+        return Err(1);
+    };
+    passwd(&a.image, old, new)
+}
+
 /// `qzsfs destroy <镜像> --yes [--passphrase-file 文件]`
 pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
     let (yes, rest) = take_switch(args, "--yes");
+    // Note here: if `yes` is false, always raise an error!!  
     if !yes {
         eprintln!(
             "destroy wipes every key slot and the data cannot be recovered; add --yes and run it again to confirm"
@@ -36,6 +48,25 @@ pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
     }
     let a = args::parse_common(&rest)?;
     destroy(&a.image, pass::require_pass(a.pass)?)
+}
+
+#[derive(clap::Args)]
+pub(crate) struct DestroyArgs {
+    yes: bool,
+
+    #[command(flatten)]
+    other: Args
+}
+
+pub(crate) fn new_destroy_cmd(a: DestroyArgs) -> crate::FinalResult<()> {
+    // let (yes, rest) = take_switch(args, "--yes");
+    if !a.yes {
+        eprintln!(
+            "destroy wipes every key slot and the data cannot be recovered; add --yes and run it again to confirm"
+        );
+        return Err(1);
+    }
+    destroy(&a.other.image, pass::require_pass(a.other.pass)?)
 }
 
 /// 改密。旧口令已经在本进程里完成解锁，新口令只用来重封槽。

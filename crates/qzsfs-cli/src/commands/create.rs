@@ -115,8 +115,108 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     Ok(())
 }
 
+pub(crate) fn new_cmd(a: CreateArgs) -> crate::FinalResult<()> {
+
+    let layout = Layout::from_size_bytes(a.size).map_err(|e| {
+        eprintln!("invalid capacity: {e}");
+        eprintln!("--size ranges from 64M to 16T, base 1024 (K/M/G/T), and must be 4 KiB aligned");
+        1
+    })?;
+
+    let Some(pass) = a.pass else {
+        eprintln!(
+            "creating an image needs a passphrase: pass --passphrase-file or set QZSFS_PASSPHRASE"
+        );
+        return Err(1);
+    };
+    if pass.is_empty() {
+        eprintln!("passphrase must not be empty");
+        return Err(1);
+    }
+
+    if a.image.exists() && !a.force {
+        eprintln!(
+            "target exists: {} (add --force to overwrite)",
+            a.image.display()
+        );
+        return Err(7);
+    }
+
+    let report = qzsfs_mkfs::create_image(
+        &a.image,
+        &qzsfs_mkfs::CreateOptions {
+            total_blocks: layout.total_blocks,
+            passphrase: pass,
+            label: a.label.clone(),
+        },
+    )
+    .map_err(|e| {
+        eprintln!("{e}");
+        match e {
+            qzsfs_mkfs::MkfsError::Io(_) | qzsfs_mkfs::MkfsError::Entropy => 2,
+            qzsfs_mkfs::MkfsError::LabelTooLong => 1,
+            qzsfs_mkfs::MkfsError::Layout(_) | qzsfs_mkfs::MkfsError::Crypto(_) => 6,
+        }
+    })?;
+
+    println!("image created: {}", a.image.display());
+    println!(
+        "  nominal    {} ({} blocks × 4 KiB)",
+        human(layout.nominal_bytes()),
+        layout.total_blocks
+    );
+    let alloc = std::fs::File::open(&a.image).map_or(qzsfs_device::fs::Alloc::Unsupported, |f| {
+        qzsfs_device::fs::allocated_bytes(&f)
+    });
+
+    println!(
+        "  image size {} (nominal {} + fixed overhead {})",
+        human(report.image_bytes),
+        human(report.layout.nominal_bytes()),
+        human(
+            report
+                .image_bytes
+                .saturating_sub(report.layout.nominal_bytes())
+        )
+    );
+    match alloc {
+        qzsfs_device::fs::Alloc::Known(bytes) => println!(
+            "  physical   {} ({} blocks on disk)",
+            human(bytes),
+            report.blocks_written
+        ),
+        qzsfs_device::fs::Alloc::Unsupported => {
+            println!("  physical   unreadable (this platform does not report allocation)")
+        }
+    }
+    if report.effective_sparse {
+        println!("  sparse     ✓ active ({})", report.sparse.describe());
+    } else {
+        eprintln!(
+            "  sparse     ⚠ not active: the host does not keep holes, so this image takes its full size (about {}).",
+            human(report.image_bytes)
+        );
+        eprintln!(
+            "             The volume still works. To save disk, put the image on a local NTFS / ext4 volume and create it again;"
+        );
+        eprintln!(
+            "             the host reports \"{}\".",
+            report.sparse.describe()
+        );
+    }
+    println!("  label      {}", a.label);
+    println!("  image_uuid {}", hex(&report.image_uuid));
+    println!(
+        "  key slots  1 / {} (passphrase slot, Argon2id 256 MiB / 3 passes / 4 lanes)",
+        qzsfs_format::KEY_SLOTS
+    );
+    println!("  write_ops  {}", report.write_ops);
+    Ok(())
+}
+
 /// `create` 的参数。单独解析：它有三个自己的选项，而且**不需要**已有镜像。
-struct CreateArgs {
+#[derive(Clone, clap::Args)]
+pub(crate) struct CreateArgs {
     image: PathBuf,
     /// 标称容量（字节），默认 8 GiB。
     size: u64,
