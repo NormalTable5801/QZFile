@@ -10,7 +10,7 @@
 //!
 //! 数字只对自己有意义：同一台机器、同一份命令才能对比。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use qzsfs_core::Volume;
@@ -31,6 +31,8 @@ pub(crate) struct Plan {
 impl Default for Plan {
     fn default() -> Self {
         Self {
+            // Lro-Steven-aq suggest do not use `<<` or `>>`.
+            // they are not easy to read.
             volume_bytes: 256 << 20,
             file_bytes: 32 << 20,
             random_ops: 200,
@@ -82,6 +84,41 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
             }
         }
     }
+    run(&plan, &dir)
+}
+
+/// Temp struct for parse arguments.
+/// #### Author: Lro-Steven-aq
+#[derive(clap::Args, Clone)]
+pub(super) struct BenchArguments {
+
+    #[arg(long, value_name = "SIZE", default_value = "256M", value_parser = parse_size_arg)]
+    size: u64,
+
+    #[arg(long, value_name = "SIZE", default_value = "32M", value_parser = parse_size_arg)]
+    file: u64,
+
+    #[arg(long, value_name = "N", default_value_t = 200)]
+    ops: u64,
+
+    #[arg(long, value_name = "DIR")]
+    dir: Option<PathBuf>,
+}
+
+#[inline]
+fn parse_size_arg(raw: &str) -> Result<u64, String> {
+    qzsfs_format::parse_size(raw).map_err(|e| format!("{raw}: {e} (examples: 256M / 1G)"))
+}
+
+
+pub(crate) fn new_cmd(a: BenchArguments) -> crate::FinalResult<()> {
+    let plan = Plan {
+        volume_bytes: a.size,
+        file_bytes: a.file,
+        random_ops: a.ops,
+        meta_ops: a.ops,
+    };
+    let dir = a.dir.unwrap_or_else(std::env::temp_dir);
     run(&plan, &dir)
 }
 

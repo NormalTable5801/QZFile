@@ -17,12 +17,82 @@ use crate::pass;
 use crate::usage;
 
 /// 一次解析的产物：镜像、口令、剩余位置参数。
+///
+/// clap 侧只解析 `--passphrase-*` 的**来源**（文件路径 / fd）；`pass` / `new_pass`
+/// 由 [`Args::resolve`] 按 [`parse_common`] 的同一口径读出来（文件 > fd > 环境变量）。
+#[derive(clap::Args, Clone)]
 pub(crate) struct Args {
     pub(crate) image: PathBuf,
+    #[arg(skip)]
     pub(crate) pass: Option<Vec<u8>>,
     /// 只有 `passwd` 用：新口令（`--new-passphrase-file` 或 `QZSFS_NEW_PASSPHRASE`）。
+    #[arg(skip)]
     pub(crate) new_pass: Option<Vec<u8>>,
     pub(crate) positional: Vec<String>,
+
+    #[arg(long = "passphrase-file", value_name = "FILE")]
+    pass_file: Option<PathBuf>,
+    #[arg(long = "passphrase-fd", value_name = "N")]
+    pass_fd: Option<i32>,
+    #[arg(long = "new-passphrase-file", value_name = "FILE")]
+    new_pass_file: Option<PathBuf>,
+    #[arg(long = "new-passphrase-fd", value_name = "N")]
+    new_pass_fd: Option<i32>,
+}
+
+impl Args {
+    /// 把 clap 解析出的口令来源读成字节，口径与 [`parse_common`] 完全一致：
+    /// 文件优先，其次 fd（同一 fd 读两帧），最后环境变量。
+    pub(crate) fn resolve(&mut self) -> Result<(), u8> {
+        if self.pass.is_none()
+            && let Some(f) = &self.pass_file
+        {
+            self.pass = Some(pass::read_pass_file(&f.to_string_lossy())?);
+        }
+        if self.new_pass.is_none()
+            && let Some(f) = &self.new_pass_file
+        {
+            self.new_pass = Some(pass::read_pass_file(&f.to_string_lossy())?);
+        }
+        if self.pass.is_none() && self.new_pass.is_none() {
+            match (self.pass_fd, self.new_pass_fd) {
+                (Some(a), Some(b)) if a == b => {
+                    let (o, n) = pass::read_two_frames(a)?;
+                    self.pass = Some(o);
+                    self.new_pass = Some(n);
+                }
+                (Some(a), Some(b)) => {
+                    self.pass = Some(pass::read_pass_fd(a)?);
+                    self.new_pass = Some(pass::read_pass_fd(b)?);
+                }
+                (Some(a), None) => self.pass = Some(pass::read_pass_fd(a)?),
+                (None, Some(b)) => self.new_pass = Some(pass::read_pass_fd(b)?),
+                (None, None) => {}
+            }
+        } else {
+            if self.pass.is_none()
+                && let Some(fd) = self.pass_fd
+            {
+                self.pass = Some(pass::read_pass_fd(fd)?);
+            }
+            if self.new_pass.is_none()
+                && let Some(fd) = self.new_pass_fd
+            {
+                self.new_pass = Some(pass::read_pass_fd(fd)?);
+            }
+        }
+        if let Some(env) = std::env::var_os("QZSFS_PASSPHRASE")
+            && self.pass.is_none()
+        {
+            self.pass = Some(env.to_string_lossy().into_owned().into_bytes());
+        }
+        if let Some(env) = std::env::var_os("QZSFS_NEW_PASSPHRASE")
+            && self.new_pass.is_none()
+        {
+            self.new_pass = Some(env.to_string_lossy().into_owned().into_bytes());
+        }
+        Ok(())
+    }
 }
 
 /// 取下一个参数作为值，并把游标推过"选项 + 值"。
@@ -161,5 +231,9 @@ pub(crate) fn parse_common(args: &[String]) -> Result<Args, u8> {
         pass,
         new_pass,
         positional,
+        pass_file: None,
+        pass_fd: None,
+        new_pass_file: None,
+        new_pass_fd: None,
     })
 }

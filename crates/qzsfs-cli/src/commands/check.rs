@@ -10,7 +10,7 @@ use std::path::Path;
 
 use qzsfs_core::Volume;
 
-use crate::args::{self, take_switch};
+use crate::args::{self, Args, take_switch};
 use crate::pass;
 
 /// `qzsfs fsck <镜像> [-y] [--passphrase-file 文件] [--porcelain]`
@@ -26,6 +26,30 @@ pub(crate) fn fsck_cmd(args: &[String]) -> Result<(), u8> {
         repair_cmd(&a.image, pass, porcelain)
     } else {
         fsck(&a.image, pass, porcelain)
+    }
+}
+
+#[derive(clap::Args)]
+pub(crate) struct FsckArgs {
+
+    #[arg(short = 'y')]
+    repair: bool,
+
+    #[arg(long)]
+    porcelain: bool,
+
+    #[command(flatten)]
+    other: Args
+
+}
+
+pub(crate) fn new_fsck_cmd(mut a: FsckArgs) -> crate::FinalResult<()> {
+    a.other.resolve()?;
+    let pass = pass::require_pass(a.other.pass)?;
+    if a.repair {
+        repair_cmd(&a.other.image, pass, a.porcelain)
+    } else {
+        fsck(&a.other.image, pass, a.porcelain)
     }
 }
 
@@ -71,6 +95,11 @@ fn repair_cmd(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
 /// `qzsfs recover <镜像> [--passphrase-file 文件]`
 pub(crate) fn recover_cmd(args: &[String]) -> Result<(), u8> {
     let a = args::parse_common(args)?;
+    recover(&a.image, pass::require_pass(a.pass)?)
+}
+
+pub(crate) fn new_recover_cmd(mut a: Args) -> crate::FinalResult<()> {
+    a.resolve()?;
     recover(&a.image, pass::require_pass(a.pass)?)
 }
 
