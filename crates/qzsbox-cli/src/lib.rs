@@ -27,8 +27,10 @@ use qzsbox_format::PREFIX_LEN;
 use rand_chacha::ChaCha20Rng;
 use rand_chacha::rand_core::SeedableRng;
 
-pub const USAGE: &str = "\
-qzsbox 0.1.0 — public-key envelopes (QZSBOX v1)
+pub const USAGE: &str = concat!(
+    "qzsbox ",
+    env!("CARGO_PKG_VERSION"),
+    " — public-key envelopes (QZSBOX v1)
 
 Usage:
   qzsbox keygen   --out <private-key-file> [--name NAME] [--force]
@@ -48,7 +50,8 @@ Progress:
   The GUI parses those lines to draw a progress bar; every other stderr line remains a human hint.
 
 Exit codes: 0 success / 1 usage / 2 I/O / 3 authentication failure / 4 key mismatch / 5 unlock failure / 6 format / 7 state conflict
-";
+"
+);
 
 /// 命令表，与下面的 `match` 一致。
 pub const SUBCOMMANDS: &[&str] = &["keygen", "export-pub", "seal", "open", "inspect"];
@@ -67,7 +70,10 @@ pub fn run(argv: &[String]) -> Result<(), BoxError> {
     let args = Args::parse(&argv[1..])?;
     match command.as_str() {
         "version" | "--version" | "-V" => {
-            println!("qzsbox 0.1.0 (QZFile / QZSBOX01 format v1)");
+            println!(
+                "qzsbox {} (QZFile / QZSBOX01 format v1)",
+                env!("CARGO_PKG_VERSION")
+            );
             Ok(())
         }
         "keygen" => cmd_keygen(&args),

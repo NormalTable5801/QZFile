@@ -48,7 +48,7 @@ They share four principles: a single profile (no compatibility switches), zero s
 
 ## Status
 
-Version `0.1.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The project is still under development.
+Version `0.1.1`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The project is still under development.
 
 | Member | Status | Available commands / features |
 |---|---|---|
