@@ -452,6 +452,8 @@ pub enum JobOutcome {
     AgentSaved(usize, Result<(), String>),
     /// `qzsfs-agent audit verify`：审计链校验结果。
     AgentVerified(usize, Result<String, String>),
+    /// `qzsfs slot-add`：追加了一个恢复口令槽（旧口令 + 新口令两帧）。
+    SlotAdded(usize, Result<(), String>),
 }
 
 /// 作业的字节进度。只有"按块流式"的动作（封装 / 开封）会填；
@@ -612,6 +614,28 @@ pub fn spawn_passwd(idx: usize, path: PathBuf, tools: Tools) -> Job {
                 }
             })();
             JobOutcome::Passwd(idx, res)
+        }),
+    )
+}
+
+/// 追加恢复口令槽：`qzsfs slot-add`。旧口令与新口令（恢复口令）各占一帧。
+#[must_use]
+pub fn spawn_slot_add(idx: usize, path: PathBuf, tools: Tools) -> Job {
+    let what = format!("add recovery passphrase {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec!["slot-add".to_string(), path.display().to_string()];
+            let res = (|| -> Result<(), String> {
+                let hs = handshake::run_passwd(&tools, &args)
+                    .map_err(|e| format!("cannot start the child process: {e}"))?;
+                if hs.is_ok() {
+                    Ok(())
+                } else {
+                    Err(hs.summary())
+                }
+            })();
+            JobOutcome::SlotAdded(idx, res)
         }),
     )
 }

@@ -137,6 +137,8 @@ fn key_slot_table_lists_each_slot() {
     assert!(has(&harness, "m=64 MiB,t=3,p=1"));
     assert!(has(&harness, "m=256 MiB,t=4,p=2"));
     assert!(has(&harness, "2 / 8 used"));
+    assert!(has(&harness, "Add recovery passphrase"));
+    assert!(has(&harness, "cannot recover a lost passphrase"));
 }
 
 /// 错误提示：顶栏要原样出现失败文案，而不是只写"出错了"。

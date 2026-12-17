@@ -7,7 +7,7 @@ use eframe::egui;
 use std::time::{Duration, Instant};
 
 use qzsfs_gui::handshake::Tools;
-use qzsfs_gui::state::{Job, JobOutcome};
+use qzsfs_gui::state::{Job, JobOutcome, VolumeView};
 
 use super::Gui;
 use super::util::{DropTarget, classify_drop, head_magic};
@@ -61,6 +61,10 @@ impl Gui {
                     self.app.apply_created(&cli, view);
                     let idx = self.app.volumes.len().saturating_sub(1);
                     self.select(Some(idx));
+                    self.app.note(
+                        true,
+                        "volume created; back up the image and add a recovery passphrase",
+                    );
                 }
                 Err(e) => self.app.note(false, e),
             },
@@ -101,18 +105,47 @@ impl Gui {
                 }
                 Err(e) => self.app.note(false, e),
             },
-            Ok(JobOutcome::AgentVerified(idx, res)) => {
-                let path = self.app.volumes.get(idx).map(|v| v.path.clone());
-                match res {
-                    Ok(text) => {
-                        if let Some(p) = path {
-                            self.agent_verified = Some((p, text));
-                        }
-                        self.app.note(true, "audit chain verified");
-                    }
-                    Err(e) => self.app.note(false, e),
+            Ok(JobOutcome::SlotAdded(idx, res)) => self.on_slot_added(idx, res),
+            Ok(JobOutcome::AgentVerified(idx, res)) => self.on_agent_verified(idx, res),
+        }
+    }
+
+    /// 审计链校验结果：成功时把原话挂到对应卷名下显示。
+    fn on_agent_verified(&mut self, idx: usize, res: Result<String, String>) {
+        let path = self.app.volumes.get(idx).map(|v| v.path.clone());
+        match res {
+            Ok(text) => {
+                if let Some(p) = path {
+                    self.agent_verified = Some((p, text));
                 }
+                self.app.note(true, "audit chain verified");
             }
+            Err(e) => self.app.note(false, e),
+        }
+    }
+
+    /// 追加恢复口令的结果：重新读明文头刷新槽表，提示分开备份。
+    fn on_slot_added(&mut self, idx: usize, res: Result<(), String>) {
+        match res {
+            Ok(()) => {
+                let path = self.app.volumes.get(idx).map(|v| v.path.clone());
+                if let Some(p) = &path {
+                    if let Ok(view) = VolumeView::open(p)
+                        && let Some(v) = self.app.volumes.get_mut(idx)
+                    {
+                        v.slots = view.slots;
+                        v.header = view.header;
+                    }
+                    self.app
+                        .log
+                        .push(format!("recovery passphrase added to {}", p.display()));
+                }
+                self.app.note(
+                    true,
+                    "recovery passphrase added; store it somewhere separate from the original",
+                );
+            }
+            Err(e) => self.app.note(false, e),
         }
     }
 

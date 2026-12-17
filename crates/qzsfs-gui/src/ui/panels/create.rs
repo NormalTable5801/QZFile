@@ -61,6 +61,13 @@ impl Gui {
         }
 
         ui.add_space(4.0);
+        ui.label(
+            RichText::new(tr(
+                lang,
+                "建卷后请立即备份镜像，并添加恢复口令；丢失全部口令后数据无法恢复。",
+            ))
+            .weak(),
+        );
         ui.horizontal(|ui| {
             let busy = self.job.is_some();
             let ready = plan.is_ok() && !busy && self.tools.complete();

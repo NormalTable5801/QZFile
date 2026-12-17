@@ -10,8 +10,10 @@ use egui::containers::Panel;
 
 use qzsfs_control::{Command, SessionInfo};
 use qzsfs_gui::control::Attach;
-use qzsfs_gui::i18n::{Lang, tr};
-use qzsfs_gui::state::{VolumeView, same_path, spawn_fsck, spawn_passwd, spawn_unlock};
+use qzsfs_gui::i18n::tr;
+use qzsfs_gui::state::{
+    VolumeView, same_path, spawn_fsck, spawn_passwd, spawn_slot_add, spawn_unlock,
+};
 
 use super::super::Gui;
 use super::super::util::{default_mountpoint, human, p_hint};
@@ -87,7 +89,7 @@ impl Gui {
         };
 
         self.detail_header(ui, &v);
-        Self::detail_slots(ui, &v, lang);
+        self.detail_slots(ui, idx, &v);
         self.detail_actions(ui, idx, &v);
 
         if let Some(body) = &v.unlocked {
@@ -187,27 +189,55 @@ impl Gui {
             });
     }
 
-    /// 密钥槽表：槽位号、类型、KDF 参数。
-    fn detail_slots(ui: &mut egui::Ui, v: &VolumeView, lang: Lang) {
-        if v.slots.is_empty() {
-            return;
-        }
-        ui.add_space(6.0);
-        egui::Grid::new("slot-grid")
-            .num_columns(3)
-            .spacing([12.0, 2.0])
-            .show(ui, |ui| {
-                ui.label(RichText::new("#").weak());
-                ui.label(RichText::new(tr(lang, "类型")).weak());
-                ui.label(RichText::new(tr(lang, "KDF 参数")).weak());
-                ui.end_row();
-                for s in &v.slots {
-                    ui.monospace(s.index.to_string());
-                    ui.label(&s.kind);
-                    ui.label(&s.params);
+    /// 密钥槽表：槽位号、类型、KDF 参数，以及追加恢复口令。
+    fn detail_slots(&mut self, ui: &mut egui::Ui, idx: usize, v: &VolumeView) {
+        let lang = self.lang;
+        if !v.slots.is_empty() {
+            ui.add_space(6.0);
+            egui::Grid::new("slot-grid")
+                .num_columns(3)
+                .spacing([12.0, 2.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("#").weak());
+                    ui.label(RichText::new(tr(lang, "类型")).weak());
+                    ui.label(RichText::new(tr(lang, "KDF 参数")).weak());
                     ui.end_row();
-                }
-            });
+                    for s in &v.slots {
+                        ui.monospace(s.index.to_string());
+                        ui.label(&s.kind);
+                        ui.label(&s.params);
+                        ui.end_row();
+                    }
+                });
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(tr(
+                lang,
+                "口令与恢复口令请分开备份；本软件无法找回丢失的口令。",
+            ))
+            .weak(),
+        );
+        let mounted = self.mounted_here(&v.path);
+        let agent_running = self
+            .agent_job
+            .as_ref()
+            .is_some_and(|a| a.active() && same_path(&a.image, &v.path));
+        let can = self.job.is_none() && self.tools.complete() && !mounted && !agent_running;
+        let btn = ui
+            .add_enabled(can, egui::Button::new(tr(lang, "添加恢复口令")))
+            .on_hover_text(tr(
+                lang,
+                "会弹口令小窗：先输当前口令，再输新的恢复口令；新口令能独立解锁同一卷",
+            ));
+        let btn = if mounted || agent_running {
+            btn.on_disabled_hover_text(tr(lang, "先卸载卷或停止 AI 会话"))
+        } else {
+            btn
+        };
+        if btn.clicked() {
+            self.job = Some(spawn_slot_add(idx, v.path.clone(), self.tools.clone()));
+        }
     }
 
     /// 解锁 / 锁定 / 体检 / 改口令。四个动作各自弹小窗，互不为前置条件。

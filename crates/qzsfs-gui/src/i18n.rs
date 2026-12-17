@@ -198,6 +198,17 @@ fn en(zh: &'static str) -> &'static str {
         "清掉这条记录" => "Clear this entry",
         "先卸载那个会话" => "Unmount that session first",
         "先停止并锁定 AI 会话" => "Stop and lock the AI session first",
+        "添加恢复口令" => "Add recovery passphrase",
+        "会弹口令小窗：先输当前口令，再输新的恢复口令；新口令能独立解锁同一卷" => {
+            "Opens the passphrase window: enter the current passphrase, then a new recovery passphrase; the new one unlocks the same volume independently"
+        }
+        "先卸载卷或停止 AI 会话" => "Unmount the volume or stop the AI session first",
+        "口令与恢复口令请分开备份；本软件无法找回丢失的口令。" => {
+            "Back up the passphrase and recovery passphrase separately; this tool cannot recover a lost passphrase."
+        }
+        "建卷后请立即备份镜像，并添加恢复口令；丢失全部口令后数据无法恢复。" => {
+            "Back up the image right after creating it and add a recovery passphrase; losing every passphrase means the data cannot be recovered."
+        }
         "复制等价命令" => "Copy equivalent command",
         "挂载要再输一次口令" => "Mounting asks for the passphrase again",
         "挂载要口令" => "Mounting needs the passphrase",
