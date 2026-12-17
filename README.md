@@ -158,6 +158,7 @@ crates/
   qzsfs-fuse/      Linux FUSE3 backend (cfg(unix))
   qzsfs-winfsp/    Windows WinFsp backend (cfg(windows))
   qzsfs-control/   control channel: AF_UNIX / named pipe
+  qzsfs-agent/     agent broker: per-path policy, HMAC audit chain, IPC
   qzsfs-cli/       the qzsfs command line
   qzsfs-mkfs/      deterministic volume creation (tests and goldens only)
   qzsfs-testkit/   temporary-volume fixtures for tests (dev only, not shipped)
@@ -171,7 +172,7 @@ packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
 ```
 
-17 crates, divided along the boundaries in [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md): core knows nothing about operating systems, and the two backends only translate protocols.
+18 crates, divided along the boundaries in [QZSFS §9](docs/QZSFS-DESIGN.md) / [QZSBOX §9](docs/QZSBOX-DESIGN.md): core knows nothing about operating systems, and the two backends only translate protocols.
 
 ## Documentation
 
