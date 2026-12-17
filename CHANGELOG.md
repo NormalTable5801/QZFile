@@ -7,6 +7,10 @@ on-disk format changes only with a SPEC version bump.
 
 ## [0.1.1] — 2026-12-12
 
+### Added
+
+- `qzsfs fsck -y`: replays the journal and repairs orphaned inodes, dangling or duplicate directory entries, nlink, bitmaps and leaked blocks; damage that cannot be repaired without guessing aborts with exit 6.
+
 ### Changed
 
 - Windows: every exe carries a `VERSIONINFO` block, and the zip bundles the CRT DLLs they import plus `SHA256SUMS.txt`.

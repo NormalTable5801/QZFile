@@ -58,7 +58,7 @@ Version `0.1.1`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). Th
 
 **Known unimplemented** — explicitly rejected or failing outright:
 
-- `rekey`, `lease break`, `fsck -y`
+- `rekey`, `lease break`
 - Whole-image rollback detection (the format reserves `epoch` / `mount_count`; the host-side comparison is not written)
 - Cross-machine write leases (the layout reserves a lease block; holder / heartbeat / takeover do not exist)
 - Multi-level B+tree per directory — currently a single level over multiple blocks, at most 255 blocks per directory (≈ 1 MiB of directory entries)
