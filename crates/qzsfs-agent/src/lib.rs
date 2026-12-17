@@ -8,8 +8,10 @@
 pub mod audit;
 pub mod broker;
 pub mod codec;
+pub mod mcp;
 pub mod policy;
 pub mod sealed;
+pub mod session;
 pub mod store;
 
 use std::fmt;

@@ -11,7 +11,8 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use qzsfs_agent::broker::{Broker, Limits, WireRequest, WireResponse};
 use qzsfs_agent::policy::DenyReason;
-use qzsfs_agent::{AgentError, audit, store};
+use qzsfs_agent::session::{self as agent_session, AgentSession};
+use qzsfs_agent::{AgentError, audit, mcp, store};
 use qzsfs_control::Listener;
 use qzsfs_core::Volume;
 use serde::Serialize;
@@ -31,6 +32,8 @@ struct Cli {
 enum Cmd {
     /// Run the policy-enforcing broker until Stop, TTL expiry, or Ctrl-C.
     Serve(ServeArgs),
+    /// Run the MCP stdio bridge that forwards tool calls to the broker.
+    Mcp(McpArgs),
     /// Print the volume tree as JSON for policy editing.
     Tree(TreeArgs),
     /// Verify the audit log against its MAC chain and anchor.
@@ -77,6 +80,16 @@ struct ServeArgs {
 }
 
 #[derive(clap::Args)]
+struct McpArgs {
+    /// Explicit broker socket/pipe path (default: discover the running session).
+    #[arg(long, value_name = "PATH")]
+    socket: Option<String>,
+    /// Only talk to the broker session with this id.
+    #[arg(long, value_name = "ID")]
+    session: Option<String>,
+}
+
+#[derive(clap::Args)]
 struct TreeArgs {
     #[command(flatten)]
     pass: PassArgs,
@@ -89,6 +102,7 @@ fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let code = match cli.command {
         Cmd::Serve(a) => serve_cmd(a),
+        Cmd::Mcp(a) => mcp_cmd(a),
         Cmd::Tree(a) => tree_cmd(a),
         Cmd::Audit {
             command: AuditCmd::Verify(a),
@@ -186,11 +200,9 @@ fn serve_cmd(a: ServeArgs) -> u8 {
     };
     drop(pass);
 
-    let sock = {
-        let dir = qzsfs_control::session_dir();
-        let _ = qzsfs_control::ensure_dir(&dir);
-        dir.join(format!("agent-{}.sock", std::process::id()))
-    };
+    let sessions_dir = qzsfs_control::session_dir();
+    let _ = qzsfs_control::ensure_dir(&sessions_dir);
+    let sock = sessions_dir.join(format!("{session}.sock"));
     let listener = match Listener::bind(&sock) {
         Ok(l) => l,
         Err(e) => {
@@ -200,13 +212,31 @@ fn serve_cmd(a: ServeArgs) -> u8 {
         }
     };
     let ready_socket = listener.path().to_string_lossy().into_owned();
+    let info = AgentSession {
+        session: session.clone(),
+        socket: ready_socket.clone(),
+        pid: std::process::id(),
+        image_uuid: broker.image_uuid_hex(),
+        started_at: qzsfs_control::now_secs(),
+    };
+    if let Err(e) = agent_session::write_session(&sessions_dir, &info) {
+        eprintln!("cannot register the agent session: {e}");
+        let _ = broker.stop("error");
+        return 2;
+    }
+    let guard = EndpointGuard {
+        dir: sessions_dir,
+        session: session.clone(),
+        #[cfg(unix)]
+        sock_path: sock,
+    };
     println!(
         "{}",
         serde_json::json!({
             "ev": "ready",
             "session": session,
             "socket": ready_socket,
-            "pid": std::process::id(),
+            "pid": info.pid,
         })
     );
     let _ = std::io::stdout().flush();
@@ -225,19 +255,53 @@ fn serve_cmd(a: ServeArgs) -> u8 {
         }
     });
 
-    loop {
+    let code = loop {
         if broker.is_expired() {
             let _ = broker.stop("expired");
-            return 0;
+            break 0u8;
         }
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(conn) => {
                 if handle_conn(&mut broker, conn) {
-                    return 0;
+                    break 0u8;
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return 2,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break 2u8,
+        }
+    };
+    // 先清钥（drop broker），再删会话登记与 IPC 端点。
+    drop(broker);
+    drop(guard);
+    code
+}
+
+/// broker 退出时清掉会话登记与 Unix socket 文件（Windows 管道随句柄消失）。
+struct EndpointGuard {
+    dir: PathBuf,
+    session: String,
+    #[cfg(unix)]
+    sock_path: PathBuf,
+}
+
+impl Drop for EndpointGuard {
+    fn drop(&mut self) {
+        agent_session::remove_session(&self.dir, &self.session);
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&self.sock_path);
+    }
+}
+
+fn mcp_cmd(a: McpArgs) -> u8 {
+    let bridge = mcp::Bridge::new(a.socket, a.session);
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    match mcp::run_stdio(&bridge, stdin.lock(), &mut out) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("mcp bridge stopped: {e}");
+            2
         }
     }
 }

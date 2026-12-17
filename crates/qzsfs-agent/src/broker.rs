@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audit::AuditLog;
 use crate::policy::{DenyReason, Granularity, Op, Policy, Target, normalize_path, split_parent};
+use crate::store::hex;
 use crate::{AgentError, AgentResult, codec};
 
 pub const DEFAULT_MAX_READ_CHUNK: u64 = 256 * 1024;
@@ -216,6 +217,11 @@ impl Broker {
     #[must_use]
     pub fn policy(&self) -> &Policy {
         &self.policy
+    }
+
+    #[must_use]
+    pub fn image_uuid_hex(&self) -> String {
+        hex(&self.vol.image_uuid)
     }
 
     /// 记 `session_end`；调用方随后 drop broker（卷与密钥一起清零）。
