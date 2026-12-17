@@ -22,10 +22,13 @@ use serde::{Deserialize, Serialize};
 
 /// 传输层：一条连接、一个监听器，JSONL 一帧一行。
 pub mod frame;
+/// 按镜像的互斥锁：挂载后端与 Agent broker 共用。
+pub mod image_lock;
 /// 会话目录与注册表：会话文件、锁、存活判定、按挂载点查找。
 pub mod session;
 
 pub use frame::{Conn, Listener, connect, fetch_stat};
+pub use image_lock::ImageLock;
 pub use session::{
     SessionLock, ensure_dir, explain_dir_creation, find_by_id, find_by_mountpoint, is_mounted,
     kernel_mounts, list_sessions, make_session_id, now_secs, pid_alive, prune_stale,

@@ -309,6 +309,13 @@ mod imp {
 
     /// ── 只起控制通道，不挂载（联调协议用） ──
     fn run_control_only(opts: StartOptions) -> ExitCode {
+        let _image_lock = match qzsfs_control::ImageLock::acquire(&opts.image) {
+            Ok(lock) => lock,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(7);
+            }
+        };
         let session = match Session::start(opts) {
             Ok(s) => s,
             Err(e) => {
@@ -355,6 +362,15 @@ mod imp {
             qzsfs_device::Harden::Applied | qzsfs_device::Harden::Mitigated => {}
             other => eprintln!("H3：{}（{}）", other.code(), other.describe()),
         }
+
+        // 按镜像互斥：拿不到锁说明另一个挂载或 Agent 会话正持有这个卷。
+        let _image_lock = match qzsfs_control::ImageLock::acquire(image) {
+            Ok(lock) => lock,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(7);
+            }
+        };
 
         println!(
             "mounted {} → {} ({})",

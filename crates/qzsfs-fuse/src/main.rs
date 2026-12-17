@@ -566,6 +566,16 @@ fn run() -> ExitCode {
     };
     report_dump_hardening();
 
+    // 按镜像互斥：拿不到锁说明另一个挂载或 Agent 会话正持有这个卷，开卷前就退出。
+    let _image_lock = match qzsfs_control::ImageLock::acquire(image) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("{e}");
+            cleanup_mountpoint(mountpoint, created_mountpoint);
+            return ExitCode::from(7);
+        }
+    };
+
     let tree = match if opts.rw {
         Tree::open_rw(image, pass)
     } else {
