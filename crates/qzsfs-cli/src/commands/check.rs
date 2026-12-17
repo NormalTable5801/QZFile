@@ -10,40 +10,27 @@ use std::path::Path;
 
 use qzsfs_core::Volume;
 
-use crate::args::{self, Args, take_switch};
+use crate::args::Args;
 use crate::pass;
+
+/// `fsck` 的参数：修复开关与机器可读输出。
+#[derive(clap::Args)]
+pub(crate) struct FsckArgs {
+    /// Run the repair engine (`Volume::repair`).
+    #[arg(short = 'y')]
+    repair: bool,
+    /// Print `key=value` lines for the GUI and scripts.
+    #[arg(long)]
+    porcelain: bool,
+    #[command(flatten)]
+    other: Args,
+}
 
 /// `qzsfs fsck <镜像> [-y] [--passphrase-file 文件] [--porcelain]`
 ///
 /// 不带 `-y` 是只读扫描；带 `-y` 走修复引擎（`Volume::repair`）：先重放 journal，
 /// 只修"记账"和"命名空间"两类能确定的问题，遇到结构性损坏整体拒绝、一个字节不改。
-pub(crate) fn fsck_cmd(args: &[String]) -> Result<(), u8> {
-    let (repair, rest) = take_switch(args, "-y");
-    let (porcelain, rest) = take_switch(&rest, "--porcelain");
-    let a = args::parse_common(&rest)?;
-    let pass = pass::require_pass(a.pass)?;
-    if repair {
-        repair_cmd(&a.image, pass, porcelain)
-    } else {
-        fsck(&a.image, pass, porcelain)
-    }
-}
-
-#[derive(clap::Args)]
-pub(crate) struct FsckArgs {
-
-    #[arg(short = 'y')]
-    repair: bool,
-
-    #[arg(long)]
-    porcelain: bool,
-
-    #[command(flatten)]
-    other: Args
-
-}
-
-pub(crate) fn new_fsck_cmd(mut a: FsckArgs) -> crate::FinalResult<()> {
+pub(crate) fn fsck_cmd(mut a: FsckArgs) -> Result<(), u8> {
     a.other.resolve()?;
     let pass = pass::require_pass(a.other.pass)?;
     if a.repair {
@@ -93,12 +80,7 @@ fn repair_cmd(image: &Path, pass: Vec<u8>, porcelain: bool) -> Result<(), u8> {
 }
 
 /// `qzsfs recover <镜像> [--passphrase-file 文件]`
-pub(crate) fn recover_cmd(args: &[String]) -> Result<(), u8> {
-    let a = args::parse_common(args)?;
-    recover(&a.image, pass::require_pass(a.pass)?)
-}
-
-pub(crate) fn new_recover_cmd(mut a: Args) -> crate::FinalResult<()> {
+pub(crate) fn recover_cmd(mut a: Args) -> Result<(), u8> {
     a.resolve()?;
     recover(&a.image, pass::require_pass(a.pass)?)
 }

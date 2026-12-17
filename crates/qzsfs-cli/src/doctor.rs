@@ -47,14 +47,8 @@ impl Report {
 
 /// `qzsfs doctor <镜像> [--passphrase-file 文件]`
 ///
-/// 口令可选：不给就只查明文头那一层（结构），给了再往卷内走。参数解析交给
-/// [`crate::args::parse_common`]，doctor 没有自己的选项。
-pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
-    let a = crate::args::parse_common(args)?;
-    run(&a.image, a.pass)
-}
-
-pub(crate) fn new_cmd(mut a: Args) -> crate::FinalResult<()> {
+/// 口令可选：不给就只查明文头那一层（结构），给了再往卷内走。doctor 没有自己的选项。
+pub(crate) fn cmd(mut a: Args) -> Result<(), u8> {
     a.resolve()?;
     run(&a.image, a.pass)
 }

@@ -9,23 +9,11 @@ use std::path::Path;
 
 use qzsfs_core::Volume;
 
-use crate::args::{self, Args, take_switch};
+use crate::args::Args;
 use crate::pass;
 
 /// `qzsfs passwd <镜像> [--passphrase-file 旧] [--new-passphrase-file 新]`
-pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
-    let a = args::parse_common(args)?;
-    let old = pass::require_pass(a.pass)?;
-    let Some(new) = a.new_pass else {
-        eprintln!(
-            "changing the passphrase needs the new one: --new-passphrase-file or QZSFS_NEW_PASSPHRASE"
-        );
-        return Err(1);
-    };
-    passwd(&a.image, old, new)
-}
-
-pub(crate) fn new_passwd_cmd(mut a: Args) -> crate::FinalResult<()> {
+pub(crate) fn passwd_cmd(mut a: Args) -> Result<(), u8> {
     a.resolve()?;
     let old = pass::require_pass(a.pass)?;
     let Some(new) = a.new_pass else {
@@ -37,31 +25,18 @@ pub(crate) fn new_passwd_cmd(mut a: Args) -> crate::FinalResult<()> {
     passwd(&a.image, old, new)
 }
 
-/// `qzsfs destroy <镜像> --yes [--passphrase-file 文件]`
-pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
-    let (yes, rest) = take_switch(args, "--yes");
-    // Note here: if `yes` is false, always raise an error!!  
-    if !yes {
-        eprintln!(
-            "destroy wipes every key slot and the data cannot be recovered; add --yes and run it again to confirm"
-        );
-        return Err(1);
-    }
-    let a = args::parse_common(&rest)?;
-    destroy(&a.image, pass::require_pass(a.pass)?)
-}
-
+/// `destroy` 的参数：除通用参数外只多一个确认开关。
 #[derive(clap::Args)]
 pub(crate) struct DestroyArgs {
+    /// 确认不可恢复地销毁所有密钥槽。
     #[arg(long)]
     yes: bool,
-
     #[command(flatten)]
-    other: Args
+    other: Args,
 }
 
-pub(crate) fn new_destroy_cmd(mut a: DestroyArgs) -> crate::FinalResult<()> {
-    // let (yes, rest) = take_switch(args, "--yes");
+/// `qzsfs destroy <镜像> --yes [--passphrase-file 文件]`
+pub(crate) fn destroy_cmd(mut a: DestroyArgs) -> Result<(), u8> {
     if !a.yes {
         eprintln!(
             "destroy wipes every key slot and the data cannot be recovered; add --yes and run it again to confirm"
