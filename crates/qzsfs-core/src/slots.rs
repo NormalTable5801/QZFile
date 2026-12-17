@@ -47,6 +47,35 @@ impl Volume {
         })
     }
 
+    /// 追加一个口令槽：用当前 DEK 与新口令封一个新槽，写进第一个全零槽，再重封两份超级块。
+    ///
+    /// 已有槽原样保留；返回新槽的编号。8 个槽都占用时返回 `MountError::Format`。
+    /// KDF 参数沿用命中槽，新口令与旧口令指向同一份 DEK。
+    pub fn add_passphrase_slot(&mut self, new_pass: &[u8]) -> Result<usize, MountError> {
+        self.require_writable_slots()?;
+        if new_pass.is_empty() {
+            return Err(MountError::Format("new passphrase must not be empty"));
+        }
+
+        let header = PlainHeader::parse(&self.sb_raw)
+            .map_err(|_| MountError::Format("superblock plain header is invalid"))?;
+        let index = (0..KEY_SLOTS)
+            .find(|i| header.slot(*i).is_some_and(|s| s.iter().all(|b| *b == 0)))
+            .ok_or(MountError::Format("all key slots are in use"))?;
+
+        let params = self.current_slot_params()?;
+        let mut salt = [0u8; SALT_LEN];
+        getrandom::getrandom(&mut salt)
+            .map_err(|_| MountError::Format("system randomness is unavailable"))?;
+        let slot = seal_slot(&self.dek, new_pass, &salt, params)?;
+
+        self.rewrite_headers(&move |header: &mut [u8; BLOCK_SIZE as usize]| {
+            let at = off::KEY_SLOTS + index * SLOT_LEN;
+            header[at..at + SLOT_LEN].copy_from_slice(&slot);
+        })?;
+        Ok(index)
+    }
+
     /// 销毁：清空全部槽，再重封两份超级块。
     ///
     /// 前提是**已经解锁**：DEK 还在内存里，所以还能重封体。写到盘上之后，

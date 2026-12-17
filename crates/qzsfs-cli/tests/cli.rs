@@ -485,6 +485,42 @@ fn passwd_switches_slots_through_cli() {
 }
 
 #[test]
+fn slot_add_opens_volume_with_both_passphrases() {
+    let fx = Fixture::new("slot-add");
+    let img = fx.image.to_str().unwrap();
+    let pf = fx.pass_file.to_str().unwrap();
+    let rec_file = fx.dir.join("recovery.txt");
+    std::fs::write(&rec_file, "recovery-secret\n").unwrap();
+    let rf = rec_file.to_str().unwrap();
+
+    assert_eq!(
+        fx.run_env(&["slot-add", img, "--passphrase-file", pf], None)
+            .0,
+        1
+    );
+
+    let (code, _, err) = fx.run_env(
+        &[
+            "slot-add",
+            img,
+            "--passphrase-file",
+            pf,
+            "--new-passphrase-file",
+            rf,
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "{err}");
+
+    let (code, out, _) = fx.run_env(&["cat", img, "/hello.txt"], Some("qzsfs-test"));
+    assert_eq!(code, 0);
+    assert_eq!(out, b"hello from qzsfs\n");
+    let (code, out, _) = fx.run_env(&["cat", img, "/hello.txt"], Some("recovery-secret"));
+    assert_eq!(code, 0);
+    assert_eq!(out, b"hello from qzsfs\n");
+}
+
+#[test]
 fn destroy_needs_yes_and_makes_unlock_impossible() {
     let fx = Fixture::new("destroy");
     let img = fx.image.to_str().unwrap();

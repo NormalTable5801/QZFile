@@ -53,7 +53,7 @@ Version `0.1.1`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). Th
 | Member | Status | Available commands / features |
 |---|---|---|
 | QZSBOX | **Available** | `keygen` `export-pub` `seal` `open` `inspect` |
-| QZSFS | **Available** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
+| QZSFS | **Available** | `create` `passwd` `slot-add` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
 | GUI | **Available** (`--features gui`) | Create volume / mount / doctor / change passphrase / QZSBOX workbench / drag-and-drop import |
 
 **Known unimplemented** — explicitly rejected or failing outright:

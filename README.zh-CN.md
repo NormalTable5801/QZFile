@@ -54,7 +54,7 @@ QZFile,包含两个子功能，分别是跨平台加密卷文件系统、和一�
 | 成员 | 状态 | 可用命令/功能 |
 |---|---|---|
 | QZSBOX | **可用** | `keygen` `export-pub` `seal` `open` `inspect` |
-| QZSFS | **可用** | `create` `passwd` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
+| QZSFS | **可用** | `create` `passwd` `slot-add` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
 | GUI | **可用**（`--features gui`） | 建卷 / 挂载 / 体检 / 改密 / QZSBOX 工作台 / 拖放导入 |
 
 

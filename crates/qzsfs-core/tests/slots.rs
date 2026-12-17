@@ -97,6 +97,65 @@ fn destroy_clears_every_slot_and_keeps_format_valid() {
 }
 
 #[test]
+fn add_passphrase_slot_unlocks_with_either_and_survives_writes() {
+    let path = image("slot-add");
+    let recovery = b"recovery-pass".to_vec();
+
+    {
+        let mut vol = Volume::open_rw(&path, OLD).unwrap();
+        let index = vol.add_passphrase_slot(&recovery).unwrap();
+        assert_eq!(index, 1, "第一个空槽是 1 号");
+        let root = vol.resolve("/").unwrap();
+        vol.put_file(root, "after.txt", b"after\n").unwrap();
+    }
+
+    assert_eq!(slot_bytes_used(&path), 2);
+    for pass in [OLD, recovery.as_slice()] {
+        let mut vol = Volume::open(&path, pass).unwrap();
+        let ino = vol.resolve("/after.txt").unwrap();
+        assert_eq!(vol.read_file(ino).unwrap(), b"after\n");
+        assert_eq!(vol.fsck().unwrap().issues.len(), 0);
+    }
+    assert!(matches!(
+        Volume::open(&path, b"wrong-pass"),
+        Err(MountError::Unlock)
+    ));
+}
+
+#[test]
+fn change_passphrase_leaves_other_slots_working() {
+    let path = image("slot-add-passwd");
+    let recovery = b"recovery-pass".to_vec();
+    {
+        let mut vol = Volume::open_rw(&path, OLD).unwrap();
+        vol.add_passphrase_slot(&recovery).unwrap();
+        vol.change_passphrase(NEW).unwrap();
+    }
+    assert!(matches!(Volume::open(&path, OLD), Err(MountError::Unlock)));
+    assert!(Volume::open(&path, NEW).is_ok());
+    assert!(Volume::open(&path, &recovery).is_ok());
+}
+
+#[test]
+fn add_passphrase_slot_rejects_empty_and_full_slots() {
+    let path = image("slot-full");
+    let mut vol = Volume::open_rw(&path, OLD).unwrap();
+    assert!(matches!(
+        vol.add_passphrase_slot(b""),
+        Err(MountError::Format(_))
+    ));
+    for i in 1..qzsfs_format::KEY_SLOTS {
+        let pass = format!("extra-{i}");
+        assert_eq!(vol.add_passphrase_slot(pass.as_bytes()).unwrap(), i);
+    }
+    let too_many = vol.add_passphrase_slot(b"one-too-many");
+    assert!(matches!(too_many, Err(MountError::Format(_))));
+    drop(vol);
+    assert_eq!(slot_bytes_used(&path), qzsfs_format::KEY_SLOTS);
+    assert!(Volume::open(&path, b"extra-7").is_ok());
+}
+
+#[test]
 fn empty_new_passphrase_is_rejected() {
     let path = image("empty-new");
     let mut vol = Volume::open_rw(&path, OLD).unwrap();

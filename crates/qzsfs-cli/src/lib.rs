@@ -58,6 +58,8 @@ enum Command {
     Create(create::CreateArgs),
     /// Change the passphrase: only the matching slot changes, nothing is re-encrypted.
     Passwd(Args),
+    /// Add another passphrase slot that unlocks the same volume.
+    SlotAdd(Args),
     /// Zero every key slot; the data can no longer be recovered.
     Destroy(keys::DestroyArgs),
     /// Read-only health check (structure, geometry, sparseness).
@@ -110,9 +112,9 @@ enum Command {
 /// `unlink` 是 `rm` 的别名，和 `Command` 的 clap 定义保持一一对应；
 /// `help`（clap 自动）与 `version` 不列在这里。
 pub const SUBCOMMANDS: &[&str] = &[
-    "create", "passwd", "destroy", "doctor", "bench", "mount", "unmount", "status", "cancel",
-    "info", "ls", "cat", "recover", "fsck", "rekey", "lease", "stat", "mkdir", "rm", "unlink",
-    "rmdir", "mv", "truncate", "put",
+    "create", "passwd", "slot-add", "destroy", "doctor", "bench", "mount", "unmount", "status",
+    "cancel", "info", "ls", "cat", "recover", "fsck", "rekey", "lease", "stat", "mkdir", "rm",
+    "unlink", "rmdir", "mv", "truncate", "put",
 ];
 
 /// 解析参数并执行命令；唯一读进程 argv 的地方在这里（经 `qz-cli-support`）。
@@ -148,6 +150,7 @@ fn dispatch(command: Command) -> FinalResult<()> {
     match command {
         Command::Create(a) => create::cmd(a),
         Command::Passwd(a) => keys::passwd_cmd(a),
+        Command::SlotAdd(a) => keys::slot_add_cmd(a),
         Command::Destroy(a) => keys::destroy_cmd(a),
         Command::Doctor(a) => doctor::cmd(a),
         Command::Bench(a) => bench::cmd(a),

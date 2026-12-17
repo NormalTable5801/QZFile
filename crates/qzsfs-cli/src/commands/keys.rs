@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! `passwd` / `destroy`：动密钥槽。
+//! `passwd` / `slot-add` / `destroy`：动密钥槽。
 //!
-//! 两个都是"已经解锁才能做"的动作：DEK 在内存里，改密与销毁都只是重新封装它。
+//! 三个都是"已经解锁才能做"的动作：DEK 在内存里，改密、加槽与销毁都只是重新封装它。
 
 use std::path::Path;
 
@@ -23,6 +23,34 @@ pub(crate) fn passwd_cmd(mut a: Args) -> Result<(), u8> {
         return Err(1);
     };
     passwd(&a.image, old, new)
+}
+
+/// `qzsfs slot-add <镜像> [--passphrase-file 已有] [--new-passphrase-file 新]`
+///
+/// 用已有口令解锁，把 DEK 用新口令再封进一个空槽：之后任一口令都能开卷。
+pub(crate) fn slot_add_cmd(mut a: Args) -> Result<(), u8> {
+    a.resolve()?;
+    let old = pass::require_pass(a.pass)?;
+    let Some(new) = a.new_pass else {
+        eprintln!(
+            "adding a passphrase slot needs the new passphrase: --new-passphrase-file or QZSFS_NEW_PASSPHRASE"
+        );
+        return Err(1);
+    };
+    slot_add(&a.image, old, new)
+}
+
+fn slot_add(image: &Path, old: Vec<u8>, new: Vec<u8>) -> Result<(), u8> {
+    if new.is_empty() {
+        eprintln!("new passphrase must not be empty");
+        return Err(1);
+    }
+    let mut vol = Volume::open_rw(image, &old).map_err(crate::exit_of)?;
+    let index = vol.add_passphrase_slot(&new).map_err(crate::exit_of)?;
+    println!("passphrase slot added: {}", image.display());
+    println!("  slot {index} now holds the new passphrase; existing slots are untouched");
+    println!("  volume data was not re-encrypted: same DEK, only the slot wrapping it was added");
+    Ok(())
 }
 
 /// `destroy` 的参数：除通用参数外只多一个确认开关。

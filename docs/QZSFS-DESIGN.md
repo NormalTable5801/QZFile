@@ -440,6 +440,7 @@ qzsfs cancel <task>             # cancel long tasks such as fsck/rekey
 qzsfs info qzsfs.bin            # nominal capacity, physical usage, usage rate, key slots, cipher suite, profile summary
 qzsfs doctor qzsfs.bin          # compliance check: does it satisfy Strict Profile (no target-platform parameter)
 qzsfs passwd qzsfs.bin          # rekey / add or remove key slots / add a key file
+qzsfs slot-add qzsfs.bin        # add one more passphrase slot: same DEK, new passphrase
 qzsfs fsck qzsfs.bin -n         # check only; -y repairs automatically
 qzsfs bench qzsfs.bin --size 1G # three groups: sequential/random/metadata
 qzsfs recover qzsfs.bin         # offline journal replay
