@@ -43,6 +43,8 @@ QZFile,包含两个子功能，分别是跨平台加密卷文件系统、和一�
 
 它们共用四条原则：单一 profile（无兼容开关）、语义零降级、未知即拒绝、不自行实现任何密码原语。
 
+QZSFS 另外提供 Agent 模式：一个卷处于锁定、通过挂载进入人态、或通过 `qzsfs-agent` 进入 Agent 态三者之一；Agent 态在默认拒绝的路径策略下向 MCP 客户端开放四个工具（`vault_list`、`vault_stat`、`vault_read`、`vault_write`）。同一镜像上人态挂载与 Agent 会话互斥，每次允许或拒绝的工具调用都写入 HMAC 审计链。
+
 ![QZSFS 块级结构：沿镜像块地址轴依次是超级块、Journal、inode 表、Nonce 区、Tag 区与 Data 区；一个数据块的密文、nonce、tag 落在三处；文件按 目录项 → inode → extent → 数据块 找到自己的块](src/QZSFS-Block-Level-Layout-CN.png)
 
 *8 GiB 镜像的块级结构。一个数据块的密文、nonce、tag 落在三个不同的区，文件靠 目录项 → inode → extent → 数据块 这条链找到自己的块；字节级规则见 [QZSFS SPEC](docs/SPEC.md)。*
@@ -55,7 +57,8 @@ QZFile,包含两个子功能，分别是跨平台加密卷文件系统、和一�
 |---|---|---|
 | QZSBOX | **可用** | `keygen` `export-pub` `seal` `open` `inspect` |
 | QZSFS | **可用** | `create` `passwd` `slot-add` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
-| GUI | **可用**（`--features gui`） | 建卷 / 挂载 / 体检 / 改密 / QZSBOX 工作台 / 拖放导入 |
+| GUI | **可用**（`--features gui`） | 建卷 / 挂载 / 体检 / 改密 / 恢复口令 / QZSBOX 工作台 / 拖放导入 / AI 开放粒度面板 |
+| Agent 模式 | **可用**（`qzsfs-agent`） | `serve` `mcp` `tree` `policy show` `policy set` `audit verify`；stdio MCP 桥；15/30/60 分钟会话 |
 
 
 
@@ -77,6 +80,7 @@ QZFile,包含两个子功能，分别是跨平台加密卷文件系统、和一�
 - 位置绑定：块 AAD = `block_id ‖ class`，目录项额外绑 `parent_inode ‖ dir_generation`——换块号、换类别、把条目搬到别的目录都解不开
 - 拒绝口径：未知版本、未定义 feature 位、非零保留位、`capsule_type=2`，一律拒绝，没有"宽容读"分支
 - 口令：不写成命令行参数（会进 `ps` 与 shell 历史），只走 `--passphrase-fd` / `--passphrase-file` / 环境变量；GUI 里没有口令输入框，一律 spawn 独立 `qzsfs-unlock`，两个子进程之间只连一根管道
+- Agent 访问：默认拒绝；按路径配置 `read`（list/stat/read）、`write_only`（仅目录本身 stat 与写入，覆盖需 `allow_overwrite`）或 `rw`（list/stat/read/write），从最近祖先继承。每个镜像同时只允许一个会话；读取单次上限 256 KiB、会话累计 8 MiB，写入单次上限 16 MiB，会话 TTL 为 15/30/60 分钟。每次允许或拒绝的工具调用进入 HMAC-SHA256 审计链，尾部有封存的 anchor（`qzsfs-agent audit verify`）
 
 **做不到**：
 
@@ -85,6 +89,7 @@ QZFile,包含两个子功能，分别是跨平台加密卷文件系统、和一�
 - **抗勒索 / 抗删除**。没有第二份副本；`destroy` 清空密钥槽后数据不可恢复
 - **隐藏卷**（deniable）。一期不做，也不预留格式位
 - **平台等价**。防截屏只在 Windows 且只挡口令小窗；禁 dump 在 Linux 是 `Applied`，Windows 只到 `Mitigated`
+- **Agent 数据流出**。broker 只控制开放哪些保险箱路径，不控制 MCP 客户端或模型提供商如何处理已读到的内容；被允许读取的内容可能离开本机。MCP 工具不提供删除、重命名、移动，写入也不会创建父目录
 
 14 条威胁的对策、落点、当前状态见 [威胁模型](docs/THREAT-MODEL.md)。
 
@@ -112,7 +117,7 @@ rustup default 1.98.0                            # 影响当前默认工具链
 Linux 需 `fuse3`（`libfuse3-dev`）；跑 GUI 再加中文字体：`fonts-noto-cjk`（Debian 系）/ `noto-fonts-cjk`（Arch）。
 
 ```bash
-cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs
+cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs -p qzsfs-agent -p qzsfs-unlock
 cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
 ```
 
@@ -147,7 +152,19 @@ qzsbox open       --key me.key --in secret.bin --out secret.zip
 qzsbox inspect    secret.bin                        # 不解密看头：收件人指纹、大小、块数
 ```
 
-口令三种给法，**不接受命令行明文**：`--passphrase-fd <n>`（读一帧 `[u32 LE len][bytes]`）、`--passphrase-file <文件>`（取首行）、环境变量 `QZSFS_PASSPHRASE` / `QZSBOX_PASSPHRASE`。完整命令面见 `qzsfs help` / `qzsbox help`；退出码 0–9 与 errno 映射见 [错误码表](docs/ERRORS.md)。
+Agent 模式——把选定路径开放给 MCP 客户端：
+
+```bash
+qzsfs-agent tree vault.bin                                  # 目录树与当前策略
+qzsfs-agent policy set vault.bin --policy-file policy.json  # 校验并封存策略
+qzsfs-agent serve vault.bin --ttl-minutes 30                # 启动 broker；策略在启动时冻结
+qzsfs-agent mcp                                             # 供客户端连接的 stdio MCP 桥
+qzsfs-agent audit verify vault.bin                          # 校验审计链与尾部 anchor
+```
+
+策略默认拒绝，规则以规范化的小写绝对路径为键，粒度可选 `read`、`write_only` 或 `rw`，子规则覆盖继承规则。MCP 工具为 `vault_list`、`vault_stat`、`vault_read`、`vault_write`；没有删除、重命名、移动工具，写入也不会创建父目录。GUI 里的流程是：解锁卷、加载目录树与策略、修改并保存策略、启动 AI 会话，然后复制 MCP 客户端配置片段；保存策略只对下一次会话生效，不影响正在运行的会话。限制与文件位置见 [docs/AGENT-MODE.md](docs/AGENT-MODE.md)。
+
+口令三种给法，**不接受命令行明文**：`--passphrase-fd <n>`（读一帧 `[u32 LE len][bytes]`）、`--passphrase-file <文件>`（取首行）、环境变量 `QZSFS_PASSPHRASE` / `QZSBOX_PASSPHRASE`。完整命令面见 `qzsfs help` / `qzsbox help` / `qzsfs-agent help`；退出码 0–9 与 errno 映射见 [错误码表](docs/ERRORS.md)。
 
 ## 仓库结构
 

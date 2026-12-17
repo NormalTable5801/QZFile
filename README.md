@@ -42,6 +42,8 @@ QZFile contains two sub-features: a cross-platform encrypted volume file system,
 
 They share four principles: a single profile (no compatibility switches), zero semantic downgrade, reject anything unknown, and never implement a cryptographic primitive yourself.
 
+QZSFS also has an agent mode: a volume is either locked, opened in human mode through a mount, or opened in agent mode through `qzsfs-agent`, which exposes four MCP tools (`vault_list`, `vault_stat`, `vault_read`, `vault_write`) under a default-deny path policy. Human mounts and agent sessions are mutually exclusive per image, and every allowed or denied tool call is appended to an HMAC-chained audit log.
+
 ![QZSFS block-level layout: superblock, journal, inode table, nonce area, tag area and data area along the block address axis of the image; one data block's ciphertext, nonce and tag live in three places; a file reaches its blocks through dir entry → inode → extent → data block](src/QZSFS-Block-Level-Layout-EN.png)
 
 *Block layout of an 8 GiB image. Ciphertext, nonce and tag of a single data block sit in three separate areas, and a file walks dir entry → inode → extent → data block to find its own; the byte-level rules are in the [QZSFS SPEC](docs/SPEC.md).*
@@ -54,7 +56,8 @@ Version `0.1.1`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). Th
 |---|---|---|
 | QZSBOX | **Available** | `keygen` `export-pub` `seal` `open` `inspect` |
 | QZSFS | **Available** | `create` `passwd` `slot-add` `info` `ls` `cat` `stat` `put` `mkdir` `rm` `rmdir` `mv` `truncate` `recover` `fsck` `doctor` `bench` `mount` `unmount` `status` `cancel` `destroy` |
-| GUI | **Available** (`--features gui`) | Create volume / mount / doctor / change passphrase / QZSBOX workbench / drag-and-drop import |
+| GUI | **Available** (`--features gui`) | Create volume / mount / doctor / change passphrase / recovery passphrase / QZSBOX workbench / drag-and-drop import / agent access panel |
+| Agent mode | **Available** (`qzsfs-agent`) | `serve` `mcp` `tree` `policy show` `policy set` `audit verify`; stdio MCP bridge; 15/30/60 minute sessions |
 
 **Known unimplemented** — explicitly rejected or failing outright:
 
@@ -74,6 +77,7 @@ Criteria and numbers from each real run are not archived separately; see `git lo
 - Position binding: block AAD = `block_id ‖ class`; directory entries additionally bind `parent_inode ‖ dir_generation` — swapping a block number, changing a class, or moving an entry into another directory all fail to decrypt
 - Rejection policy: unknown version, undefined feature bits, non-zero reserved bits, `capsule_type=2` — all rejected, with no "lenient read" branch
 - Passphrase: never a command-line argument (it would land in `ps` and the shell history); only `--passphrase-fd` / `--passphrase-file` / environment variables. The GUI has no passphrase field: it always spawns a separate `qzsfs-unlock`, connected to the child by a single pipe
+- Agent access: default deny; per-path rules are `read` (list/stat/read), `write_only` (directory stat and write only; overwriting requires `allow_overwrite`), or `rw` (list/stat/read/write), inherited from the nearest ancestor. One session per image; reads are capped at 256 KiB per call and 8 MiB per session, writes at 16 MiB per call, and sessions expire after 15/30/60 minutes. Each allowed or denied tool call enters an HMAC-SHA256 chain with a sealed tail anchor (`qzsfs-agent audit verify`)
 
 **What it cannot do**:
 
@@ -82,6 +86,7 @@ Criteria and numbers from each real run are not archived separately; see `git lo
 - **Ransomware / deletion resistance.** There is no second copy; `destroy` wipes the key slots and the data is unrecoverable
 - **Hidden (deniable) volumes.** Not in this phase, and no format bits reserved
 - **Platform equivalence.** Screenshot protection exists on Windows only and covers the passphrase window only; dump suppression is `Applied` on Linux but only `Mitigated` on Windows
+- **Agent data flow.** The broker controls which vault paths are open, not what an MCP client or model provider does with content it has read; allowed content can leave the machine. MCP tools do not delete, rename or move files, and writes do not create parent directories
 
 Countermeasures, enforcement points, and current status for the 14 threats are in the [threat model](docs/THREAT-MODEL.md).
 
@@ -109,7 +114,7 @@ rustup default 1.98.0                            # affects the current default t
 Linux needs `fuse3` (`libfuse3-dev`); for the GUI add CJK fonts: `fonts-noto-cjk` (Debian family) / `noto-fonts-cjk` (Arch).
 
 ```bash
-cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs
+cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs -p qzsfs-agent -p qzsfs-unlock
 cargo build --release -p qzsfs-gui --features gui    # the GUI requires the feature
 ```
 
@@ -144,7 +149,19 @@ qzsbox open       --key me.key --in secret.bin --out secret.zip
 qzsbox inspect    secret.bin                        # inspect the header without decrypting: recipient fingerprint, size, block count
 ```
 
-Three ways to supply a passphrase, **never plaintext on the command line**: `--passphrase-fd <n>` (reads one frame `[u32 LE len][bytes]`), `--passphrase-file <file>` (first line), environment variables `QZSFS_PASSPHRASE` / `QZSBOX_PASSPHRASE`. The full command surface is in `qzsfs help` / `qzsbox help`; exit codes 0–9 and the errno mapping are in the [error code table](docs/ERRORS.md).
+Agent mode — open selected paths to an MCP client:
+
+```bash
+qzsfs-agent tree vault.bin                                  # directory tree and current policy
+qzsfs-agent policy set vault.bin --policy-file policy.json  # validate and seal the policy
+qzsfs-agent serve vault.bin --ttl-minutes 30                # start the broker; policy is frozen at start
+qzsfs-agent mcp                                             # stdio MCP bridge for the client
+qzsfs-agent audit verify vault.bin                          # verify the audit chain and tail anchor
+```
+
+Policy is default-deny. Rules are keyed by normalized lowercase absolute path and use `read`, `write_only`, or `rw`; child rules override inherited ones. The MCP tools are `vault_list`, `vault_stat`, `vault_read` and `vault_write`. There is no delete, rename or move tool, and writes do not create parent directories. In the GUI, unlock the volume, load the tree and policy, edit the rules, save the policy, then start an AI session and copy the MCP client snippet; saving a policy affects the next session, not the running one. Limits and file locations are in [docs/AGENT-MODE.md](docs/AGENT-MODE.md).
+
+Three ways to supply a passphrase, **never plaintext on the command line**: `--passphrase-fd <n>` (reads one frame `[u32 LE len][bytes]`), `--passphrase-file <file>` (first line), environment variables `QZSFS_PASSPHRASE` / `QZSBOX_PASSPHRASE`. The full command surface is in `qzsfs help` / `qzsbox help` / `qzsfs-agent help`; exit codes 0–9 and the errno mapping are in the [error code table](docs/ERRORS.md).
 
 ## Repository layout
 
