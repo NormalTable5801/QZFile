@@ -8,151 +8,182 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::args::{parse_fd, take_value};
 use crate::mount::{cancel, mount, status, unmount};
 
-struct MountArgs {
+/// `mount` 的参数。
+#[derive(clap::Args)]
+pub(crate) struct MountArgs {
+    /// Image file path.
     image: PathBuf,
-    /// `None` = 产品自己挑一个临时挂载点（F14）。
+    /// Mount point; when omitted a temporary directory is chosen (F14).
     mountpoint: Option<PathBuf>,
+    /// Mount read-write (alias: `--read-write`).
+    #[arg(long, alias = "read-write")]
     rw: bool,
+    /// Read the passphrase from a file.
+    #[arg(long = "passphrase-file", value_name = "FILE")]
     pass_file: Option<String>,
+    /// Read one passphrase frame from an inherited fd.
+    #[arg(
+        long = "passphrase-fd",
+        value_name = "N",
+        value_parser = clap::value_parser!(i32).range(0..)
+    )]
     pass_fd: Option<i32>,
-    /// 控制通道目录；`None` 表示关掉（`--no-control`）。
-    /// `Some("")` 表示用默认目录（`--control`），`Some(dir)` 表示 `--control=dir`。
+    /// Control channel directory (`--control` uses the default; `--control=DIR` overrides it);
+    /// `--no-control` turns it off.
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        conflicts_with = "no_control"
+    )]
     control: Option<String>,
-    /// 会话 id（`--session-id=ID`）。GUI 自己起会话时用它对齐记录。
+    /// Disable the control channel.
+    #[arg(long)]
+    no_control: bool,
+    /// Session id (`--session-id=ID`); the GUI uses it to match its records.
+    #[arg(long = "session-id", value_name = "ID")]
     session_id: Option<String>,
-    /// 原样转发给后端的挂载选项（`--allow-other` / `--default-permissions`）。
-    opts: Vec<&'static str>,
+    /// Forwarded mount option for the backend.
+    #[arg(long)]
+    allow_other: bool,
+    /// Forwarded mount option for the backend.
+    #[arg(long)]
+    default_permissions: bool,
 }
 
 /// `qzsfs mount <镜像> [挂载点] [--rw] [--passphrase-file 文件]`
 ///
 /// 只解析、只校验位置参数（镜像必填、挂载点可选），挂载本身交给后端二进制。
-pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
-    let m = parse(args)?;
+pub(crate) fn mount_cmd(m: MountArgs) -> Result<(), u8> {
+    let mut extra: Vec<&'static str> = Vec::new();
+    if m.allow_other {
+        extra.push("--allow-other");
+    }
+    if m.default_permissions {
+        extra.push("--default-permissions");
+    }
+    // 控制通道默认开：`--no-control` 关掉，`--control=DIR` 换目录。
+    let control = if m.no_control {
+        None
+    } else {
+        Some(m.control.unwrap_or_default())
+    };
     mount(crate::mount::MountRequest {
         image: &m.image,
         mountpoint: m.mountpoint.as_deref(),
         rw: m.rw,
         pass_file: m.pass_file.as_deref(),
         pass_fd: m.pass_fd,
-        control: m.control.as_deref(),
+        control: control.as_deref(),
         session_id: m.session_id.as_deref(),
-        extra: &m.opts,
+        extra: &extra,
     })
 }
 
-fn parse(args: &[String]) -> Result<MountArgs, u8> {
-    let mut positional: Vec<PathBuf> = Vec::new();
-    let mut rw = false;
-    let mut pass_file: Option<String> = None;
-    let mut pass_fd: Option<i32> = None;
-    let mut opts: Vec<&'static str> = Vec::new();
-    let mut control = Some(String::new());
-    let mut session_id: Option<String> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        match arg {
-            "--rw" | "--read-write" => {
-                rw = true;
-                i += 1;
-            }
-            "--allow-other" => {
-                opts.push("--allow-other");
-                i += 1;
-            }
-            "--default-permissions" => {
-                opts.push("--default-permissions");
-                i += 1;
-            }
-            "--no-control" => {
-                control = None;
-                i += 1;
-            }
-            other if other.starts_with("--control=") => {
-                control = Some(other["--control=".len()..].to_string());
-                i += 1;
-            }
-            other if other.starts_with("--session-id=") => {
-                session_id = Some(other["--session-id=".len()..].to_string());
-                i += 1;
-            }
-            "--passphrase-file" => {
-                pass_file = Some(take_value(args, &mut i, arg)?.to_string());
-            }
-            other if other.starts_with("--passphrase-fd=") => {
-                let raw = &other["--passphrase-fd=".len()..];
-                pass_fd = Some(parse_fd(
-                    raw,
-                    "--passphrase-fd",
-                    "a non-negative integer fd",
-                    true,
-                )?);
-                i += 1;
-            }
-            other if other.starts_with("--") => {
-                eprintln!("unknown argument {other}");
-                return Err(1);
-            }
-            other => {
-                positional.push(PathBuf::from(other));
-                i += 1;
-            }
-        }
-    }
-    match positional.as_slice() {
-        [image] => Ok(MountArgs {
-            image: image.clone(),
-            mountpoint: None,
-            rw,
-            pass_file,
-            pass_fd,
-            control,
-            session_id,
-            opts,
-        }),
-        [image, mnt] => Ok(MountArgs {
-            image: image.clone(),
-            mountpoint: Some(mnt.clone()),
-            rw,
-            pass_file,
-            pass_fd,
-            control,
-            session_id,
-            opts,
-        }),
-        _ => {
-            eprintln!(
-                "usage: qzsfs mount <image> [mount-point] [--rw] [--passphrase-file FILE] [--passphrase-fd N]\\n\\
-                 [--allow-other] [--default-permissions]"
-            );
-            Err(1)
-        }
-    }
+/// `qzsfs unmount <挂载点>`
+#[derive(clap::Args)]
+pub(crate) struct UnmountArgs {
+    /// Mount point to unmount.
+    #[arg(value_name = "MOUNT_POINT")]
+    mount_point: String,
 }
 
-/// `qzsfs unmount <挂载点>`
-pub(crate) fn unmount_cmd(args: &[String]) -> Result<(), u8> {
-    let pos: Vec<&String> = args.iter().filter(|x| !x.starts_with("--")).collect();
-    match pos.as_slice() {
-        [mnt] => unmount(Path::new(mnt.as_str())),
-        _ => {
-            eprintln!("usage: qzsfs unmount <mount-point>");
-            Err(1)
-        }
-    }
+pub(crate) fn unmount_cmd(a: UnmountArgs) -> Result<(), u8> {
+    unmount(Path::new(&a.mount_point))
 }
 
 /// `qzsfs status [--json]`
-pub(crate) fn status_cmd(args: &[String]) -> Result<(), u8> {
-    status(args.iter().any(|x| x == "--json"))
+#[derive(clap::Args)]
+pub(crate) struct StatusArgs {
+    /// Print JSON.
+    #[arg(long)]
+    json: bool,
 }
 
-/// `qzsfs cancel [--json] [任务]`
-pub(crate) fn cancel_cmd(args: &[String]) -> Result<(), u8> {
-    let target = args.iter().find(|x| !x.starts_with("--json")).cloned();
-    cancel(target.as_deref())
+pub(crate) fn status_cmd(a: StatusArgs) -> Result<(), u8> {
+    status(a.json)
+}
+
+/// `qzsfs cancel [--all] [任务]`
+#[derive(clap::Args)]
+pub(crate) struct CancelArgs {
+    /// Cancel every control session.
+    #[arg(long, conflicts_with = "target")]
+    all: bool,
+    /// Session id, prefix, or mount point to cancel; omitting both cancels every session.
+    target: Option<String>,
+}
+
+pub(crate) fn cancel_cmd(a: CancelArgs) -> Result<(), u8> {
+    cancel(if a.all { None } else { a.target.as_deref() })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        command: TestCommand,
+    }
+
+    #[derive(clap::Subcommand)]
+    enum TestCommand {
+        Mount(MountArgs),
+        Cancel(CancelArgs),
+    }
+
+    fn parse(args: &[&str]) -> Result<TestCommand, clap::Error> {
+        TestCli::try_parse_from(std::iter::once("qzsfs").chain(args.iter().copied()))
+            .map(|parsed| parsed.command)
+    }
+
+    #[test]
+    fn mount_control_accepts_optional_directory() {
+        let TestCommand::Mount(m) = parse(&["mount", "img", "--control"]).unwrap() else {
+            panic!("expected mount");
+        };
+        assert_eq!(m.control.as_deref(), Some(""));
+
+        let TestCommand::Mount(m) =
+            parse(&["mount", "img", "/mnt/vault", "--control=/tmp/qz"]).unwrap()
+        else {
+            panic!("expected mount");
+        };
+        assert_eq!(m.mountpoint.as_deref(), Some(Path::new("/mnt/vault")));
+        assert_eq!(m.control.as_deref(), Some("/tmp/qz"));
+
+        let TestCommand::Mount(m) = parse(&["mount", "img", "--control", "/mnt/vault"]).unwrap()
+        else {
+            panic!("expected mount");
+        };
+        assert_eq!(m.mountpoint.as_deref(), Some(Path::new("/mnt/vault")));
+        assert_eq!(m.control.as_deref(), Some(""));
+        assert!(parse(&["mount", "img", "--control", "--no-control"]).is_err());
+    }
+
+    #[test]
+    fn cancel_accepts_all_and_rejects_conflicting_target() {
+        let TestCommand::Cancel(a) = parse(&["cancel", "--all"]).unwrap() else {
+            panic!("expected cancel");
+        };
+        assert!(a.all);
+        assert_eq!(a.target, None);
+
+        let TestCommand::Cancel(a) = parse(&["cancel", "abc123"]).unwrap() else {
+            panic!("expected cancel");
+        };
+        assert!(!a.all);
+        assert_eq!(a.target.as_deref(), Some("abc123"));
+
+        assert!(parse(&["cancel", "--all", "abc123"]).is_err());
+    }
 }

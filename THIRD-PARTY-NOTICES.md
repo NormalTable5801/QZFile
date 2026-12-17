@@ -5,7 +5,7 @@ This file records every third-party component whose code, binaries, or data end 
 obligations that follow. It is generated from `Cargo.lock` and refreshed on every dependency change.
 
 - Project copyright: `Copyright (C) 2026 QZFile contributors`
-- Inventory snapshot: 2026-12-09, `Cargo.lock` as committed at v0.1.0, **401 registry crates**
+- Inventory snapshot: 2026-12-17, `Cargo.lock` as committed at `pr/lro-steven-aq`, **423 registry crates**
 
 ## 1. Components that carry obligations
 
@@ -53,22 +53,24 @@ No CJK font is embedded; Chinese text is rendered through a system font found at
 
 ## 2. Everything else
 
-The remaining 397 crates are permissive and are used under one of these, in descending frequency:
+The remaining 417 crates are permissive and are used under one of these, in descending frequency:
 
 | License expression | Crates |
 |---|---|
-| `MIT OR Apache-2.0` | 188 |
-| `MIT` | 78 |
-| `Apache-2.0 OR MIT` / `MIT/Apache-2.0` / `MIT / Apache-2.0` | 59 |
-| `Apache-2.0` (alone or with LLVM exception) | 19 |
-| `Zlib` variants | 14 |
+| `MIT OR Apache-2.0` | 206 |
+| `MIT` | 79 |
+| `Apache-2.0 OR MIT` / `MIT/Apache-2.0` / `Apache-2.0/MIT` / `MIT / Apache-2.0` | 60 |
+| `Zlib` variants | 20 |
+| `Apache-2.0` (alone, with LLVM exception, or `AND MIT`) | 19 |
 | `BSD-3-Clause` variants | 9 |
 | `Unlicense` variants | 6 |
 | `Unicode-3.0` | 6 |
-| `BSL-1.0` | 2 |
 | `0BSD` variants | 4 |
-| `ISC` | 1 |
+| `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 |
+| `BSL-1.0` | 2 |
 | `CC0-1.0` variants | 2 |
+| `ISC` | 1 |
+| `MIT OR Apache-2.0 OR BSD-1-Clause` | 1 |
 
 All of them sit inside the allow-list in [deny.toml](deny.toml), which `cargo deny check licenses` enforces in CI. No
 crate is used under a copyleft term other than the two `winfsp` ones listed above.

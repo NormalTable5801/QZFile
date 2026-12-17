@@ -39,6 +39,7 @@ qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
 serde_json.workspace = true
 # F14：默认挂载点里的 6 位卷指纹（blake3(卷绝对路径) 前 6 位）。
 blake3.workspace = true
+clap.workspace = true
 
 # F14：父进程要忽略 Ctrl-C，把收尾唯一地交给后端。
 # Unix 走 libc（已在上面）；Windows 要 SetConsoleCtrlHandler，只补这一个 feature。

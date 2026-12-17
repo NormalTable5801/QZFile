@@ -72,6 +72,8 @@ bech32 = "0.11"
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# CLI 参数解析（仅 qzsfs-cli）。MIT OR Apache-2.0，已在 deny.toml 许可白名单内。
+clap = { version = "4", features = ["derive"] }
 
 # QZSFS 加密层（阶段 4）。aes-gcm / aes-siv 在 §3 白名单内；hmac 是第一次新增，见依赖清单。
 aes-gcm = "0.10"

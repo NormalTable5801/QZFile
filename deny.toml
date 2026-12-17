@@ -21,6 +21,8 @@ confidence-threshold = 0.9
 # 第三方依赖仍全部受白名单约束；跨许可的组合关系见 THIRD-PARTY-NOTICES.md。
 private = { ignore = true }
 # 白名单只增不改：新增一条许可必须走一次 review。
+# `clap`（qzsfs-cli 的参数解析）及其 15 个传递依赖全部是 MIT OR Apache-2.0 / MIT，
+# 已落在下面已有条目内，本次不新增许可（2026-12-17，PR #8 复核）。
 # 注意 WinFsp 本身是 GPLv3 + FLOSS 例外（动态链接、随包分发），
 # 它不是 crate 依赖，因此不出现在这里，见 docs/DEPENDENCIES.md §4。
 allow = [

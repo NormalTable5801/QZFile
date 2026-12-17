@@ -6,6 +6,19 @@
 //! 规则 2：功能要么实现、要么明确拒绝，不静默降级。这两条命令**不碰镜像**，
 //! 只打印"没实现"和"现在能做什么"，退出码 9（docs/ERRORS.md 的"未实现"）。
 
+use std::ffi::OsString;
+
+/// 未实现命令的参数占位：接收并忽略尾部参数，保证调用到达明确拒绝（退出码 9）。
+#[derive(clap::Args)]
+pub(crate) struct RefusedArgs {
+    #[arg(
+        value_name = "ARG",
+        trailing_var_arg = true,
+        allow_hyphen_values = true
+    )]
+    _args: Vec<OsString>,
+}
+
 pub(crate) fn rekey() -> Result<(), u8> {
     eprintln!(
         "rekey rewrites every data block (needed only when write_ops approaches 2^32); not implemented in this version"

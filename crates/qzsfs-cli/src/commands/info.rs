@@ -12,13 +12,23 @@ use qzsfs_core::Volume;
 use qzsfs_device::fs::{Alloc, allocated_bytes};
 use qzsfs_format::PlainHeader;
 
-use crate::args::{self, take_switch};
+use crate::args::Args;
 use crate::render::hex;
 
-pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
-    let (porcelain, rest) = take_switch(args, "--porcelain");
-    let a = args::parse_common(&rest)?;
-    info(&a.image, a.pass.as_deref(), porcelain)
+/// `info` 的参数：只读摘要，口令可选。
+#[derive(clap::Args)]
+pub(crate) struct InfoArgs {
+    /// Print `key=value` lines for the GUI and scripts.
+    #[arg(long)]
+    porcelain: bool,
+    #[command(flatten)]
+    other: Args,
+}
+
+/// `qzsfs info <镜像> [--porcelain] [--passphrase-file 文件]`
+pub(crate) fn cmd(mut a: InfoArgs) -> Result<(), u8> {
+    a.other.resolve()?;
+    info(&a.other.image, a.other.pass.as_deref(), a.porcelain)
 }
 
 /// 只读第一个块。比块还短的镜像在这里就报 2。

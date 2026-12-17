@@ -10,8 +10,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     ignore_sigpipe();
-    let args: Vec<String> = qz_cli_support::args();
-    match qzsfs_cli::run(&args) {
+    match qzsfs_cli::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => ExitCode::from(code),
     }

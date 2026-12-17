@@ -10,13 +10,43 @@ use std::path::PathBuf;
 
 use qzsfs_format::Layout;
 
-use crate::args::{parse_fd, take_value};
 use crate::pass;
 use crate::render::{hex, human};
-use crate::usage;
 
-pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
-    let a = parse(args)?;
+/// `create` 的参数：它有自己的选项，而且**不需要**已有镜像。
+#[derive(clap::Args)]
+pub(crate) struct CreateArgs {
+    /// Image file to create.
+    image: PathBuf,
+    /// Nominal capacity (bytes), default 8 GiB; 64M-16T, base 1024, 4 KiB aligned.
+    #[arg(long, value_name = "SIZE", default_value = "8G", value_parser = qzsfs_format::parse_size)]
+    size: u64,
+    /// Volume label.
+    #[arg(long, value_name = "NAME", default_value = "QZSFS")]
+    label: String,
+    /// Overwrite the target if it already exists.
+    #[arg(long)]
+    force: bool,
+    /// Read the passphrase from a file.
+    #[arg(long = "passphrase-file", value_name = "FILE")]
+    pass_file: Option<PathBuf>,
+    /// Read one passphrase frame from an inherited fd.
+    #[arg(
+        long = "passphrase-fd",
+        value_name = "N",
+        value_parser = clap::value_parser!(i32).range(0..)
+    )]
+    pass_fd: Option<i32>,
+}
+
+/// `qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件 | --passphrase-fd N]`
+pub(crate) fn cmd(a: CreateArgs) -> Result<(), u8> {
+    let pass = match (&a.pass_file, a.pass_fd) {
+        (Some(f), _) => Some(pass::read_pass_file(&f.to_string_lossy())?),
+        (None, Some(fd)) => Some(pass::read_pass_fd(fd)?),
+        (None, None) => std::env::var_os("QZSFS_PASSPHRASE")
+            .map(|e| e.to_string_lossy().into_owned().into_bytes()),
+    };
 
     let layout = Layout::from_size_bytes(a.size).map_err(|e| {
         eprintln!("invalid capacity: {e}");
@@ -24,7 +54,7 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
         1
     })?;
 
-    let Some(pass) = a.pass else {
+    let Some(pass) = pass else {
         eprintln!(
             "creating an image needs a passphrase: pass --passphrase-file or set QZSFS_PASSPHRASE"
         );
@@ -113,97 +143,4 @@ pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
     );
     println!("  write_ops  {}", report.write_ops);
     Ok(())
-}
-
-/// `create` 的参数。单独解析：它有三个自己的选项，而且**不需要**已有镜像。
-struct CreateArgs {
-    image: PathBuf,
-    /// 标称容量（字节），默认 8 GiB。
-    size: u64,
-    label: String,
-    force: bool,
-    pass: Option<Vec<u8>>,
-}
-
-/// `qzsfs create <镜像> [--size 8G] [--label 名字] [--force] [--passphrase-file 文件 | --passphrase-fd N]`
-fn parse(args: &[String]) -> Result<CreateArgs, u8> {
-    let mut positional: Vec<String> = Vec::new();
-    let mut size: Option<u64> = None;
-    let mut label: Option<String> = None;
-    let mut force = false;
-    let mut pass: Option<Vec<u8>> = None;
-    let mut pass_fd: Option<i32> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        match arg {
-            "--size" => {
-                let v = take_value(args, &mut i, arg)?;
-                size = Some(qzsfs_format::parse_size(v).map_err(|e| {
-                    eprintln!("cannot parse --size: {v} ({e}; examples: 8G / 512M)");
-                    1
-                })?);
-            }
-            "--label" => {
-                label = Some(take_value(args, &mut i, arg)?.to_string());
-            }
-            "--force" => {
-                force = true;
-                i += 1;
-            }
-            "--passphrase-fd" => {
-                let raw = take_value(args, &mut i, arg)?;
-                pass_fd = Some(parse_fd(raw, arg, "a non-negative integer", true)?);
-            }
-            other if other.starts_with("--passphrase-fd=") => {
-                let raw = &other["--passphrase-fd=".len()..];
-                pass_fd = Some(parse_fd(
-                    raw,
-                    "--passphrase-fd",
-                    "a non-negative integer",
-                    true,
-                )?);
-                i += 1;
-            }
-            "--passphrase-file" => {
-                let f = take_value(args, &mut i, arg)?;
-                pass = Some(pass::read_pass_file(f)?);
-            }
-            other if other.starts_with("--") => {
-                eprintln!("unknown argument {other}");
-                return Err(1);
-            }
-            other => {
-                positional.push(other.to_string());
-                i += 1;
-            }
-        }
-    }
-    if pass.is_none()
-        && let Some(fd) = pass_fd
-    {
-        pass = Some(pass::read_pass_fd(fd)?);
-    }
-    if let Some(env) = std::env::var_os("QZSFS_PASSPHRASE")
-        && pass.is_none()
-    {
-        pass = Some(env.to_string_lossy().into_owned().into_bytes());
-    }
-
-    if positional.len() > 1 {
-        eprintln!("create takes one image path; got more: {}", positional[1]);
-        return Err(1);
-    }
-    let Some(image) = positional.first().map(PathBuf::from) else {
-        eprintln!("create needs an image path");
-        usage::print();
-        return Err(1);
-    };
-    Ok(CreateArgs {
-        image,
-        size: size.unwrap_or(8 << 30),
-        label: label.unwrap_or_else(|| "QZSFS".to_string()),
-        force,
-        pass,
-    })
 }

@@ -10,7 +10,7 @@
 //!
 //! 数字只对自己有意义：同一台机器、同一份命令才能对比。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use qzsfs_core::Volume;
@@ -28,61 +28,49 @@ pub(crate) struct Plan {
     pub(crate) meta_ops: u64,
 }
 
-impl Default for Plan {
-    fn default() -> Self {
-        Self {
-            volume_bytes: 256 << 20,
-            file_bytes: 32 << 20,
-            random_ops: 200,
-            meta_ops: 200,
-        }
-    }
+/// `bench` 的参数。
+#[derive(clap::Args)]
+pub(crate) struct BenchArgs {
+    /// Nominal capacity of the temporary volume.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "256M",
+        value_parser = parse_size_arg
+    )]
+    size: u64,
+    /// Size of the sequential write/read file.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "32M",
+        value_parser = parse_size_arg
+    )]
+    file: u64,
+    /// Random 4 KiB writes; metadata operations use the same count.
+    #[arg(long, value_name = "N", default_value_t = 200)]
+    ops: u64,
+    /// Directory for the temporary volume (default: system temp).
+    #[arg(long, value_name = "DIR")]
+    dir: Option<PathBuf>,
 }
 
 /// `qzsfs bench [--size 卷] [--file 数据量] [--ops 次数] [--dir 目录]`
 ///
 /// 没有镜像参数：bench 自己建临时卷（理由见模块注释）。
-pub(crate) fn cmd(args: &[String]) -> Result<(), u8> {
-    use crate::args::take_value;
-
-    let mut plan = Plan::default();
-    let mut dir = std::env::temp_dir();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        match arg {
-            "--size" => {
-                let v = take_value(args, &mut i, arg)?;
-                plan.volume_bytes = qzsfs_format::parse_size(v).map_err(|e| {
-                    eprintln!("cannot parse --size: {v} ({e})");
-                    1
-                })?;
-            }
-            "--file" => {
-                let v = take_value(args, &mut i, arg)?;
-                plan.file_bytes = qzsfs_format::parse_size(v).map_err(|e| {
-                    eprintln!("cannot parse --file: {v} ({e})");
-                    1
-                })?;
-            }
-            "--ops" => {
-                let v = take_value(args, &mut i, arg)?;
-                plan.random_ops = v.parse().map_err(|_| {
-                    eprintln!("--ops expects an integer: {v}");
-                    1
-                })?;
-                plan.meta_ops = plan.random_ops;
-            }
-            "--dir" => {
-                dir = std::path::PathBuf::from(take_value(args, &mut i, arg)?);
-            }
-            other => {
-                eprintln!("unknown argument {other}");
-                return Err(1);
-            }
-        }
-    }
+pub(crate) fn cmd(a: BenchArgs) -> Result<(), u8> {
+    let plan = Plan {
+        volume_bytes: a.size,
+        file_bytes: a.file,
+        random_ops: a.ops,
+        meta_ops: a.ops,
+    };
+    let dir = a.dir.unwrap_or_else(std::env::temp_dir);
     run(&plan, &dir)
+}
+
+fn parse_size_arg(raw: &str) -> Result<u64, String> {
+    qzsfs_format::parse_size(raw).map_err(|e| format!("{raw}: {e} (examples: 256M / 1G)"))
 }
 
 struct Measured {

@@ -91,13 +91,14 @@ else
     ok "源码里没有 URL 字面量（GUI / 小窗 / CLI / 后端）"
 fi
 
-# 第二层：二进制里剩下的。已知第三方文案（eframe/egui 的 panic 提示与文档注释）放过，
-# 白名单是**具体域名**，不是"含 github 就放行"——新冒出来的地址照样红。
+# 第二层：二进制里剩下的。已知第三方文案（eframe/egui 的 panic 提示与文档注释，
+# clap 的 bug-report 提示 github.com/clap-rs/clap/issues）放过，白名单是**具体域名**
+# （clap 只放 issue 仓库那一条路径），不是"含 github 就放行"——新冒出来的地址照样红。
 for bin in qzsfs-gui qzsfs qzsbox; do
     p="target/$PROFILE/$bin"
     [ -f "$p" ] || { note "跳过 $bin（没编 $PROFILE 版）"; continue; }
     hits=$(strings -a "$p" 2>/dev/null | grep -E 'https?://[A-Za-z0-9]' \
-        | grep -vE 'github\.com/(emilk|rerun-io)|shadertoy\.com|demofox\.org' | sort -u | head -5)
+        | grep -vE 'github\.com/(emilk|rerun-io)|shadertoy\.com|demofox\.org|github\.com/clap-rs/clap' | sort -u | head -5)
     if [ -n "$hits" ]; then
         bad "$bin 里有来路不明的 URL："
         printf '%s\n' "$hits" | sed 's/^/      /'

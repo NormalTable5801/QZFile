@@ -9,12 +9,12 @@ use std::path::Path;
 
 use qzsfs_core::Volume;
 
-use crate::args::{self, take_switch};
+use crate::args::Args;
 use crate::pass;
 
 /// `qzsfs passwd <镜像> [--passphrase-file 旧] [--new-passphrase-file 新]`
-pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
-    let a = args::parse_common(args)?;
+pub(crate) fn passwd_cmd(mut a: Args) -> Result<(), u8> {
+    a.resolve()?;
     let old = pass::require_pass(a.pass)?;
     let Some(new) = a.new_pass else {
         eprintln!(
@@ -25,17 +25,26 @@ pub(crate) fn passwd_cmd(args: &[String]) -> Result<(), u8> {
     passwd(&a.image, old, new)
 }
 
+/// `destroy` 的参数：除通用参数外只多一个确认开关。
+#[derive(clap::Args)]
+pub(crate) struct DestroyArgs {
+    /// 确认不可恢复地销毁所有密钥槽。
+    #[arg(long)]
+    yes: bool,
+    #[command(flatten)]
+    other: Args,
+}
+
 /// `qzsfs destroy <镜像> --yes [--passphrase-file 文件]`
-pub(crate) fn destroy_cmd(args: &[String]) -> Result<(), u8> {
-    let (yes, rest) = take_switch(args, "--yes");
-    if !yes {
+pub(crate) fn destroy_cmd(mut a: DestroyArgs) -> Result<(), u8> {
+    if !a.yes {
         eprintln!(
             "destroy wipes every key slot and the data cannot be recovered; add --yes and run it again to confirm"
         );
         return Err(1);
     }
-    let a = args::parse_common(&rest)?;
-    destroy(&a.image, pass::require_pass(a.pass)?)
+    a.other.resolve()?;
+    destroy(&a.other.image, pass::require_pass(a.other.pass)?)
 }
 
 /// 改密。旧口令已经在本进程里完成解锁，新口令只用来重封槽。
