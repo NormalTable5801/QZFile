@@ -384,6 +384,15 @@ impl Volume {
         self.writable
     }
 
+    /// 从卷的 DEK 派生一把用途隔离的子密钥：`HKDF-SHA256(DEK, image_uuid, info)`。
+    ///
+    /// `info` 由调用方固定为 `qzsfs:v1:*` 形式的常量串，不同用途必须用不同串；
+    /// 同一卷同一 `info` 每次得到同一把密钥，与解锁口令无关。
+    #[must_use]
+    pub fn subkey(&self, info: &[u8]) -> Key {
+        qzsfs_crypto::hkdf32(self.dek.as_bytes(), &self.image_uuid, info)
+    }
+
     pub fn statfs(&self) -> StatFs {
         let data_blocks = self.body.total_blocks - self.body.data_start;
         StatFs {
