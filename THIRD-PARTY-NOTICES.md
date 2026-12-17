@@ -5,7 +5,7 @@ This file records every third-party component whose code, binaries, or data end 
 obligations that follow. It is generated from `Cargo.lock` and refreshed on every dependency change.
 
 - Project copyright: `Copyright (C) 2026 QZFile contributors`
-- Inventory snapshot: 2026-12-09, `Cargo.lock` as committed at v0.1.0, **401 registry crates**
+- Inventory snapshot: 2026-12-17, `Cargo.lock` as committed at `pr/lro-steven-aq`, **423 registry crates** (the per-license counts in §2 were last recomputed on 2026-12-09 at 401 crates; PR #8 adds 13 × `MIT OR Apache-2.0`, 1 × `Apache-2.0 OR MIT` (`utf8parse`) and 1 × `MIT` (`strsim`) — all already in the allow-list, no new license category)
 
 ## 1. Components that carry obligations
 
