@@ -30,8 +30,16 @@ pub(crate) struct MountArgs {
         value_parser = clap::value_parser!(i32).range(0..)
     )]
     pass_fd: Option<i32>,
-    /// Control channel directory (`--control=DIR`); `--no-control` turns it off.
-    #[arg(long, value_name = "DIR", conflicts_with = "no_control")]
+    /// Control channel directory (`--control` uses the default; `--control=DIR` overrides it);
+    /// `--no-control` turns it off.
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        conflicts_with = "no_control"
+    )]
     control: Option<String>,
     /// Disable the control channel.
     #[arg(long)]
@@ -100,18 +108,82 @@ pub(crate) fn status_cmd(a: StatusArgs) -> Result<(), u8> {
     status(a.json)
 }
 
-/// `qzsfs cancel [--json] [任务]`
+/// `qzsfs cancel [--all] [任务]`
 #[derive(clap::Args)]
 pub(crate) struct CancelArgs {
-    /// Accepted for compatibility; `cancel` has no JSON output.
-    #[arg(long)]
-    json: bool,
-    /// Task id to cancel; defaults to the current task.
+    /// Cancel every control session.
+    #[arg(long, conflicts_with = "target")]
+    all: bool,
+    /// Session id, prefix, or mount point to cancel; omitting both cancels every session.
     target: Option<String>,
 }
 
 pub(crate) fn cancel_cmd(a: CancelArgs) -> Result<(), u8> {
-    // 老实现收下 `--json` 但不用它（`cancel` 没有 JSON 输出）；保持一致。
-    let _ = a.json;
-    cancel(a.target.as_deref())
+    cancel(if a.all { None } else { a.target.as_deref() })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        command: TestCommand,
+    }
+
+    #[derive(clap::Subcommand)]
+    enum TestCommand {
+        Mount(MountArgs),
+        Cancel(CancelArgs),
+    }
+
+    fn parse(args: &[&str]) -> Result<TestCommand, clap::Error> {
+        TestCli::try_parse_from(std::iter::once("qzsfs").chain(args.iter().copied()))
+            .map(|parsed| parsed.command)
+    }
+
+    #[test]
+    fn mount_control_accepts_optional_directory() {
+        let TestCommand::Mount(m) = parse(&["mount", "img", "--control"]).unwrap() else {
+            panic!("expected mount");
+        };
+        assert_eq!(m.control.as_deref(), Some(""));
+
+        let TestCommand::Mount(m) =
+            parse(&["mount", "img", "/mnt/vault", "--control=/tmp/qz"]).unwrap()
+        else {
+            panic!("expected mount");
+        };
+        assert_eq!(m.mountpoint.as_deref(), Some(Path::new("/mnt/vault")));
+        assert_eq!(m.control.as_deref(), Some("/tmp/qz"));
+
+        let TestCommand::Mount(m) = parse(&["mount", "img", "--control", "/mnt/vault"]).unwrap()
+        else {
+            panic!("expected mount");
+        };
+        assert_eq!(m.mountpoint.as_deref(), Some(Path::new("/mnt/vault")));
+        assert_eq!(m.control.as_deref(), Some(""));
+        assert!(parse(&["mount", "img", "--control", "--no-control"]).is_err());
+    }
+
+    #[test]
+    fn cancel_accepts_all_and_rejects_conflicting_target() {
+        let TestCommand::Cancel(a) = parse(&["cancel", "--all"]).unwrap() else {
+            panic!("expected cancel");
+        };
+        assert!(a.all);
+        assert_eq!(a.target, None);
+
+        let TestCommand::Cancel(a) = parse(&["cancel", "abc123"]).unwrap() else {
+            panic!("expected cancel");
+        };
+        assert!(!a.all);
+        assert_eq!(a.target.as_deref(), Some("abc123"));
+
+        assert!(parse(&["cancel", "--all", "abc123"]).is_err());
+    }
 }

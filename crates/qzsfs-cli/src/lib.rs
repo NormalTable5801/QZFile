@@ -84,9 +84,9 @@ enum Command {
     /// Scan the volume; with -y, apply the safe repairs.
     Fsck(check::FsckArgs),
     /// Not implemented: refused explicitly (exit 9).
-    Rekey,
+    Rekey(refused::RefusedArgs),
     /// Not implemented: refused explicitly (exit 9).
-    Lease,
+    Lease(refused::RefusedArgs),
     /// Show an inode's metadata and extents.
     Stat(Args),
     /// Create a directory.
@@ -160,8 +160,8 @@ fn dispatch(command: Command) -> FinalResult<()> {
         Command::Cat(a) => inspect::cat_cmd(a),
         Command::Recover(a) => check::recover_cmd(a),
         Command::Fsck(a) => check::fsck_cmd(a),
-        Command::Rekey => refused::rekey(),
-        Command::Lease => refused::lease(),
+        Command::Rekey(_) => refused::rekey(),
+        Command::Lease(_) => refused::lease(),
         Command::Stat(a) => inspect::stat_cmd(a),
         Command::Mkdir(a) => mutate::mkdir_cmd(a),
         Command::Rm(a) => mutate::rm_cmd(a),
@@ -236,5 +236,13 @@ mod tests {
         assert_eq!(run_from(["qzsfs", "cat"]), Err(1));
         assert_eq!(run_from(["qzsfs", "ls", "--bogus", "img"]), Err(1));
         assert_eq!(run_from(["qzsfs", "fsck", "img", "-y", "-y"]), Err(1));
+    }
+
+    #[test]
+    fn unimplemented_commands_refuse_with_exit_nine() {
+        assert_eq!(run_from(["qzsfs", "rekey"]), Err(9));
+        assert_eq!(run_from(["qzsfs", "rekey", "qzsfs.bin"]), Err(9));
+        assert_eq!(run_from(["qzsfs", "lease"]), Err(9));
+        assert_eq!(run_from(["qzsfs", "lease", "break", "qzsfs.bin"]), Err(9));
     }
 }
