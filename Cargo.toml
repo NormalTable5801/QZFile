@@ -29,6 +29,8 @@ members = [
   # GUI（默认不编，`--features gui` 才有窗口）
   "crates/qzsfs-gui",
   "crates/qzsfs-unlock",
+  # 三态保险箱的 Agent broker（策略 / 审计 / MCP 桥）
+  "crates/qzsfs-agent",
   # QZSBOX（公钥信封）
   "crates/qzsbox-format",
   "crates/qzsbox-core",

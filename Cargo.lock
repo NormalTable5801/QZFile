@@ -2591,6 +2591,25 @@ name = "qzsbox-format"
 version = "0.1.1"
 
 [[package]]
+name = "qzsfs-agent"
+version = "0.1.1"
+dependencies = [
+ "aes-gcm",
+ "clap",
+ "getrandom 0.3.4",
+ "hmac",
+ "qzsfs-control",
+ "qzsfs-core",
+ "qzsfs-crypto",
+ "qzsfs-format",
+ "qzsfs-mkfs",
+ "qzsfs-testkit",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "qzsfs-cli"
 version = "0.1.1"
 dependencies = [

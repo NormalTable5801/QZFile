@@ -1,0 +1,36 @@
+[package]
+name = "qzsfs-agent"
+description = "Three-state vault broker: per-path policy, HMAC audit chain, and MCP bridge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/NormalTable5801/QZFile"
+keywords = ["encryption", "mcp", "policy", "audit"]
+categories = ["command-line-utilities", "filesystem"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qzsfs-agent"
+path = "src/main.rs"
+
+[dependencies]
+qzsfs-core = { path = "../qzsfs-core", version = "0.1.1" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.1.1" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.1" }
+qzsfs-control = { path = "../qzsfs-control", version = "0.1.1" }
+aes-gcm.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.1" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.1" }
