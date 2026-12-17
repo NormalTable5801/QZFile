@@ -189,7 +189,7 @@ pub fn run_box(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     })
 }
 
-/// 跑一次带口令的 `qzsfs-agent` 动作（`tree` / `policy show|set` / `audit verify`）。
+/// 跑一次带口令的 qzsfs-agent 动作（tree / policy show|set / audit verify）。
 pub fn run_agent(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     let (cli_child, helper_child) = spawn_pair_for(
         &tools.agent,
@@ -205,7 +205,7 @@ pub fn run_agent(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
     collect(cli_child, helper_child)
 }
 
-/// 起一对长期存活的 `qzsfs-agent serve` + 口令小窗；stdout 留给 ready 行。
+/// 起一对长期存活的 qzsfs-agent serve 与口令小窗；stdout 留给 ready 行。
 pub fn spawn_agent(tools: &Tools, cli_args: &[String]) -> io::Result<Spawned> {
     let (cli, helper) = spawn_pair_for(
         &tools.agent,

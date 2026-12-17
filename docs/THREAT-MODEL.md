@@ -79,8 +79,8 @@ The UI is not part of the security boundary — the boundary is `qzsfs-core` plu
 
 ### 2.5 Agent mode (MCP broker)
 
-The broker is a policy boundary on top of the vault, not an OS sandbox; the full
-contract is in [AGENT-MODE.md](AGENT-MODE.md).
+The broker enforces path policy on top of the vault; its guarantees and limits
+are in [AGENT-MODE.md](AGENT-MODE.md).
 
 | Column | Content |
 |---|---|

@@ -3,10 +3,10 @@
 
 //! 三态保险箱的 GUI 侧模型：策略文档、目录树、审计事件、访问着色。
 //!
-//! 这里**不接触密钥**：策略与目录树都来自 `qzsfs-agent tree` 子进程的 JSON，
-//! 策略保存交给 `qzsfs-agent policy set`；GUI 只编辑这份 JSON 文档。
+//! 这里不接触密钥：策略与目录树都来自 qzsfs-agent tree 子进程的 JSON，
+//! 策略保存交给 qzsfs-agent policy set；GUI 只编辑这份 JSON 文档。
 //! 审计日志在宿主侧是明文 JSONL（带 MAC 链），GUI 只读展示，校验交给
-//! `qzsfs-agent audit verify` 子进程。
+//! qzsfs-agent audit verify 子进程。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ fn default_version() -> u32 {
     1
 }
 
-/// 与 `qzsfs-agent` 策略 JSON 对应的文档模型。
+/// 与 qzsfs-agent 策略 JSON 对应的文档模型。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyDoc {
     #[serde(default = "default_version")]
@@ -123,7 +123,7 @@ impl PolicyDoc {
         self.effective(&parent)
     }
 
-    /// 与 `qzsfs-agent` 的路径规范形一致（ASCII 小写、绝对路径）。
+    /// 与 qzsfs-agent 的路径规范形一致（ASCII 小写、绝对路径）。
     #[must_use]
     pub fn normalize(path: &str) -> String {
         let folded = path.to_ascii_lowercase();
@@ -228,7 +228,7 @@ pub fn parse_audit(text: &str) -> Vec<AuditLine> {
         .collect()
 }
 
-/// 与 `qzsfs-agent` 相同的宿主数据目录规则。
+/// 与 qzsfs-agent 相同的宿主数据目录规则。
 #[must_use]
 pub fn agent_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("QZFILE_AGENT_DIR")
@@ -326,7 +326,7 @@ fn policy_norm(path: &str) -> String {
     }
 }
 
-/// Unix 秒 → `HH:MM:SS`（UTC；界面只用来排序和定位，不声称本地时区）。
+/// Unix 秒转 HH:MM:SS（UTC；界面只用来排序和定位）。
 #[must_use]
 pub fn format_ts(ts: u64) -> String {
     let secs = ts % 86_400;
@@ -372,7 +372,7 @@ impl std::fmt::Debug for AgentJob {
 }
 
 impl AgentJob {
-    /// 起 `qzsfs-agent serve <image> --ttl-minutes N`，口令由小窗经管道送入。
+    /// 起 qzsfs-agent serve <image> --ttl-minutes N，口令由小窗经管道送入。
     pub fn start(
         image: PathBuf,
         ttl_minutes: u64,
@@ -468,7 +468,7 @@ impl AgentJob {
             .saturating_sub(self.elapsed_secs())
     }
 
-    /// 通过 broker IPC 发 `stop`：先落 `session_end` 再清钥退出。
+    /// 通过 broker IPC 发 stop：先落 session_end 再清钥退出。
     pub fn request_stop(&self) -> bool {
         let Some(socket) = &self.socket else {
             return false;

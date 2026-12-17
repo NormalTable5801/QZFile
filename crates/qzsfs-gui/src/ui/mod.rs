@@ -104,7 +104,7 @@ pub(crate) struct Gui {
     agent_denied_only: bool,
     agent_writes_only: bool,
     agent_dir_filter: String,
-    /// 上次 `audit verify` 的结论（属于哪个卷 + 原话）。
+    /// 上次 audit verify 的结论（属于哪个卷 + 原话）。
     agent_verified: Option<(PathBuf, String)>,
     /// 语言偏好（设置窗口里改）与它现在的落地结果。
     lang_pref: LangPref,

@@ -446,13 +446,13 @@ pub enum JobOutcome {
         stdout: String,
         stderr: String,
     },
-    /// `qzsfs-agent tree`：目录树 + 当前封存策略。
+    /// qzsfs-agent tree：目录树 + 当前封存策略。
     AgentLoaded(usize, Result<TreeDoc, String>),
-    /// `qzsfs-agent policy set`：策略写回成功。
+    /// qzsfs-agent policy set：策略写回成功。
     AgentSaved(usize, Result<(), String>),
-    /// `qzsfs-agent audit verify`：审计链校验结果。
+    /// qzsfs-agent audit verify：审计链校验结果。
     AgentVerified(usize, Result<String, String>),
-    /// `qzsfs slot-add`：追加了一个恢复口令槽（旧口令 + 新口令两帧）。
+    /// qzsfs slot-add：追加了一个恢复口令槽（旧口令 + 新口令两帧）。
     SlotAdded(usize, Result<(), String>),
 }
 
@@ -618,7 +618,7 @@ pub fn spawn_passwd(idx: usize, path: PathBuf, tools: Tools) -> Job {
     )
 }
 
-/// 追加恢复口令槽：`qzsfs slot-add`。旧口令与新口令（恢复口令）各占一帧。
+/// 追加恢复口令槽：qzsfs slot-add。旧口令与新口令（恢复口令）各占一帧。
 #[must_use]
 pub fn spawn_slot_add(idx: usize, path: PathBuf, tools: Tools) -> Job {
     let what = format!("add recovery passphrase {}", path.display());
@@ -665,7 +665,7 @@ pub fn spawn_fsck(idx: usize, path: PathBuf, tools: Tools) -> Job {
     )
 }
 
-/// 读目录树与当前策略：`qzsfs-agent tree <image>`（经口令小窗）。
+/// 读目录树与当前策略：qzsfs-agent tree <image>（经口令小窗）。
 #[must_use]
 pub fn spawn_agent_load(idx: usize, path: PathBuf, tools: Tools) -> Job {
     let what = format!("agent tree {}", path.display());
@@ -686,7 +686,7 @@ pub fn spawn_agent_load(idx: usize, path: PathBuf, tools: Tools) -> Job {
     )
 }
 
-/// 保存策略：把编辑好的 JSON 写到临时文件，交给 `qzsfs-agent policy set`。
+/// 保存策略：把编辑好的 JSON 写到临时文件，交给 qzsfs-agent policy set。
 #[must_use]
 pub fn spawn_agent_save(idx: usize, path: PathBuf, tools: Tools, policy: PolicyDoc) -> Job {
     let what = format!("save agent policy {}", path.display());
@@ -728,7 +728,7 @@ pub fn spawn_agent_save(idx: usize, path: PathBuf, tools: Tools, policy: PolicyD
     )
 }
 
-/// 校验审计链：`qzsfs-agent audit verify <image>`。
+/// 校验审计链：qzsfs-agent audit verify <image>。
 #[must_use]
 pub fn spawn_agent_verify(idx: usize, path: PathBuf, tools: Tools) -> Job {
     let what = format!("verify agent audit {}", path.display());
