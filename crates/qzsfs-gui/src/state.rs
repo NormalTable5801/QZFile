@@ -627,7 +627,7 @@ pub fn spawn_slot_add(idx: usize, path: PathBuf, tools: Tools) -> Job {
         std::thread::spawn(move || {
             let args = vec!["slot-add".to_string(), path.display().to_string()];
             let res = (|| -> Result<(), String> {
-                let hs = handshake::run_passwd(&tools, &args)
+                let hs = handshake::run_slot_add(&tools, &args)
                     .map_err(|e| format!("cannot start the child process: {e}"))?;
                 if hs.is_ok() {
                     Ok(())

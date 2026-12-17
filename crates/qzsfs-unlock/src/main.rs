@@ -111,6 +111,7 @@ struct Cli {
     from_stdin: bool,
     title: String,
     prompt: String,
+    prompt2: String,
     action: String,
     frames: usize,
 }
@@ -127,6 +128,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut from_stdin = false;
     let mut title = "Unlock".to_string();
     let mut prompt = "Passphrase (ASCII)".to_string();
+    let mut prompt2 = "New passphrase".to_string();
     let mut action = "Unlock".to_string();
     let mut frames = 1usize;
 
@@ -169,9 +171,13 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
                 prompt = value_of(args, i, a)?;
                 i += 2;
             }
+            "--prompt2" => {
+                prompt2 = value_of(args, i, a)?;
+                i += 2;
+            }
             _ => {
                 return Err(format!(
-                    "unknown argument {a}\nusage: qzsfs-unlock --fd=<n> [--title TITLE] [--prompt PROMPT] [--action VERB] [--frames 1|2]\n      qzsfs-unlock --fd=<n> --from-stdin    (scripts/CI: read the passphrase from stdin)"
+                    "unknown argument {a}\nusage: qzsfs-unlock --fd=<n> [--title TITLE] [--prompt PROMPT] [--prompt2 PROMPT] [--action VERB] [--frames 1|2]\n      qzsfs-unlock --fd=<n> --from-stdin    (scripts/CI: read the passphrase from stdin)"
                 ));
             }
         }
@@ -187,6 +193,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
         from_stdin,
         title,
         prompt,
+        prompt2,
         action,
         frames,
     })
@@ -224,7 +231,14 @@ fn main() -> ExitCode {
     if cli.from_stdin {
         return run_stdin(cli.fd);
     }
-    gui(cli.fd, &cli.title, &cli.prompt, &cli.action, cli.frames)
+    gui(
+        cli.fd,
+        &cli.title,
+        &cli.prompt,
+        &cli.prompt2,
+        &cli.action,
+        cli.frames,
+    )
 }
 
 /// 结果：已写入 / 取消 / 写失败。
@@ -239,6 +253,7 @@ struct UnlockApp {
     fd: i32,
     title: String,
     prompt: String,
+    prompt2: String,
     action: String,
     /// 要几段口令：2 时多一个「新口令」框。
     frames: usize,
@@ -254,11 +269,12 @@ struct UnlockApp {
 }
 
 impl UnlockApp {
-    fn new(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> Self {
+    fn new(fd: i32, title: &str, prompt: &str, prompt2: &str, action: &str, frames: usize) -> Self {
         Self {
             fd,
             title: title.to_string(),
             prompt: prompt.to_string(),
+            prompt2: prompt2.to_string(),
             action: action.to_string(),
             frames,
             secret: Secret::new(),
@@ -419,6 +435,12 @@ impl eframe::App for UnlockApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        egui::CentralPanel::default().show(ui, |ui| self.body(ui));
+    }
+}
+
+impl UnlockApp {
+    fn body(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.heading(&self.title);
         ui.label(
@@ -434,7 +456,7 @@ impl eframe::App for UnlockApp {
         });
         if self.frames == 2 {
             ui.horizontal(|ui| {
-                ui.label("New passphrase");
+                ui.label(&self.prompt2);
                 let mut no_focus = false;
                 password_field(ui, &mut self.secret2, "unlock-pass2", &mut no_focus);
             });
@@ -505,10 +527,11 @@ fn install_cjk_font(ctx: &egui::Context) {
     );
 }
 
-fn gui(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> ExitCode {
+fn gui(fd: i32, title: &str, prompt: &str, prompt2: &str, action: &str, frames: usize) -> ExitCode {
     let title_owned = title.to_string();
     let prompt_owned = prompt.to_string();
-    let app = UnlockApp::new(fd, title, prompt, action, frames);
+    let prompt2_owned = prompt2.to_string();
+    let app = UnlockApp::new(fd, title, prompt, prompt2, action, frames);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([460.0, 190.0])
@@ -525,6 +548,7 @@ fn gui(fd: i32, title: &str, prompt: &str, action: &str, frames: usize) -> ExitC
             install_cjk_font(&cc.egui_ctx);
             let mut a = app;
             a.prompt = prompt_owned;
+            a.prompt2 = prompt2_owned;
             Ok(Box::new(OutcomeRecorder {
                 inner: a,
                 state: state_in,

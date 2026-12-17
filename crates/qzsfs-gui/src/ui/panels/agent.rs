@@ -105,7 +105,7 @@ impl Gui {
             ui.label(
                 RichText::new(tr(
                     lang,
-                    "点击「读取目录与策略」后编辑开放粒度；启动会话不需要先读取目录。",
+                    "点击「读取目录与策略」后编辑开放粒度；启动会话使用已保存的策略，首次需先保存。",
                 ))
                 .weak(),
             );
@@ -144,6 +144,7 @@ impl Gui {
             egui::ScrollArea::vertical()
                 .id_salt("agent-tree-scroll")
                 .max_height(280.0)
+                .min_scrolled_height(280.0)
                 .show(ui, |ui| {
                     for (entry, mark) in entries.iter().zip(marks.iter()) {
                         ui.push_id(&entry.path, |ui| {
@@ -275,6 +276,11 @@ impl Gui {
             .as_ref()
             .filter(|a| same_path(&a.image, &v.path) && a.exit.is_some())
             .map(|a| a.exit.unwrap_or(-1));
+        let ended_err = self
+            .agent_job
+            .as_ref()
+            .filter(|a| same_path(&a.image, &v.path) && a.exit.is_some())
+            .and_then(|a| a.last_err.clone());
 
         let mut ttl = self.agent_ttl;
         let mut start = false;
@@ -349,6 +355,9 @@ impl Gui {
             ui.label(
                 RichText::new(format!("{} (exit {code})", tr(lang, "会话已结束"))).color(ORANGE),
             );
+            if let Some(err) = ended_err {
+                ui.label(RichText::new(err).color(RED));
+            }
         }
         if mounted {
             ui.label(RichText::new(tr(lang, "卷正以人态挂载：先卸载再启动 AI 会话")).weak());

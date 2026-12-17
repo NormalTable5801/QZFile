@@ -275,8 +275,8 @@ fn en(zh: &'static str) -> &'static str {
         "只对下一次 AI 会话生效" => "Takes effect on the next agent session",
         "校验审计链" => "Verify audit chain",
         "核对 HMAC 链与尾部锚点" => "Checks the HMAC chain and tail anchor",
-        "点击「读取目录与策略」后编辑开放粒度；启动会话不需要先读取目录。" => {
-            "Use Load tree and policy to edit access granularity; starting a session does not need the tree first."
+        "点击「读取目录与策略」后编辑开放粒度；启动会话使用已保存的策略，首次需先保存。" => {
+            "Use Load tree and policy to edit access granularity; a session uses the saved policy, so save one first on a new volume."
         }
         "目录树过大，只展示了前面一部分" => {
             "The tree is large; only the first part is shown"

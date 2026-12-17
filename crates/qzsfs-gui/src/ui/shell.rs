@@ -133,6 +133,7 @@ impl Gui {
                     .log
                     .push(format!("agent session {session} ended (exit {code})"));
                 if let Some(err) = a.last_err.clone() {
+                    self.app.log.push(err.clone());
                     self.app.note(false, err);
                 }
             }
@@ -316,13 +317,11 @@ impl Gui {
                         self.app.log.clear();
                     }
                 });
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in self.app.log.iter().rev().take(200) {
-                            ui.monospace(line);
-                        }
-                    });
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for line in self.app.log.iter().rev().take(200) {
+                        ui.monospace(line);
+                    }
+                });
             });
     }
 

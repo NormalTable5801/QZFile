@@ -215,7 +215,7 @@ pub fn spawn_agent(tools: &Tools, cli_args: &[String]) -> io::Result<Spawned> {
         &[],
         Stdio::inherit(),
         Stdio::piped(),
-        Stdio::inherit(),
+        Stdio::piped(),
         1,
     )?;
     Ok(Spawned { cli, helper })
@@ -308,12 +308,31 @@ pub fn run_with(
 
 /// 改口令：同一个 fd 上两帧（旧、新）。CLI 侧按同样顺序读。
 pub fn run_passwd(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
+    run_two_frames(tools, cli_args, "Change passphrase", "New passphrase")
+}
+
+/// 追加恢复口令槽：同一个 fd 上两帧（当前口令、恢复口令）。
+pub fn run_slot_add(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
+    run_two_frames(
+        tools,
+        cli_args,
+        "Add recovery passphrase",
+        "New recovery passphrase",
+    )
+}
+
+fn run_two_frames(
+    tools: &Tools,
+    cli_args: &[String],
+    action: &str,
+    prompt2: &str,
+) -> io::Result<Handshake> {
     let (cli_child, helper_child) = spawn_pair_for(
         &tools.cli,
         tools,
-        "Change passphrase",
+        action,
         cli_args,
-        &[],
+        &["--prompt2".to_string(), prompt2.to_string()],
         Stdio::piped(),
         Stdio::piped(),
         Stdio::piped(),

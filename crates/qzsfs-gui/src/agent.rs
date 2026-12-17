@@ -357,6 +357,9 @@ pub struct AgentJob {
     cli: std::process::Child,
     helper: Option<std::process::Child>,
     ready_rx: std::sync::mpsc::Receiver<String>,
+    err_rx: std::sync::mpsc::Receiver<String>,
+    err_thread: Option<std::thread::JoinHandle<()>>,
+    stderr: String,
     pub last_err: Option<String>,
     pub exit: Option<i32>,
 }
@@ -398,6 +401,9 @@ impl AgentJob {
         let stdout = cli.stdout.take().ok_or_else(|| {
             "qzsfs-agent started without a stdout pipe for its ready line".to_string()
         })?;
+        let stderr = cli.stderr.take().ok_or_else(|| {
+            "qzsfs-agent started without a stderr pipe for error details".to_string()
+        })?;
         let (tx, ready_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for line in std::io::BufReader::new(stdout)
@@ -405,6 +411,17 @@ impl AgentJob {
                 .map_while(Result::ok)
             {
                 if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let (err_tx, err_rx) = std::sync::mpsc::channel();
+        let err_thread = std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if err_tx.send(line).is_err() {
                     return;
                 }
             }
@@ -418,6 +435,9 @@ impl AgentJob {
             cli,
             helper: Some(helper),
             ready_rx,
+            err_rx,
+            err_thread: Some(err_thread),
+            stderr: String::new(),
             last_err: None,
             exit: None,
         })
@@ -437,11 +457,25 @@ impl AgentJob {
             && let Ok(Some(status)) = self.cli.try_wait()
         {
             self.exit = Some(status.code().unwrap_or(-1));
+            if let Some(handle) = self.err_thread.take() {
+                let _ = handle.join();
+            }
+            while let Ok(line) = self.err_rx.try_recv() {
+                if !self.stderr.is_empty() {
+                    self.stderr.push(' ');
+                }
+                self.stderr.push_str(line.trim());
+            }
             if self.session.is_none() {
-                self.last_err = Some(format!(
-                    "agent exited before publishing ready (exit {})",
-                    self.exit.unwrap_or(-1)
-                ));
+                let code = self.exit.unwrap_or(-1);
+                self.last_err = Some(if self.stderr.is_empty() {
+                    format!("agent exited before publishing ready (exit {code})")
+                } else {
+                    format!(
+                        "agent exited before publishing ready (exit {code}): {}",
+                        self.stderr
+                    )
+                });
             }
         }
         if let Some(h) = self.helper.as_mut()
