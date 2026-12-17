@@ -158,7 +158,7 @@ crates/
   qzsfs-fuse/      Linux FUSE3 backend (cfg(unix))
   qzsfs-winfsp/    Windows WinFsp backend (cfg(windows))
   qzsfs-control/   control channel: AF_UNIX / named pipe
-  qzsfs-agent/     agent broker: per-path policy, HMAC audit chain, IPC
+  qzsfs-agent/     agent broker: per-path policy, HMAC audit chain, IPC, MCP bridge
   qzsfs-cli/       the qzsfs command line
   qzsfs-mkfs/      deterministic volume creation (tests and goldens only)
   qzsfs-testkit/   temporary-volume fixtures for tests (dev only, not shipped)

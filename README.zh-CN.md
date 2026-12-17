@@ -161,7 +161,7 @@ crates/
   qzsfs-fuse/      Linux FUSE3 后端（cfg(unix)）
   qzsfs-winfsp/    Windows WinFsp 后端（cfg(windows)）
   qzsfs-control/   控制通道：AF_UNIX / 命名管道
-  qzsfs-agent/     Agent broker：按路径策略、HMAC 审计链、IPC
+  qzsfs-agent/     Agent broker：按路径策略、HMAC 审计链、IPC、MCP 桥
   qzsfs-cli/       qzsfs 命令行
   qzsfs-mkfs/      确定性建卷（测试与 golden 专用）
   qzsfs-testkit/   测试用的临时卷夹具（仅开发，不分发）
