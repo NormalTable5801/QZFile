@@ -98,6 +98,21 @@ impl Conn {
         }
     }
 
+    /// 任意 JSON 一帧一行发送（Agent broker 的 IPC 复用这条传输）。
+    pub fn send_json<T: Serialize>(&mut self, v: &T) -> io::Result<()> {
+        self.write_line(v)
+    }
+
+    /// 读一帧任意 JSON；对端关闭返回 `Ok(None)`。
+    pub fn recv_json<T: serde::de::DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
+        match self.read_line()? {
+            None => Ok(None),
+            Some(line) => serde_json::from_str(line.trim())
+                .map(Some)
+                .map_err(io::Error::other),
+        }
+    }
+
     /// 给读设个超时：`status` 这类"问一句就走"的调用方不该被一个卡死的后端拖住。
     pub fn set_read_timeout(&self, dur: Option<std::time::Duration>) -> io::Result<()> {
         self.reader.get_ref().set_read_timeout(dur)
@@ -306,6 +321,21 @@ impl Conn {
 
     /// 读一条事件（客户端用）。
     pub fn recv_event(&mut self) -> io::Result<Option<Event>> {
+        match self.read_line()? {
+            None => Ok(None),
+            Some(line) => serde_json::from_str(line.trim())
+                .map(Some)
+                .map_err(io::Error::other),
+        }
+    }
+
+    /// 任意 JSON 一帧一行发送（Agent broker 的 IPC 复用这条传输）。
+    pub fn send_json<T: Serialize>(&mut self, v: &T) -> io::Result<()> {
+        self.write_line(v)
+    }
+
+    /// 读一帧任意 JSON；对端关闭返回 `Ok(None)`。
+    pub fn recv_json<T: serde::de::DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
         match self.read_line()? {
             None => Ok(None),
             Some(line) => serde_json::from_str(line.trim())
