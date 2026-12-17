@@ -23,6 +23,8 @@
 
 **Codes 3 / 4 / 5 must stay distinct from one another, but 3 must stay uniform inside**: a wrong key and corrupted ciphertext produce the same outward message (the original requirement in the QZSBOX appendix), otherwise it becomes a padding oracle. In QZSFS, a failed block tag maps to 3, failing to unwrap a key slot maps to 5, and no match among all eight slots maps to 4.
 
+`qzsfs-agent` reuses the same family codes: 1 usage / invalid policy, 2 I/O, 3 crypto or audit failure, and 7 state conflict (image locked by another session, session already ended). Policy denials inside an MCP session are **not** process exit codes; they are tool results with `isError: true` and a `reason: message` text (see `docs/AGENT-MODE.md`).
+
 ---
 
 ## 2. errno mapping (used by mount backends)

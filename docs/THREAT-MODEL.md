@@ -28,13 +28,14 @@
 | **Other local processes (volume unlocked)** | Read the mount process's memory, keylog, inject | ❌ Not protected |
 | **Local administrator / root / kernel-level malware** | Everything | ❌ Not protected |
 | **Physical access to an unlocked machine** | Cold boot, DMA, disk removal, shoulder surfing | ❌ Not protected (page file see the constraint in §2.1) |
+| **MCP / Agent client (Agent mode)** | Call the four MCP tools, try traversal, symlinks, unopened paths, or over-quota reads/writes | ✅ Path policy, quota, TTL, and audit chain enforced by the broker (`docs/AGENT-MODE.md`); ❌ does not stop the client from keeping or forwarding what it was allowed to read |
 | **Implementation supply chain** | Poison dependencies, swap the toolchain, modify CI | ⚠️ Partial: allowlist + vectors + `deny`/`audit` (dependency inventory §3, QZSFS §5.5); does not protect against the upstream author |
 
 **How to read this**: the table decides "whether something may be written as a guarantee". Anything on a ❌ row must never appear with the words "safe" or "protected" in user-facing text (ERRORS §4).
 
 ---
 
-## 2. Three ledgers
+## 2. Ledgers
 
 The template has four fixed columns: **protects against / does not protect against / what remains / key constraints** — the three columns "protection goals / non-protection / key constraints" from Outline §2.3, plus "what remains" from the boundary ledger in §3. The shape must not change.
 
@@ -75,6 +76,18 @@ The UI is not part of the security boundary — the boundary is `qzsfs-core` plu
 | **Does not protect** | System-level dumps cannot be fully prevented (H3 only sets `PR_SET_DUMPABLE=0` / disables WER and LocalDumps); Windows uses `WDA_EXCLUDEFROMCAPTURE` to exclude the passphrase window from screenshots/screen recording (H2, 2026-12-07); Linux has no equivalent, so screenshots/recording are not protected; the GUI dependency tree itself (GPU drivers, font stack, OS services, third-party libraries inside our process) |
 | **Remains** | Nothing ("zero passphrase hits in a GUI process dump" is a UI §8 acceptance item, not a promise here) |
 | **Key constraints** | The passphrase passes only through the two short-lived processes `qzsfs-unlock` and mount (H4); the passphrase field bypasses the IME, accepts only visible ASCII, and zeroizes its buffer on drop (H1); the GUI can be compiled out with `--features gui` |
+
+### 2.5 Agent mode (MCP broker)
+
+The broker is a policy boundary on top of the vault, not an OS sandbox; the full
+contract is in [AGENT-MODE.md](AGENT-MODE.md).
+
+| Column | Content |
+|---|---|
+| **Protects** | Unopened paths are hidden from `vault_list` and denied to `stat`/`read`/`write`; read-only paths cannot be written; write-only directories cannot be listed/read and overwrite requires an explicit switch; `..` traversal and symlinks are refused; per-call/session quotas and TTL bound access; human mounts and agent sessions are mutually exclusive per image; every tool call is appended to an HMAC-chained audit log with a tail anchor; policy and audit files are sealed/MACed with DEK-derived subkeys |
+| **Does not protect** | Compromised host/admin/root or memory scraping while the broker is unlocked; an agent forwarding allowed content to a model provider; what the agent does outside the vault; access-pattern leakage from host file metadata; rollback of host-side files (the audit anchor detects truncation/tamper, not replacing both log and anchor from an older snapshot) |
+| **Remains** | Existence and sizes of `<uuid>.policy`, `<uuid>.audit.jsonl`, `<uuid>.audit.anchor`, session registry/socket files, and the image's coarse access pattern |
+| **Key constraints** | Keys exist only in the broker process and are dropped/wiped on stop or TTL expiry; the GUI never derives keys or handles passphrase bytes; MCP bridge has no network stack and only connects to a local broker endpoint |
 
 ---
 
@@ -120,6 +133,7 @@ This column is **what may be said publicly**: apart from the items below, neithe
 | T13 | Impersonation, replacement, replay, public key swapped | **No technical countermeasure**; only out-of-band fingerprint / hash checks (the only thing a human can do) | QZSBOX §7 (see §7 here) | Design and wording done (phase 3); v1 still does not sign, and the capability boundary is unchanged |
 | T14 | Private key theft | **Not protected.** There is no second path | — | Stating it in the documents suffices |
 | T15 | Unruly concurrent writes behaving differently on the two ends | No adapter code written; `info` and documents mark the single non-equivalence | QZSFS §7.4.4 | Pending M5 measurement of whether a switch exists |
+| T16 | Agent escapes its open paths or hides what it read | Per-path policy, path normalization, symlink refusal, quotas, TTL, per-image lock, HMAC audit chain + anchor | `qzsfs-agent` (`docs/AGENT-MODE.md`) | ✅ Implemented; `qzsfs-agent/tests/{agent,mcp}.rs` cover the policy matrix, traversal/symlink/overwrite/quota/TTL/lock, audit tamper/truncation, and MCP read/write/deny |
 
 The value of the T13 / T14 rows: **they are proof of what we do not do**. Any day someone proposes "let's add a signature" or "let's add an allowlist", they should come back and read these two rows.
 

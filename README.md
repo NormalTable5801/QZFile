@@ -166,7 +166,7 @@ crates/
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qz-cli-support/  argv plumbing (the only place that reads process arguments)
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              design documents (12, see below)
+docs/              design documents (13, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
@@ -183,11 +183,12 @@ src/               README figures (block-level layout, EN and CN)
 | [QZSBOX design](docs/QZSBOX-DESIGN.md) | Capsule format, encryption flow, capability boundary of v1 without signatures |
 | [QZSFS byte-level SPEC](docs/SPEC.md) | Constants, layout, superblock, key slots, block layer, inode, journal, mount order |
 | [QZSBOX byte-level SPEC](docs/QZSBOX-SPEC.md) | Capsule layout, header and slots, Meta/Body, key derivation, parse order |
-| [Threat model](docs/THREAT-MODEL.md) | Attacker model, four ledgers, what can leak, threat → enforcement point → status |
+| [Threat model](docs/THREAT-MODEL.md) | Attacker model, five ledgers, what can leak, threat → enforcement point → status |
 | [Error code table](docs/ERRORS.md) | Family exit codes 0–9, errno mapping, control protocol, message rules |
 | [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, vector and golden registry, tamper matrix, outstanding debt |
 | [UI technology selection](docs/UI-ASSESSMENT.md) | Runtime form, security invariants I1–I6, control protocol |
 | [Control channel v1](docs/CONTROL-CHANNEL-V1.md) | One JSON per line, session directory, state machine |
+| [Agent mode](docs/AGENT-MODE.md) | Three-state vault, MCP broker, policy semantics, audit chain, recovery passphrase |
 | [Dependencies and environment](docs/DEPENDENCIES.md) | Toolchains, system dependencies, crate allowlist, collaboration rules |
 | [WINFSP](docs/WINFSP.md) | Windows backend implementation, W1–W10 acceptance record, license structure |
 

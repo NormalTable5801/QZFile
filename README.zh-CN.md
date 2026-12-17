@@ -169,7 +169,7 @@ crates/
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（12 份，见下）
+docs/              设计文档（13 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 src/               README 插图（块级结构，中英各一份）
@@ -186,11 +186,12 @@ src/               README 插图（块级结构，中英各一份）
 | [QZSBOX 方案设计](docs/QZSBOX-DESIGN.md) | 胶囊格式、加密流程、v1 不做签名的能力边界 |
 | [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
 | [QZSBOX 字节级 SPEC](docs/QZSBOX-SPEC.md) | 胶囊布局、头与槽、Meta/Body、密钥派生、解析顺序 |
-| [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、四张账、泄露面、威胁 → 落点 → 状态 |
+| [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、五张账、泄露面、威胁 → 落点 → 状态 |
 | [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
 | [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、篡改矩阵、欠账 |
 | [UI 技术选型评估](docs/UI-ASSESSMENT.md) | 运行形态、安全不变量 I1–I6、控制协议 |
 | [控制通道 v1](docs/CONTROL-CHANNEL-V1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
+| [Agent 模式](docs/AGENT-MODE.md) | 三态保险箱、MCP broker、策略语义、审计链、恢复口令 |
 | [依赖与环境清单](docs/DEPENDENCIES.md) | 工具链、系统依赖、crate 白名单、协作规则 |
 | [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
 
