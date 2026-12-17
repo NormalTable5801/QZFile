@@ -167,6 +167,15 @@ impl Policy {
         Ok(policy)
     }
 
+    /// 读策略；文件不存在时返回默认空策略（首次配置前）。
+    pub fn load_or_default(vol: &Volume, dir: &Path) -> AgentResult<Self> {
+        let path = policy_path(dir, &vol.image_uuid);
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        Self::load(vol, dir)
+    }
+
     pub fn save(&self, vol: &Volume, dir: &Path) -> AgentResult<()> {
         self.validate()?;
         let key = vol.subkey(POLICY_INFO);

@@ -807,6 +807,7 @@ fn cli_tree_and_serve_roundtrip() {
         .arg(&f.image)
         .arg("--passphrase-file")
         .arg(&pass_file)
+        .env("QZFILE_AGENT_DIR", &f.dir)
         .output()
         .unwrap();
     assert!(
@@ -815,6 +816,7 @@ fn cli_tree_and_serve_roundtrip() {
         String::from_utf8_lossy(&out.stderr)
     );
     let tree: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(tree["policy"]["rules"]["/rw"]["granularity"], "rw");
     let entries = tree["entries"].as_array().unwrap();
     assert!(entries.iter().any(|e| e["path"] == "/hello.txt"));
     assert!(entries.iter().any(|e| e["path"] == "/wo/keep.txt"));
@@ -904,6 +906,100 @@ fn cli_tree_and_serve_roundtrip() {
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("audit ok: 4 events"), "{text}");
+}
+
+#[test]
+fn cli_policy_show_and_set_roundtrip() {
+    let f = fixture("agent-cli-policy");
+    let pass_file = f.dir.parent().unwrap().join("pass.txt");
+    std::fs::write(&pass_file, PASS).unwrap();
+    let bin = env!("CARGO_BIN_EXE_qzsfs-agent");
+
+    // 还没有策略：show 返回空策略，而不是报错。
+    let out = Command::new(bin)
+        .args(["policy", "show"])
+        .arg(&f.image)
+        .arg("--passphrase-file")
+        .arg(&pass_file)
+        .env("QZFILE_AGENT_DIR", &f.dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let empty: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(empty["rules"], serde_json::json!({}));
+
+    // set 写入封存策略，show 读回。
+    let policy_file = f.dir.parent().unwrap().join("policy.json");
+    std::fs::write(
+        &policy_file,
+        br#"{"version":1,"rules":{"/docs":{"granularity":"read","allow_overwrite":false},"/outbox":{"granularity":"write_only","allow_overwrite":true}}}"#,
+    )
+    .unwrap();
+    let out = Command::new(bin)
+        .args(["policy", "set"])
+        .arg(&f.image)
+        .arg("--policy-file")
+        .arg(&policy_file)
+        .arg("--passphrase-file")
+        .arg(&pass_file)
+        .env("QZFILE_AGENT_DIR", &f.dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = Command::new(bin)
+        .args(["policy", "show"])
+        .arg(&f.image)
+        .arg("--passphrase-file")
+        .arg(&pass_file)
+        .env("QZFILE_AGENT_DIR", &f.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let got: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(got["rules"]["/docs"]["granularity"], "read");
+    assert_eq!(got["rules"]["/outbox"]["granularity"], "write_only");
+    assert_eq!(got["rules"]["/outbox"]["allow_overwrite"], true);
+
+    // 文件里不是明文路径。
+    let vol = Volume::open(&f.image, PASS).unwrap();
+    let raw = std::fs::read(store::policy_path(&f.dir, &vol.image_uuid)).unwrap();
+    assert!(!raw.windows(b"/docs".len()).any(|w| w == b"/docs"));
+
+    // 坏策略文件被拒且不覆盖旧策略。
+    let bad_file = f.dir.parent().unwrap().join("bad-policy.json");
+    std::fs::write(
+        &bad_file,
+        b"{\"rules\":{\"no-slash\":{\"granularity\":\"read\"}}}",
+    )
+    .unwrap();
+    let out = Command::new(bin)
+        .args(["policy", "set"])
+        .arg(&f.image)
+        .arg("--policy-file")
+        .arg(&bad_file)
+        .arg("--passphrase-file")
+        .arg(&pass_file)
+        .env("QZFILE_AGENT_DIR", &f.dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let vol = Volume::open(&f.image, PASS).unwrap();
+    assert_eq!(
+        qzsfs_agent::policy::Policy::load(&vol, &f.dir)
+            .unwrap()
+            .rules
+            .len(),
+        2
+    );
 }
 
 #[test]

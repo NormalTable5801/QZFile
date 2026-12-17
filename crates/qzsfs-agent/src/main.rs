@@ -41,6 +41,28 @@ enum Cmd {
         #[command(subcommand)]
         command: AuditCmd,
     },
+    /// Show or replace the sealed per-path access policy.
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum PolicyCmd {
+    /// Print the policy as JSON (an empty policy if none is saved yet).
+    Show(PassArgs),
+    /// Replace the policy with the JSON in --policy-file.
+    Set(PolicySetArgs),
+}
+
+#[derive(clap::Args)]
+struct PolicySetArgs {
+    #[command(flatten)]
+    pass: PassArgs,
+    /// JSON file with {"version":1,"rules":{...}}.
+    #[arg(long = "policy-file", value_name = "FILE")]
+    policy_file: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -107,6 +129,7 @@ fn main() -> std::process::ExitCode {
         Cmd::Audit {
             command: AuditCmd::Verify(a),
         } => verify_cmd(a),
+        Cmd::Policy { command } => policy_cmd(command),
     };
     std::process::ExitCode::from(code)
 }
@@ -350,6 +373,7 @@ struct TreeOut {
     image_uuid: String,
     entries: Vec<TreeEntry>,
     truncated: bool,
+    policy: qzsfs_agent::policy::Policy,
 }
 
 #[derive(Serialize)]
@@ -447,11 +471,26 @@ fn tree_cmd(a: TreeArgs) -> u8 {
         &mut entries,
         &mut truncated,
     );
+    let dir = match store::agent_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return exit_for(&e);
+        }
+    };
+    let policy = match qzsfs_agent::policy::Policy::load_or_default(&vol, &dir) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return exit_for(&e);
+        }
+    };
     let out = TreeOut {
         version: 1,
         image_uuid: store::hex(&vol.image_uuid),
         entries,
         truncated,
+        policy,
     };
     match serde_json::to_string_pretty(&out) {
         Ok(s) => {
@@ -461,6 +500,94 @@ fn tree_cmd(a: TreeArgs) -> u8 {
         Err(e) => {
             eprintln!("serializing the tree failed: {e}");
             2
+        }
+    }
+}
+
+fn policy_cmd(cmd: PolicyCmd) -> u8 {
+    match cmd {
+        PolicyCmd::Show(pass_args) => {
+            let pass = match read_pass(&pass_args) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let vol = match Volume::open(&pass_args.image, &pass) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return e.exit_code();
+                }
+            };
+            let dir = match store::agent_dir() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return exit_for(&e);
+                }
+            };
+            match qzsfs_agent::policy::Policy::load_or_default(&vol, &dir) {
+                Ok(policy) => match serde_json::to_string_pretty(&policy) {
+                    Ok(text) => {
+                        println!("{text}");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("serializing the policy failed: {e}");
+                        2
+                    }
+                },
+                Err(e) => {
+                    eprintln!("{e}");
+                    exit_for(&e)
+                }
+            }
+        }
+        PolicyCmd::Set(set_args) => {
+            let pass = match read_pass(&set_args.pass) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let raw = match std::fs::read(&set_args.policy_file) {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!(
+                        "cannot read policy file {}: {e}",
+                        set_args.policy_file.display()
+                    );
+                    return 2;
+                }
+            };
+            let policy: qzsfs_agent::policy::Policy = match serde_json::from_slice(&raw) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("policy file is not valid policy JSON: {e}");
+                    return 1;
+                }
+            };
+            let vol = match Volume::open(&set_args.pass.image, &pass) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return e.exit_code();
+                }
+            };
+            let dir = match store::agent_dir() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return exit_for(&e);
+                }
+            };
+            match policy.save(&vol, &dir) {
+                Ok(()) => {
+                    println!("policy saved");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    exit_for(&e)
+                }
+            }
         }
     }
 }

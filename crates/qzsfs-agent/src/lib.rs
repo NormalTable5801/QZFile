@@ -14,6 +14,9 @@ pub mod sealed;
 pub mod session;
 pub mod store;
 
+/// `qzsfs-agent` 的 CLI 子命令表（GUI 对等性测试也读它）。
+pub const SUBCOMMANDS: &[&str] = &["serve", "mcp", "tree", "audit", "policy"];
+
 use std::fmt;
 
 /// broker 侧错误（配置、I/O、解锁、锁冲突）。工具调用的策略拒绝走
