@@ -10,6 +10,7 @@
 //! 不该依赖"人能看见窗口"。
 
 pub mod actions;
+pub mod agent;
 pub mod control;
 pub mod handshake;
 pub mod i18n;

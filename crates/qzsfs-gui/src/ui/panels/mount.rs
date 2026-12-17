@@ -125,8 +125,17 @@ impl Gui {
         };
         let mnt_ok = !self.mountpoint.trim().is_empty();
         let busy = self.job.is_some();
+        let agent_running = self
+            .agent_job
+            .as_ref()
+            .is_some_and(|a| a.active() && same_path(&a.image, &image));
         ui.horizontal(|ui| {
-            let can = mnt_ok && !busy && other.is_none() && self.tools.complete() && !self.elevated;
+            let can = mnt_ok
+                && !busy
+                && other.is_none()
+                && !agent_running
+                && self.tools.complete()
+                && !self.elevated;
             let btn = ui.add_enabled(can, egui::Button::new(tr(lang, "挂载")));
             let btn = if self.elevated {
                 btn.on_disabled_hover_text(tr(
@@ -136,6 +145,9 @@ impl Gui {
             } else {
                 match &other {
                     Some(_) => btn.on_disabled_hover_text(tr(lang, "先卸载那个会话")),
+                    None if agent_running => {
+                        btn.on_disabled_hover_text(tr(lang, "先停止并锁定 AI 会话"))
+                    }
                     None => btn.on_hover_text(tr(lang, "弹小窗输口令")),
                 }
             };

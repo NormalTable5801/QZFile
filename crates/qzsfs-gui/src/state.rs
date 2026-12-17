@@ -20,6 +20,7 @@ use qzsfs_crypto::{SlotParams, slot_params};
 use qzsfs_format::{BLOCK_SIZE, KEY_SLOTS, Layout, PlainHeader};
 
 use crate::actions::Action;
+use crate::agent::{PolicyDoc, TreeDoc};
 use crate::control::Attach;
 use crate::handshake::{self, Tools};
 
@@ -445,6 +446,12 @@ pub enum JobOutcome {
         stdout: String,
         stderr: String,
     },
+    /// `qzsfs-agent tree`：目录树 + 当前封存策略。
+    AgentLoaded(usize, Result<TreeDoc, String>),
+    /// `qzsfs-agent policy set`：策略写回成功。
+    AgentSaved(usize, Result<(), String>),
+    /// `qzsfs-agent audit verify`：审计链校验结果。
+    AgentVerified(usize, Result<String, String>),
 }
 
 /// 作业的字节进度。只有"按块流式"的动作（封装 / 开封）会填；
@@ -630,6 +637,95 @@ pub fn spawn_fsck(idx: usize, path: PathBuf, tools: Tools) -> Job {
                 parse_fsck(&hs.cli_stdout)
             })();
             JobOutcome::Fscked(idx, res)
+        }),
+    )
+}
+
+/// 读目录树与当前策略：`qzsfs-agent tree <image>`（经口令小窗）。
+#[must_use]
+pub fn spawn_agent_load(idx: usize, path: PathBuf, tools: Tools) -> Job {
+    let what = format!("agent tree {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec!["tree".to_string(), path.display().to_string()];
+            let res = (|| -> Result<TreeDoc, String> {
+                let hs = handshake::run_agent(&tools, &args)
+                    .map_err(|e| format!("cannot start qzsfs-agent: {e}"))?;
+                if !hs.is_ok() {
+                    return Err(hs.summary());
+                }
+                TreeDoc::parse(&hs.cli_stdout)
+            })();
+            JobOutcome::AgentLoaded(idx, res)
+        }),
+    )
+}
+
+/// 保存策略：把编辑好的 JSON 写到临时文件，交给 `qzsfs-agent policy set`。
+#[must_use]
+pub fn spawn_agent_save(idx: usize, path: PathBuf, tools: Tools, policy: PolicyDoc) -> Job {
+    let what = format!("save agent policy {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let res = (|| -> Result<(), String> {
+                let json = policy.to_json()?;
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos());
+                let tmp = std::env::temp_dir().join(format!(
+                    "qzfile-agent-policy-{}-{stamp}.json",
+                    std::process::id()
+                ));
+                std::fs::write(&tmp, &json)
+                    .map_err(|e| format!("cannot write the temporary policy file: {e}"))?;
+                let args = vec![
+                    "policy".to_string(),
+                    "set".to_string(),
+                    path.display().to_string(),
+                    "--policy-file".to_string(),
+                    tmp.display().to_string(),
+                ];
+                let outcome = (|| -> Result<(), String> {
+                    let hs = handshake::run_agent(&tools, &args)
+                        .map_err(|e| format!("cannot start qzsfs-agent: {e}"))?;
+                    if hs.is_ok() {
+                        Ok(())
+                    } else {
+                        Err(hs.summary())
+                    }
+                })();
+                let _ = std::fs::remove_file(&tmp);
+                outcome
+            })();
+            JobOutcome::AgentSaved(idx, res)
+        }),
+    )
+}
+
+/// 校验审计链：`qzsfs-agent audit verify <image>`。
+#[must_use]
+pub fn spawn_agent_verify(idx: usize, path: PathBuf, tools: Tools) -> Job {
+    let what = format!("verify agent audit {}", path.display());
+    Job::new(
+        what,
+        std::thread::spawn(move || {
+            let args = vec![
+                "audit".to_string(),
+                "verify".to_string(),
+                path.display().to_string(),
+            ];
+            let res = (|| -> Result<String, String> {
+                let hs = handshake::run_agent(&tools, &args)
+                    .map_err(|e| format!("cannot start qzsfs-agent: {e}"))?;
+                if hs.is_ok() {
+                    Ok(hs.cli_stdout.trim().to_string())
+                } else {
+                    Err(hs.summary())
+                }
+            })();
+            JobOutcome::AgentVerified(idx, res)
         }),
     )
 }

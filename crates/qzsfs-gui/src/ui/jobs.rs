@@ -4,6 +4,7 @@
 //! 后台作业：起一条 `qzsbox` / 握手动作，回来后把结果落到状态上。
 
 use eframe::egui;
+use std::time::{Duration, Instant};
 
 use qzsfs_gui::handshake::Tools;
 use qzsfs_gui::state::{Job, JobOutcome};
@@ -69,6 +70,49 @@ impl Gui {
                 stdout,
                 stderr,
             }) => self.on_boxed(&what, ok, &stdout, &stderr),
+            Ok(JobOutcome::AgentLoaded(idx, res)) => match res {
+                Ok(tree) => {
+                    self.agent_idx = Some(idx);
+                    self.agent_policy = Some(tree.policy.clone());
+                    self.agent_tree = Some(tree);
+                    self.agent_dirty = false;
+                    self.agent_audit_at = Instant::now() - Duration::from_secs(5);
+                    self.app.note(true, "agent tree and policy loaded");
+                }
+                Err(e) => self.app.note(false, e),
+            },
+            Ok(JobOutcome::AgentSaved(idx, res)) => match res {
+                Ok(()) => {
+                    if let (Some(tree), Some(policy)) = (&mut self.agent_tree, &self.agent_policy) {
+                        tree.policy = policy.clone();
+                    }
+                    self.agent_dirty = false;
+                    let path = self
+                        .app
+                        .volumes
+                        .get(idx)
+                        .map(|v| v.path.display().to_string())
+                        .unwrap_or_default();
+                    self.app.log.push(format!("agent policy saved {path}"));
+                    self.app.note(
+                        true,
+                        "policy saved; it takes effect on the next agent session",
+                    );
+                }
+                Err(e) => self.app.note(false, e),
+            },
+            Ok(JobOutcome::AgentVerified(idx, res)) => {
+                let path = self.app.volumes.get(idx).map(|v| v.path.clone());
+                match res {
+                    Ok(text) => {
+                        if let Some(p) = path {
+                            self.agent_verified = Some((p, text));
+                        }
+                        self.app.note(true, "audit chain verified");
+                    }
+                    Err(e) => self.app.note(false, e),
+                }
+            }
         }
     }
 

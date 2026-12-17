@@ -34,6 +34,7 @@ qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
 qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
 # QZSBOX 检视：把 `inspect --json` 拆成字段表给用户看（纯展示，不碰密钥）。
 serde_json.workspace = true
+serde.workspace = true
 # G2：H4 的通道要用匿名管道。Unix 是 pipe(2)、Windows 是 CreatePipe，
 # 两边都给 cross-platform 的安全封装（Clone 是 OsPipe 的 handle 语义，不放宽任何约束）。
 os_pipe.workspace = true
@@ -57,6 +58,8 @@ qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
 # 报告里的子集断言要读 CLI 的命令表，只读常量，不执行二进制。
 qzsfs-cli = { path = "../qzsfs-cli", version = "0.1.0" }
 qzsbox-cli = { path = "../qzsbox-cli", version = "0.1.0" }
+# 报告里的子集断言要读 agent 的命令表，只读常量，不执行二进制。
+qzsfs-agent = { path = "../qzsfs-agent", version = "0.1.0" }
 # 测试要造一个真卷（TEST 槽参数，秒级）；只在测试里用，不进产物。
 qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
 # 界面回归：无显示器也能把整窗画一帧，再按无障碍树断言文字与控件。

@@ -197,6 +197,7 @@ fn en(zh: &'static str) -> &'static str {
         "中止" => "Abort",
         "清掉这条记录" => "Clear this entry",
         "先卸载那个会话" => "Unmount that session first",
+        "先停止并锁定 AI 会话" => "Stop and lock the AI session first",
         "复制等价命令" => "Copy equivalent command",
         "挂载要再输一次口令" => "Mounting asks for the passphrase again",
         "挂载要口令" => "Mounting needs the passphrase",
@@ -246,6 +247,64 @@ fn en(zh: &'static str) -> &'static str {
         "临时公钥" => "Ephemeral public key",
         "来源" => "Origin",
         "最近一次动作" => "Last action",
+        // 三态保险箱
+        "Agent 态" => "Agent mode",
+        "人态" => "Human mode",
+        "锁态" => "Locked mode",
+        "开放文件" => "open files",
+        "只写目录" => "write-only dirs",
+        "会话剩余" => "session left",
+        "AI 开放粒度" => "AI access granularity",
+        "找不到 qzsfs-agent" => "qzsfs-agent not found",
+        "读取目录与策略" => "Load tree and policy",
+        "会弹口令小窗；策略文件不存在时按空策略处理" => {
+            "Opens the passphrase window; a missing policy file means an empty policy"
+        }
+        "保存策略" => "Save policy",
+        "只对下一次 AI 会话生效" => "Takes effect on the next agent session",
+        "校验审计链" => "Verify audit chain",
+        "核对 HMAC 链与尾部锚点" => "Checks the HMAC chain and tail anchor",
+        "点击「读取目录与策略」后编辑开放粒度；启动会话不需要先读取目录。" => {
+            "Use Load tree and policy to edit access granularity; starting a session does not need the tree first."
+        }
+        "目录树过大，只展示了前面一部分" => {
+            "The tree is large; only the first part is shown"
+        }
+        "策略有未保存的修改（保存后对下一次会话生效）" => {
+            "Policy has unsaved changes (saving applies to the next session)"
+        }
+        "继承" => "inherited",
+        "只写" => "write-only",
+        "未开放（继承）" => "not open (inherited)",
+        "继承（跟随父级）" => "Inherit from parent",
+        "（已覆盖父级）" => "(overrides parent)",
+        "允许覆盖已有文件" => "Allow overwriting existing files",
+        "MCP 配置片段" => "MCP configuration snippet",
+        "复制 MCP 配置" => "Copy MCP config",
+        "会话时长" => "Session TTL",
+        "粒度" => "granularity",
+        "启动 AI 会话" => "Start AI session",
+        "会弹口令小窗；同一卷不能同时挂载与跑 AI 会话" => {
+            "Opens the passphrase window; a volume cannot be mounted and in an AI session at once"
+        }
+        "停止并锁定" => "Stop and lock",
+        "关闭会话记录" => "Dismiss session record",
+        "剩余" => "remaining",
+        "会话已结束" => "Session ended",
+        "卷正以人态挂载：先卸载再启动 AI 会话" => {
+            "The volume is mounted in human mode: unmount before starting an AI session"
+        }
+        "访问时间线" => "Access timeline",
+        "只看拒绝" => "Denied only",
+        "只看写入" => "Writes only",
+        "按目录" => "By directory",
+        "审计校验" => "Audit check",
+        "暂无访问记录" => "No access events yet",
+        "被拒绝" => "denied",
+        "已写入" => "written",
+        "已读" => "read",
+        "开放未访问" => "open, untouched",
+        "未开放" => "not open",
         other => other,
     }
 }
@@ -261,6 +320,7 @@ mod tests {
             include_str!("ui/shell.rs"),
             include_str!("ui/mod.rs"),
             include_str!("ui/panels/create.rs"),
+            include_str!("ui/panels/agent.rs"),
             include_str!("ui/panels/mount.rs"),
             include_str!("ui/panels/volume.rs"),
             include_str!("ui/panels/qzsbox.rs"),

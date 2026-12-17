@@ -230,6 +230,7 @@ fn handshake_delivers_one_frame_between_helper_and_cli() {
         cli: sibling_bin("qzsfs"),
         helper: sibling_bin("qzsfs-unlock"),
         qzsbox: sibling_bin("qzsbox"),
+        agent: sibling_bin("qzsfs-agent"),
     };
     if !tools.complete() {
         eprintln!(

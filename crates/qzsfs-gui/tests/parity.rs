@@ -82,6 +82,7 @@ fn every_gui_command_is_a_cli_subcommand() {
 
     let mut known: BTreeSet<&str> = qzsfs_cli::SUBCOMMANDS.iter().copied().collect();
     known.extend(qzsbox_cli::SUBCOMMANDS.iter().copied());
+    known.extend(qzsfs_agent::SUBCOMMANDS.iter().copied());
     let unknown: Vec<&String> = used
         .iter()
         .filter(|c| !known.contains(c.as_str()))

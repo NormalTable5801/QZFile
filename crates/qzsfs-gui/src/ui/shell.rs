@@ -122,6 +122,32 @@ impl Gui {
             m.poll();
             live = m.exit.is_none();
         }
+        if let Some(a) = self.agent_job.as_mut() {
+            let before = a.exit;
+            a.poll();
+            let after = a.exit;
+            if before.is_none() && after.is_some() {
+                let session = a.session.clone().unwrap_or_else(|| "?".to_string());
+                let code = after.unwrap_or(-1);
+                self.app
+                    .log
+                    .push(format!("agent session {session} ended (exit {code})"));
+                if let Some(err) = a.last_err.clone() {
+                    self.app.note(false, err);
+                }
+            }
+            if a.active() {
+                live = true;
+            }
+        }
+        if self.agent_audit_at.elapsed() >= Duration::from_secs(1) {
+            self.agent_audit = self
+                .selected
+                .and_then(|i| self.app.volumes.get(i))
+                .map(|v| qzsfs_gui::agent::load_audit(&v.header.uuid_hex))
+                .unwrap_or_default();
+            self.agent_audit_at = Instant::now();
+        }
         let finished = self.mount.as_ref().and_then(|m| {
             (m.exit == Some(0)).then(|| (m.session.clone(), m.mountpoint.display().to_string()))
         });
@@ -188,6 +214,28 @@ impl Gui {
         Panel::top("top").show(root, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(tr(lang, "QZSFS 管理台"));
+                if let (Some(tree), Some(policy)) = (&self.agent_tree, &self.agent_policy)
+                    && self
+                        .selected
+                        .and_then(|i| self.app.volumes.get(i))
+                        .is_some_and(|_| self.agent_idx == self.selected)
+                {
+                    let open = tree.open_files(policy);
+                    let write_only = tree.write_only_dirs(policy);
+                    let session = self.agent_job.as_ref().filter(|a| a.active()).map(|a| {
+                        let left = a.remaining_secs();
+                        left.div_ceil(60)
+                    });
+                    let mut text = format!(
+                        "{} {open} · {} {write_only}",
+                        tr(lang, "开放文件"),
+                        tr(lang, "只写目录")
+                    );
+                    if let Some(mins) = session {
+                        text.push_str(&format!(" · {} {mins} min", tr(lang, "会话剩余")));
+                    }
+                    ui.label(RichText::new(text).weak());
+                }
                 ui.with_layout(ELayout::right_to_left(Align::Center), |ui| {
                     // 设置放在最右（右起布局里第一个加的就是最右边那个）。
                     if ui.button(tr(lang, "设置")).clicked() {

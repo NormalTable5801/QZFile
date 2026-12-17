@@ -29,6 +29,13 @@ impl Gui {
         self.last_fsck = None;
         self.mountpoint = default_mountpoint();
         self.mount_rw = false;
+        self.agent_idx = None;
+        self.agent_tree = None;
+        self.agent_policy = None;
+        self.agent_dirty = false;
+        self.agent_verified = None;
+        self.agent_audit.clear();
+        self.agent_dir_filter.clear();
     }
 
     /// 这个卷现在是不是挂着（本窗口起的会话、别处起的会话都算）。
@@ -139,6 +146,9 @@ impl Gui {
         ui.separator();
         ui.label(RichText::new(tr(lang, "挂载")).strong());
         self.mount_panel(ui, v.path.clone(), v.unlocked.is_some());
+        ui.add_space(10.0);
+        ui.separator();
+        self.agent_panel(ui, idx, &v);
     }
 
     /// 详情抬头：路径、状态字、超级块字段。
@@ -148,6 +158,8 @@ impl Gui {
         ui.horizontal(|ui| {
             ui.label(RichText::new(v.path.display().to_string()).strong());
             ui.label(RichText::new(format!("· {}", self.volume_state(v))).weak());
+            let (mode, color) = self.vault_mode(v);
+            ui.label(RichText::new(format!("· {mode}")).strong().color(color));
         });
 
         egui::Grid::new("header-grid")

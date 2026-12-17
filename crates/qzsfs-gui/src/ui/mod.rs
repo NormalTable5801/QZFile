@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use qzsfs_control::{SessionInfo, Stat};
+use qzsfs_gui::agent::{AgentJob, AuditLine, PolicyDoc, TreeDoc};
 use qzsfs_gui::control::Attach;
 use qzsfs_gui::handshake::Tools;
 use qzsfs_gui::i18n::{self, Lang};
@@ -91,6 +92,20 @@ pub(crate) struct Gui {
     /// 输出已存在时是否覆盖（对应 CLI 的 `--force`）。默认不打勾：
     /// 生成密钥把旧私钥冲掉是不可逆的，得让用户自己点。
     box_force: bool,
+    /// 三态保险箱：当前编辑的卷、目录树、策略草稿与运行中的 AI 会话。
+    agent_idx: Option<usize>,
+    agent_tree: Option<TreeDoc>,
+    agent_policy: Option<PolicyDoc>,
+    agent_dirty: bool,
+    agent_job: Option<AgentJob>,
+    agent_ttl: u64,
+    agent_audit: Vec<AuditLine>,
+    agent_audit_at: Instant,
+    agent_denied_only: bool,
+    agent_writes_only: bool,
+    agent_dir_filter: String,
+    /// 上次 `audit verify` 的结论（属于哪个卷 + 原话）。
+    agent_verified: Option<(PathBuf, String)>,
     /// 语言偏好（设置窗口里改）与它现在的落地结果。
     lang_pref: LangPref,
     lang: Lang,
@@ -134,6 +149,18 @@ impl Gui {
             box_open_out: String::new(),
             box_msg: None,
             box_force: false,
+            agent_idx: None,
+            agent_tree: None,
+            agent_policy: None,
+            agent_dirty: false,
+            agent_job: None,
+            agent_ttl: 30,
+            agent_audit: Vec::new(),
+            agent_audit_at: Instant::now() - Duration::from_secs(5),
+            agent_denied_only: false,
+            agent_writes_only: false,
+            agent_dir_filter: String::new(),
+            agent_verified: None,
             lang_pref,
             lang,
             settings_open: false,

@@ -35,6 +35,8 @@ pub struct Tools {
     pub helper: PathBuf,
     /// QZSBOX 的 CLI。只用它的 `inspect`（只读、不用密钥）。
     pub qzsbox: PathBuf,
+    /// Agent broker / MCP 桥 / 策略与审计子命令。
+    pub agent: PathBuf,
 }
 
 impl Tools {
@@ -45,6 +47,7 @@ impl Tools {
             cli: sibling("qzsfs"),
             helper: sibling("qzsfs-unlock"),
             qzsbox: sibling("qzsbox"),
+            agent: sibling("qzsfs-agent"),
         }
     }
 
@@ -58,6 +61,12 @@ impl Tools {
     #[must_use]
     pub fn qzsbox_ready(&self) -> bool {
         self.qzsbox.exists()
+    }
+
+    /// Agent 面板要的二进制在不在（只影响三态保险箱那一段）。
+    #[must_use]
+    pub fn agent_ready(&self) -> bool {
+        self.agent.exists()
     }
 }
 
@@ -178,6 +187,46 @@ pub fn run_box(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
         cli_stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         helper_code: helper_status.status.code(),
     })
+}
+
+/// 跑一次带口令的 `qzsfs-agent` 动作（`tree` / `policy show|set` / `audit verify`）。
+pub fn run_agent(tools: &Tools, cli_args: &[String]) -> io::Result<Handshake> {
+    let (cli_child, helper_child) = spawn_pair_for(
+        &tools.agent,
+        tools,
+        agent_action(cli_args),
+        cli_args,
+        &[],
+        Stdio::inherit(),
+        Stdio::piped(),
+        Stdio::piped(),
+        1,
+    )?;
+    collect(cli_child, helper_child)
+}
+
+/// 起一对长期存活的 `qzsfs-agent serve` + 口令小窗；stdout 留给 ready 行。
+pub fn spawn_agent(tools: &Tools, cli_args: &[String]) -> io::Result<Spawned> {
+    let (cli, helper) = spawn_pair_for(
+        &tools.agent,
+        tools,
+        "Agent access",
+        cli_args,
+        &[],
+        Stdio::inherit(),
+        Stdio::piped(),
+        Stdio::inherit(),
+        1,
+    )?;
+    Ok(Spawned { cli, helper })
+}
+
+fn agent_action(cli_args: &[String]) -> &'static str {
+    match cli_args.first().map(String::as_str) {
+        Some("policy") => "Agent policy",
+        Some("audit") => "Verify audit log",
+        _ => "Agent access",
+    }
 }
 
 /// 跑一次带口令的 qzsbox 动作，**并逐行转交 stderr**（GUI 靠它读进度）。

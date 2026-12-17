@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use egui_kittest::{Harness, kittest::Queryable};
 
 use qzsfs_control::{PROTOCOL, SessionInfo};
+use qzsfs_gui::agent::{AuditLine, Granularity, PolicyDoc, TreeDoc, TreeEntry};
 use qzsfs_gui::i18n::Lang;
 use qzsfs_gui::state::{
     BodySummary, FsckView, HeaderSummary, Job, JobOutcome, SlotRow, VolumeView,
@@ -32,6 +33,7 @@ fn gui() -> Gui {
     let mut gui = Gui::new();
     gui.lang = Lang::En;
     gui.sessions_at = Instant::now();
+    gui.agent_audit_at = Instant::now();
     gui
 }
 
@@ -241,4 +243,91 @@ fn fsck_verdict_belongs_to_its_volume() {
 
     assert!(has(&harness, "vault"));
     assert!(has(&harness, "clean"));
+}
+
+/// 三态保险箱面板：目录树、粒度标签、覆盖标记、会话控制、MCP 片段与访问时间线。
+#[test]
+fn agent_panel_shows_policy_tree_and_audit() {
+    let mut gui = gui();
+    let mut v = volume("vault.bin");
+    v.unlocked = Some(BodySummary {
+        label: "vault".to_string(),
+        inodes: 3,
+        used_blocks: 40,
+        free_blocks: 1_048_536,
+        free_bytes: 4_294_701_056,
+        journal_pending: false,
+        write_ops: 3,
+    });
+    gui.app.volumes.push(v);
+    gui.selected = Some(0);
+
+    let mut policy = PolicyDoc::default();
+    policy.set_rule("/", Some(Granularity::Read), false);
+    policy.set_rule("/docs/readme.md", Some(Granularity::Rw), false);
+    policy.set_rule("/out", Some(Granularity::WriteOnly), true);
+    let tree = TreeDoc {
+        version: 1,
+        image_uuid: "0f1e2d3c4b5a6978".to_string(),
+        entries: vec![
+            TreeEntry {
+                path: "/docs".to_string(),
+                kind: "dir".to_string(),
+                size: 0,
+            },
+            TreeEntry {
+                path: "/docs/readme.md".to_string(),
+                kind: "file".to_string(),
+                size: 12,
+            },
+            TreeEntry {
+                path: "/out".to_string(),
+                kind: "dir".to_string(),
+                size: 0,
+            },
+        ],
+        truncated: false,
+        policy: policy.clone(),
+    };
+    gui.agent_idx = Some(0);
+    gui.agent_tree = Some(tree);
+    gui.agent_policy = Some(policy);
+    gui.agent_audit = vec![
+        AuditLine {
+            seq: 1,
+            ts: 0,
+            session: "s".to_string(),
+            op: "read".to_string(),
+            path: "/docs/readme.md".to_string(),
+            bytes: 12,
+            result: "allow".to_string(),
+            reason: None,
+        },
+        AuditLine {
+            seq: 2,
+            ts: 10,
+            session: "s".to_string(),
+            op: "write".to_string(),
+            path: "/etc/passwd".to_string(),
+            bytes: 0,
+            result: "deny".to_string(),
+            reason: Some("not_open".to_string()),
+        },
+    ];
+
+    let mut harness = harness(gui);
+    harness.run();
+
+    assert!(has(&harness, "AI access granularity"));
+    assert!(has(&harness, "open files 1"));
+    assert!(has(&harness, "write-only dirs 1"));
+    assert!(has(&harness, "/docs/readme.md"));
+    assert!(has(&harness, "/out"));
+    assert!(has(&harness, "(overrides parent)"));
+    assert!(has(&harness, "Allow overwriting existing files"));
+    assert!(has(&harness, "Start AI session"));
+    assert!(has(&harness, "MCP configuration snippet"));
+    assert!(has(&harness, "Access timeline"));
+    assert!(has(&harness, "/etc/passwd"));
+    assert!(has(&harness, "not_open"));
 }
