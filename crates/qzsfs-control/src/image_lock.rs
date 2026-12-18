@@ -74,11 +74,9 @@ fn normalized_key(image: &Path) -> Vec<u8> {
             std::env::current_dir().map_or_else(|_| image.to_path_buf(), |d| d.join(image))
         }
     });
-    let mut text = canonical.to_string_lossy().into_owned();
+    let text = canonical.to_string_lossy().into_owned();
     #[cfg(windows)]
-    {
-        text = text.to_lowercase();
-    }
+    let text = text.to_lowercase();
     let mut key = b"qzsfs-image-lock-v1\0".to_vec();
     key.extend_from_slice(text.as_bytes());
     key
