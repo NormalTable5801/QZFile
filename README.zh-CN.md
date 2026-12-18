@@ -105,8 +105,6 @@ QZSFS 三态（锁态 / 人态 / Agent 态）、GUI（`--features gui`）与 QZS
 
 *8 GiB 镜像的块级结构。一个数据块的密文、nonce、tag 落在三个不同的区，文件靠 目录项 → inode → extent → 数据块 这条链找到自己的块；字节级规则见 [QZSFS SPEC](docs/SPEC.md)。*
 
-16 条威胁的对策、落点、当前状态见 [威胁模型](docs/THREAT-MODEL.md)。
-
 ## 平台
 
 | 平台 | 挂载后端 | 形态 |
@@ -138,19 +136,15 @@ cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
 
 | 文件 | 内容 |
 |---|---|
-| [项目大纲](docs/PROJECT-OUTLINE.md) | 定位、精神、家族结构、边界账 |
-| [QZSFS 方案设计](docs/QZSFS-DESIGN.md) | 磁盘格式、密钥层级、Strict Profile、里程碑与验收 |
-| [QZSBOX 方案设计](docs/QZSBOX-DESIGN.md) | 胶囊格式、加密流程、v1 不做签名的能力边界 |
+| [QZSFS 方案设计](docs/QZSFS-DESIGN.md) | 目标、架构、密钥层级、Strict Profile、里程碑与设计取舍 |
+| [QZSBOX 方案设计](docs/QZSBOX-DESIGN.md) | 目标、架构、设计取舍、v1 不做签名的能力边界 |
 | [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
 | [QZSBOX 字节级 SPEC](docs/QZSBOX-SPEC.md) | 胶囊布局、头与槽、Meta/Body、密钥派生、解析顺序 |
-| [威胁模型](docs/THREAT-MODEL.md) | 攻击者模型、五张账、泄露面、威胁 → 落点 → 状态 |
-| [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、控制协议、文案规则 |
-| [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、向量与 golden 登记、篡改矩阵、欠账 |
-| [UI 技术选型评估](docs/UI-ASSESSMENT.md) | 运行形态、安全不变量 I1–I6、控制协议 |
+| [错误码表](docs/ERRORS.md) | 家族退出码 0–9、errno 映射、文案规则 |
+| [测试计划](docs/TEST-PLAN.md) | 六层与运行位置、产品验收标准、向量与 golden 登记、篡改矩阵 |
 | [控制通道 v1](docs/CONTROL-CHANNEL-V1.md) | 一行一条 JSON 的协议、会话目录、状态机 |
-| [Agent 模式](docs/AGENT-MODE.md) | 三态模型（锁态 / 人态 / Agent 态）、MCP broker、策略语义、审计链、恢复口令 |
+| [Agent 模式](docs/AGENT-MODE.md) | 三态模型（锁态 / 人态 / Agent 态）、MCP broker、策略语义、审计链、安全边界 |
 | [依赖与环境清单](docs/DEPENDENCIES.md) | 工具链、系统依赖、crate 白名单、协作规则 |
-| [WINFSP](docs/WINFSP.md) | Windows 后端实现、W1–W10 验收记录、许可结构 |
 
 社区与合规文件：`CONTRIBUTING.md`（贡献流程与门禁）、`SECURITY.md`（漏洞披露与不在范围内的威胁）、`CHANGELOG.md`（版本记录）、`THIRD-PARTY-NOTICES.md` + `LICENSES/`（第三方许可）。
 

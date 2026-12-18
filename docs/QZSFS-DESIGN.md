@@ -1,4 +1,4 @@
-# QZSFS (QZSafeFileSystem) Design (v0.9, pending review)
+# QZSFS (QZSafeFileSystem) Design
 
 > Goal: a **three-state encrypted vault** carried in a single `.bin` image. Locked: only the image and public header exist. Human mode (this document): a standard file system read and written directly by ordinary programs on Windows (as a drive letter) and Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend). Agent mode (`qzsfs-agent`, detailed in "AGENT-MODE.md"): the key is held by the broker and only path-policy-allowed operations are exposed over MCP, with no mount. Human and agent modes are peer access states, mutually exclusive per image; switching is initiated by the owner.
 
@@ -97,105 +97,7 @@ Design principles:
 
 ## 4. On-disk layout
 
-### 4.1 Global layout
-
-Logical blocks are 4 KiB; the physical stride is `STRIDE = 4 KiB + 12 B nonce + 16 B tag = 4124 B` (0.68% overhead, traded for the simple, reliable assumption of "random nonce, no reuse risk").
-
-```
-offset(block)   region              size(default)     notes
-0               Superblock A        1 block           primary superblock (holds key slots)
-1               Superblock B        1 block           backup; the larger seq wins
-2               Lease               1 block           cross-machine lease (AEAD, see 7.4.5)
-3               Journal             16 MiB (4096 blk) ring redo log (encrypted)
-3+4096          Inode bitmap        N/8 bytes         1 bit per inode
-...             Block bitmap        M/8 bytes         1 bit per physical block
-...             Inode table         256 B × inodes    fixed table, sized proportionally at creation
-...             Extent overflow     dynamic           large-file extent tree nodes
-...             Data region         remainder         file and directory contents
-last block      Backup layout       1 block           redundant copy of layout parameters
-```
-
-- Inode density is 1 : 16384 (one inode per 16 KiB of data), adjustable at `create` and fixed afterwards; `--size` determines `total_blocks` and the inode count, the capacity ceiling never changes after creation, and v1 has no online grow (avoiding format bits reserved for an unimplemented grow).
-- The last Backup layout block stores layout parameters only (total_blocks / inode_count / each region's start and length / STRIDE / format_ver), encrypted with AEAD(k_meta) and AAD-bound to its block number; it exists only for manual recovery when the primary and backup superblocks' layout fields disagree or are damaged but the key slots still work — normal mounts do not depend on it.
-- Logical blocks are fixed at 4 KiB; physical offsets are `blk * 4124` (STRIDE) and **are not required to be 4 KiB aligned** — 4 KiB is the block length, not the physical alignment. Extents are described as "starting physical block number + length" in block units.
-- The image file is a sparse file on the host file system: logical length = the layout's `image_bytes()` (nominal capacity plus fixed overhead), physical usage grows with writes. Creation marks the file sparse **before** setting its length — `FSCTL_SET_SPARSE` on Windows, a no-op on Linux where `ftruncate` already leaves holes. The order is mandatory: on NTFS setting the length first allocates every cluster and a later sparse flag releases none of them. If the host refuses (`ERROR_INVALID_FUNCTION` on exFAT or some SMB shares), creation still succeeds — the volume is usable, it just occupies its full nominal capacity — and `create` / `doctor` say so explicitly instead of leaving the user to find it in Explorer. Neither end calls `fallocate` / `SetFileValidData`. **v1 caveat:** unused inode-table blocks do reach disk, so an 8 GiB image costs about 137 MiB right after creation.
-- When copying/backing up the image, preserve sparseness (Linux `cp --sparse=always`, Windows an image tool that supports sparse files); not preserving it only inflates the physical file to nominal capacity, without changing format or contents.
-- `statfs` inside the volume uses `total_blocks` (nominal capacity) as its denominator; the host file's actual physical usage is shown by `qzsfs info` or `du` — the two are not the same thing.
-
-### 4.2 Superblock (4 KiB)
-
-```
-plaintext header (recognizable, so tools can tell type and version)
-  0    magic         8 B   "QZSFSBIN" (exactly 8 bytes, no NUL padding)
-  8    format_ver    4 B
-  12   block_size    4 B   4096
-  16   image_uuid   16 B
-  32   feature_flags 8 B   bit flags (only casefold=ascii defined; that bit is always 1 and only serves as format self-description; 0 or any undefined bit ⇒ refuse to mount)
-  40   header_len    4 B
-  44   reserved      4 B
-  48   key_slots     8 × 128 B = 1024 B   (see 4.3)
-  1072 reserved
-encrypted body (decrypted with the DEK, AAD bound to the plaintext header above)
-  fs_params: total_blocks, inode_count, inode_table_start, bitmap_start,
-             journal_start/len, lease_start/len, data_start, free_blocks, free_inodes
-  root_inode, epoch(32b), journal_head, journal_tail, last_seq(64b)
-  volume_label[64], created_at, last_mounted_at, mount_count
-  trailer checksum: HMAC-SHA256(k_mac, all plaintext above)  32 B
-```
-
-Two copies with a monotonically increasing `seq`: mounting takes the one that verifies with the largest `seq`; each checkpoint alternates between A/B so that one complete copy always exists.
-
-### 4.3 Key slots (128 B each)
-
-```
-type(1) | kdf_id(1) | reserved(2) | kdf_params(12, m/t/p) | salt(32)
-| wrapped_dek(32+16=48) | kcv(8, checksum of the DEK) | slot_hmac(16) | reserved2(8)
-128 B total; all reserved fields are zero, and any non-zero value is rejected.
-```
-- `type`: 0 = passphrase (Argon2id), 1 = key file (HKDF-SHA256 + file hash); 2 and above undefined, rejected on read (no reservation for unimplemented semantics, which would be misread as supported).
-- `slot_hmac` must verify without holding the DEK: the tag key is derived from that slot's KEK and used first to verify the slot header and `wrapped_dek`, then to unwrap the DEK; it must not depend on the DEK, or slot integrity cannot be judged before unlocking.
-- 8 slots: "primary passphrase + emergency key file + a second passphrase of the same owner" can coexist. Multiple slots mean **multiple credentials**, not multiple users — a single-user volume's owner is fixed to its creator (2.1 / 7.2), and any slot unwraps to the same uid. Rekey = unwrap the DEK with the old key, rewrap with the new KEK, write a new slot, then blank the old slot and overwrite that whole block.
-- Fast destruction: overwrite all slots and drop the DEK reference; the encrypted data becomes unrecoverable immediately (no need to wipe the whole disk).
-
-### 4.4 Inode (256 B)
-
-```
-mode(2) nlink(2) uid(4) gid(4) size(8) blocks(8)
-atime/mtime/ctime/crtime (8 B each, 100 ns ticks since 1601, FILETIME compatible)
-flags(4) generation(4)  # generation prevents ABA / stale hard-link reuse
-inline_extent[4] × 12 B  # logical block(4) + physical block(4) + length(4)
-extent_root(8)           # root of the overflow extent B+tree
-reserved(8)              # former xattr pointer; unused in Strict Profile
-symlink_inline[60]       # short symlinks inline
-acl_hint(4)              # always 0 (ACLs unused in Strict Profile)
-reserved2(60)            # all zero; fields total 256 B
-```
-
-- Small files (≤ 16 KiB contiguous) are fully inline with zero extra metadata overhead.
-- The extent tree is a B+tree keyed by logical block; the per-file limit is bounded by the 64-bit size and the extent format, with a design ceiling of 16 TiB.
-
-### 4.5 Directories (B+tree blocks)
-
-```
-dir block: header{level, count, used, parent_inode, dir_generation}
-entries: key(16 B = BLAKE3(SIV(fold(name)))[0..16]) | inode(8) | name_len(1) | name_ct(variable, SIV(original name))
-```
-- Sorted by `key`, binary search. **Design goal**: a directory exceeding one block splits into a B+tree automatically, so `lookup` in a 100k-file directory stays O(log n).
-- Implementation status (write-back 2026-12-08): it is currently a single level of multiple blocks + extent leaf nodes, at most 255 blocks per directory (≈1 MiB of entries), and `lookup` binary-searches the block chain sequentially; `qzsfs-core/src/dir.rs:40` reports "multi-level directory B+tree not implemented" when `level != 0`. So 100k files is achieved by splitting into subdirectories (`qzsfs-core/tests/scale.rs`: 41 directories × 2500 files), not by a single-directory B+tree. A single directory with 100k files requires adding split/internal nodes first; until then, that O(log n) is a goal, not the current state.
-- File names use **AES-256-SIV deterministic encryption**: the lookup key is **ASCII-folded first and then encrypted**, so `A` and `a` hit the same entry — that is exactly where Strict Profile's case insensitivity applies, and a collision at create/rename returns `EEXIST`.
-- `name_ct` stores the SIV ciphertext of the **original name** for display, preserving case exactly; AAD = `parent_inode || dir_generation`, preventing entries from being moved to another directory.
-- `readdir` order is ciphertext order (not lexicographic) — an inherent cost of an encrypted FS, consistent on both ends.
-- Name lengths are padded to a multiple of 16 B to suppress length leakage; `..` stores no name, only the parent inode number.
-
-### 4.6 Journal records
-
-```
-record = { seq(8) | type(1: desc/data/commit) | target_block(8) | len(4)
-           | payload(encrypted block, 4124 B aligned) | tag(16) }
-```
-Transaction: `desc (list of involved blocks) → data (new ciphertext blocks) → commit`. Recovery replays only transactions that "have a commit and consecutive seq"; a torn tail transaction is discarded.
-
----
+The byte-level layout — constants, regions, superblock, key slots, inode, directories, journal, offsets and mount order — is owned by [SPEC.md](SPEC.md). The design-level constraints are: one sparse `.bin` image per volume, fixed 4 KiB logical blocks, and capacity fixed at creation.
 
 ## 5. Cryptographic design (core chapter)
 
@@ -213,6 +115,7 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 ```
 - Argon2id parameters live in the slot and can be upgraded with hardware; the default unlock takes ~0.6–1.0 s (256 MiB memory), enough brute-force cost.
 - The KEK is `zeroize`d as soon as it is used; the DEK lives for the duration of the mount and is erased on unmount.
+- A volume has eight key slots. `qzsfs slot-add` adds a recovery passphrase slot that unlocks the same DEK independently; adding a slot is refused while the volume is mounted or an agent session is running. Back up the image and keep the passphrases separately; lost passphrases cannot be recovered.
 
 ### 5.2 Block encryption
 
@@ -407,10 +310,9 @@ qzsfs/
 │  ├─ qzsfs-cli/                # qzsfs executable: create/mount/status/unmount/info/doctor/passwd/fsck/bench/recover/rekey/lease break/destroy
 │  └─ qzsfs-gui/ · qzsfs-unlock/  # eframe frontend + separate passphrase process (windows built only with `--features gui`)
 │                                # integration/property/fuzz/crash-injection cases live under each crate's tests/
-│                                # (the former qzsfs-tests empty shell was deleted, 2026-12-08)
+│                                # property tests, tamper matrix, golden vectors live under each crate's tests/
 ├─ docs/
-│  ├─ SPEC.md                 # byte-level format specification (§4 of this document expanded into a formal spec)
-│  └─ THREAT-MODEL.md
+│  └─ SPEC.md                 # byte-level format specification (§4 of this document expanded into a formal spec)
 └─ packaging/
    ├─ windows/                # WinFsp prerequisite check + zip/MSI
    ├─ arch/PKGBUILD
@@ -486,46 +388,7 @@ Total ≈ 50 working days (about 10 weeks). **A demoable read-only mount exists 
 
 ## 12. Test and acceptance checklist
 
-**Encryption**
-- [ ] `grep` finds no known plaintext string (including file names) in the image binary
-- [ ] Flipping one byte at 1000 random positions → 100% detected, no silent bad data
-- [ ] 100 wrong passphrases → all rejected, no information leak (identical messages)
-- [ ] Rekey → old passphrase fails, new one works, data hash unchanged
-- [ ] After `destroy`, the image cannot be unlocked with any slot
-
-**Capacity and sparseness**
-- [ ] `create` without `--size` gives 8 GiB; below 64 MiB or above 16 TiB is rejected; non-4 KiB-aligned is rejected
-- [ ] A new image's `du` is far below nominal capacity; writing N blocks increases physical usage by about `N × 4124 B`; `info` shows both nominal capacity and physical usage — *measured on Linux 2026-12-10: 64 MiB image = 1.1 MiB on disk, and `info` now prints both numbers; the `N × 4124 B` part still needs a dedicated growth case.*
-- [ ] On Windows the created file carries the sparse attribute; on Linux `SEEK_HOLE` sees the holes — *Linux half is covered by `crates/qzsfs-mkfs/tests/sparse.rs` (asserts allocated < 1/32 of nominal); the Windows attribute is asserted by `scripts/gate.ps1` via `fsutil sparse queryflag`, which has not yet run on a real Windows host.*
-- [ ] When the host disk is full, writes return `ENOSPC` without producing a "half-written" visible file — *only the creation path is covered today (`CleanupOnDrop` in `writer.rs`); a run-time `ENOSPC` case on a deliberately tiny host volume is still missing.*
-
-**Consistency**
-- [ ] 200 power cuts + 200 `kill -9`s, `fsck` zero errors
-- [ ] 8 concurrent processes doing random I/O for one hour; final file hashes match expectations
-- [ ] A full disk (`ENOSPC`) does not damage existing data
-
-**Functionality**
-- [ ] 120 in-house semantic cases (cross-directory rename, hard-link counts, symlinks, sparse, locks, 100 ns timestamps)
-- [ ] `pjdfstest` pass rate ≥ 90%, with not-applicable items (xattr/ACL/mandatory locks/setuid execution) whitelisted and justified one by one
-- [ ] git clone / npm install / extracting 100k small files all succeed on the volume
-
-**Cross-platform (Strict Profile: zero difference, item by item)**
-- [ ] The same image written on Windows → read on Arch/Ubuntu: content, mode bits, and 100 ns timestamps byte-identical
-- [ ] On Linux, creating `a:b`, `CON`, `name.`, and trailing spaces all return `EPERM` (same as Windows)
-- [ ] `A` and `a` collide with `EEXIST` on both ends; `info` always shows `casefold=ascii`
-- [ ] A 4097-byte path and a 256-UTF-16-unit name both give `ENAMETOOLONG` on both ends
-- [ ] 100 ns timestamps round-trip exactly (verify with constructed non-whole-microsecond values)
-- [ ] Deleting/renaming an open file succeeds on both ends (no `EBUSY`)
-- [ ] xattr, immutable/append-only, ADS: `ENOTSUP` on both ends
-- [ ] setuid bits ineffective on both ends (confirm `nosuid` in the Linux mount parameters)
-- [ ] Symlinks: created on Linux → followed on Windows; with Developer Mode missing on Windows, **mount is refused**
-- [ ] Two ends / two machines: a second writer is refused; `lease break` prints evidence and requires a second confirmation
-- [ ] Rolling back to an older image on the same machine → mount refused with recovery guidance; deleting the local record or switching machines means no detection (a known limitation — never claim "rollback resistant")
-- [ ] CLI smoke: `create/mount/info/doctor` have no compatibility parameters (`--help` compared in full against the baseline)
-
-**Performance**: every row of §8.1 at ≥ 80%, with a report from `scripts/bench.sh`.
-
----
+Acceptance criteria, test layers and matrices are owned by [TEST-PLAN.md](TEST-PLAN.md).
 
 ## 13. Risk register
 
@@ -549,18 +412,7 @@ Total ≈ 50 working days (about 10 weeks). **A demoable read-only mount exists 
 
 ## 14. Dependencies and environment
 
-| Item | Windows | Linux (Arch / Ubuntu) |
-|---|---|---|
-| Runtime dependency | WinFsp 2.x (MSI, one admin install) | `fuse3` (Arch: `pacman -S fuse3`; Ubuntu: `apt install fuse3 libfuse3-dev`, usually preinstalled) |
-| Build | Rust stable (installed), MSVC or GNU toolchain | Rust stable (`rustup`) |
-| Privileges | Admin needed to install the driver; daily mounting does not | Mounting needs no root (`user_allow_other` optional) |
-| System settings | **Developer Mode** (a symlink prerequisite; mount refused when unmet) | Fixed `nosuid,nodev` |
-| Minimum version | Windows 11 22H2+ (Win10 is EOL and not a verification target) | glibc ≥ 2.35 (current Arch / Ubuntu 22.04+) |
-| Test tools | `diskspd`, `fsutil` | `fio`, `pjdfstest` |
-
-Current machine state: `rustc/cargo` available, `gcc` available, **WinFsp not installed**, currently non-admin → M5 needs one elevated install; Developer Mode also needs to be enabled.
-
----
+Toolchain, system dependencies, crate allowlist and platform setup are owned by [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## 15. Two points for you to confirm (they do not block M0/M1)
 
@@ -577,16 +429,3 @@ Current machine state: `rustc/cargo` available, `gcc` available, **WinFsp not in
 - WinFsp documentation (`winfsp.dev`): FSP callback semantics, caching, and `FileInfoTimeout`
 - libfuse 3 documentation: `fuse_operations` semantics, `default_permissions`
 - ext4 on-disk layout (kernel docs): engineering trade-offs of superblock/bitmap/inode/extent
-
----
-
-## Revision history
-
-
-- **v0.3** — compatibility converged to a **single Strict Profile** — zero semantic degradation, no switches. Of the 26 divergences, 19 were eliminated by constraints/unified limits, 4 were removed from the feature set, 1 became a consistent failure (setuid bit preserved but not in force), 1 became a mount prerequisite, 1 is irreducible (lock enforcement); all corresponding degradation code was deleted (7.4.7).
-- **v0.4** — project named **QZSFS**; identifiers, crates, magic, and mount parameters renamed throughout.
-- **v0.5** — all identifiers unified to `qzsfs` (CLI, crates, fstab, example paths); magic fixed to the 8-byte `"QZSFSBIN"`, fixing a previous field-length overflow.
-- **v0.6** — internal contradictions fixed per review — key slots gained `reserved2(8)` to reach 128 B; added the encrypted lease region at logical block 2 (previously 7.4.8 had the mechanism but no layout); crate prefix unified to `qzsfs-*`; setuid/setgid/sticky explicitly "bits preserved, execution semantics not in force" (no longer counted under `ENOTSUP`); removed `--no-sparse`; rollback detection changed to local best-effort; added the Ubuntu 22.04+ baseline and the CLI command surface (status/unmount/cancel/rekey).
-- v0.7 — capacity definition settled — nominal capacity defaults to 8 GiB, `create --size` accepts 64 MiB–16 TiB (4 KiB aligned); the image becomes a sparse file whose logical length equals nominal capacity and whose physical usage grows with writes; the capacity ceiling is fixed at creation and v1 has no online grow; `info` separates nominal capacity from physical usage.
-- **v0.8** — removed the 26-item divergence handling table, the xattr→ADS mapping argument, the "cascading deletion degradation logic" table, and the "comparison with existing solutions" appendix; §7.4 subsections renumbered to 7.4.1–7.4.5 with cross-references synced.
-- **v0.9** — positions QZSFS as a three-state encrypted vault (locked / human mode / agent mode); records `qzsfs-agent` as the peer adapter directly over `qzsfs-core`; adds access-state exclusivity, the `qzsfs-agent` crate and the agent CLI block.

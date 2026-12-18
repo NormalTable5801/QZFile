@@ -63,14 +63,13 @@ in the on-disk format is a new SPEC version with fresh volumes rather than a pat
 - Control channel: `AF_UNIX` socket / named pipe authentication, session directory permissions, command injection between
   a mount and its clients.
 - Privilege and filesystem issues on the mount path that lead to data disclosure beyond the mount point.
-- Design flaws: anything in [docs/SPEC.md](docs/SPEC.md), [docs/QZSBOX-SPEC.md](docs/QZSBOX-SPEC.md) or the
-  [threat model](docs/THREAT-MODEL.md) that is wrong, and any guarantee the documents make that the code does not keep.
+- Design flaws: anything in [docs/SPEC.md](docs/SPEC.md) or [docs/QZSBOX-SPEC.md](docs/QZSBOX-SPEC.md) that is wrong, and any guarantee the documents make that the code does not keep.
 - Dependencies: an advisory against a crate in the `deny.toml` allowlist that our code reaches. The crate's own bug is
   fixed upstream; tell us anyway, because the fix decides what we ship.
 
 ## Out of scope by design
 
-These are documented non-goals, not bugs. See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the reasoning.
+These are documented non-goals, not bugs.
 
 - **Source authentication for QZSBOX.** v1 provides confidentiality and integrity, not signatures. "I could open it" does
   not mean "the sender is who they claim". Substituted public keys have no technical countermeasure — verify fingerprints

@@ -1,10 +1,9 @@
-# Control Channel v1 (G0 deliverable)
+# Control Channel v1
 
 > One goal only: let **another process** ask "how is this mount session doing" and ask it
 > to stop itself — instead of relying on `kill`, guessing from `/proc`, or gambling with `fusermount3 -u`.
 >
-> [UI technology assessment](UI-ASSESSMENT.md) §4 explains why the channel exists and which
-> constraints it must respect. This document is the **implementation contract**: field names,
+> This document is the **implementation contract**: field names,
 > rejection conditions, and the failure matrix follow this text; where code disagrees, the code
 > is wrong.
 
@@ -26,7 +25,7 @@ with `--passphrase-stdin` to the point of "giving both exits 1".
 | Session id | Given explicitly via `--session-id=` (the GUI uses `gui-<pid>-<unix seconds>`), otherwise the backend generates `<pid>-<unix seconds>` |
 | Encoding | One JSON object per line (terminated by `\n`), UTF-8, snake_case field names |
 
-> **Two platforms, one protocol, two transports**: AF_UNIX sockets on Linux, named pipes on Windows (G2b is done).
+> **Two platforms, one protocol, two transports**: AF_UNIX sockets on Linux, named pipes on Windows .
 > **stdio was cut** from the early design — the GUI's "attach to an external session / cross-process `status`" requires
 > an address, and stdio only covers parent and child; its permission model would also need a separate review (today
 > `security-check.sh` verifies the socket's "directory 0700 + file 0600", while fd inheritance in stdio has no notion
@@ -105,7 +104,7 @@ fine-grained progress — the `Argon2id` block measured in the sandbox is an ind
 
 - The socket is bound **before opening** and `ready` is sent first: so "KDF is running" is
   visible to the client, instead of waiting on a path that cannot be connected.
-- `ready.backend` is `"fuse"` today and will be `"winfsp"` once the Windows backend is wired in.
+- `ready.backend` names the mount backend (`"fuse"` or `"winfsp"`).
 - `bye` means "I no longer occupy this mount point": the server **waits for the kernel to
   detach** (at most 2 s); if it cannot, it replies `error{code:9}` and stays alive (it can try
   again, or the future can read logs), and never reports success early. The client also
@@ -132,52 +131,7 @@ fine-grained progress — the `Argon2id` block measured in the sandbox is an ind
 CLI exit codes follow the global table: `0` success / `1` usage / `2` I/O or runtime failure /
 `3` authentication / `4` key mismatch / `5` unlock / `6` format / `7` state conflict.
 
-## 5. CLI surface
-
-```bash
-qzsfs mount <image> [mountpoint] [--rw] [--passphrase-file F | --passphrase-fd N]
-          [--control[=dir]] [--session-id=ID] [--no-control]
-qzsfs status [--json]
-qzsfs cancel <session id | prefix | mountpoint | --all>
-qzsfs unmount <mountpoint>
-```
-
-- The mount point has been optional since v0.4 (`docs/TEST-PLAN.md` §13.1 F14): without one it
-  mounts at `$XDG_RUNTIME_DIR/qzsfs/mnt/<volume name>-<6-digit fingerprint>` (falling back to
-  `$TMPDIR/qzsfs-<uid>/mnt/`, then `~/.local/share/qzsfs/mnt/`); with a path it runs
-  `mkdir -p` for the user. Session files stay in `…/qzsfs/` while mount points live in the
-  `…/qzsfs/mnt/` sublevel — the two never mix.
-
-- `mount` **enables** the control channel by default but only passes the argument to the
-  backend under `cfg!(unix)` — the Windows backend does not yet recognize `--control` and
-  fails with an unknown-argument error if it is added (hit in this round's testing).
-- `status` merges two lines of evidence: control sessions (live) and `fuse.qzsfs` entries in
-  `/proc/self/mountinfo` (really mounted). The two **do not substitute for each other**:
-  `--control-only` has sessions without mounts, and mounts started by an older CLI have kernel
-  entries without sessions.
-- `status --json` top level: `protocol`, `session_dir`, `sessions[]` (each with
-  `reachable`/`mounted`/`uptime_secs`/`cancel_requested`), `kernel[]`.
-- `cancel` sends `cancel` and reads the receipt (accepted only after `bye`); `--all` goes one by
-  one and exits non-zero if any fails.
-- `unmount` first finds the session by mount point and asks it to exit (success on `bye`); only
-  when no session is found does it fall back to `fusermount3 -u` → `fusermount` → `umount`.
-  The order must not be reversed: unmounting ahead of the session makes the backend observe an
-  unmount it did not perform, and the log fills with noise.
-
-## 6. GUI side (`qzsfs-gui/src/control.rs`)
-
-`Attach` runs a background thread holding a `Conn`:
-
-- Read timeout 200 ms (`set_read_timeout`); no data is not an error — so the thread can be
-  interrupted by "close" without `shutdown()` poking an fd that someone else may be using.
-- A self-initiated `ping` every 500 ms: a dead backend is noticed within half a second and
-  `closed()` becomes true.
-- Events go back to the UI thread over `mpsc`, drained by `drain()`; the UI only moves results
-  each frame and does no I/O.
-- On `bye` or a read error → `closed() == true`. The UI then removes the "attached" card and
-  writes "session X ended" to the log — it **does not guess** the reason; `bye.code` states it.
-
-## 7. Deliberately not done
+## 5. Deliberately not done
 
 | Not done | Why |
 |---|---|

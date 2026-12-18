@@ -105,8 +105,6 @@ Principles: a single profile (no compatibility switches), zero semantic downgrad
 
 *Block layout of an 8 GiB image. Ciphertext, nonce and tag of a single data block sit in three separate areas, and a file walks dir entry → inode → extent → data block to find its own; the byte-level rules are in the [QZSFS SPEC](docs/SPEC.md).*
 
-Countermeasures, enforcement points, and current status for the 16 threats are in the [threat model](docs/THREAT-MODEL.md).
-
 ## Platforms
 
 | Platform | Mount backend | Form |
@@ -137,19 +135,15 @@ cargo build --release -p qzsfs-gui --features gui    # the GUI requires the feat
 
 | File | Content |
 |---|---|
-| [Project outline](docs/PROJECT-OUTLINE.md) | Positioning, spirit, family structure, boundary ledger |
-| [QZSFS design](docs/QZSFS-DESIGN.md) | Disk format, key hierarchy, Strict Profile, milestones and acceptance |
-| [QZSBOX design](docs/QZSBOX-DESIGN.md) | Capsule format, encryption flow, capability boundary of v1 without signatures |
+| [QZSFS design](docs/QZSFS-DESIGN.md) | Goals, architecture, key hierarchy, Strict Profile, milestones and design rationale |
+| [QZSBOX design](docs/QZSBOX-DESIGN.md) | Goals, architecture, design rationale, capability boundary of v1 without signatures |
 | [QZSFS byte-level SPEC](docs/SPEC.md) | Constants, layout, superblock, key slots, block layer, inode, journal, mount order |
 | [QZSBOX byte-level SPEC](docs/QZSBOX-SPEC.md) | Capsule layout, header and slots, Meta/Body, key derivation, parse order |
-| [Threat model](docs/THREAT-MODEL.md) | Attacker model, five ledgers, what can leak, threat → enforcement point → status |
-| [Error code table](docs/ERRORS.md) | Family exit codes 0–9, errno mapping, control protocol, message rules |
-| [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, vector and golden registry, tamper matrix, outstanding debt |
-| [UI technology selection](docs/UI-ASSESSMENT.md) | Runtime form, security invariants I1–I6, control protocol |
+| [Error code table](docs/ERRORS.md) | Family exit codes 0–9, errno mapping, message rules |
+| [Test plan](docs/TEST-PLAN.md) | Six layers and where they run, product acceptance criteria, vector and golden registry, tamper matrix |
 | [Control channel v1](docs/CONTROL-CHANNEL-V1.md) | One JSON per line, session directory, state machine |
-| [Agent mode](docs/AGENT-MODE.md) | Three-state model (locked / human / agent), MCP broker, policy semantics, audit chain, recovery passphrase |
+| [Agent mode](docs/AGENT-MODE.md) | Three-state model (locked / human / agent), MCP broker, policy semantics, audit chain, security boundaries |
 | [Dependencies and environment](docs/DEPENDENCIES.md) | Toolchains, system dependencies, crate allowlist, collaboration rules |
-| [WINFSP](docs/WINFSP.md) | Windows backend implementation, W1–W10 acceptance record, license structure |
 
 ## Repository layout
 

@@ -1,8 +1,8 @@
 # QZSFS Agent Mode: Three-State Vault and MCP Broker
 
 This document describes agent mode, one of the three states of a QZSFS volume
-(locked / human mode / agent mode), together with the `qzsfs-agent` broker, the
-GUI AI access granularity panel, and the recovery passphrase flow. Human mode and
+(locked / human mode / agent mode), together with the `qzsfs-agent` broker and the
+GUI AI access granularity panel. Human mode and
 agent mode are peer access states over the same `.bin`: human mode mounts the
 volume through WinFsp or FUSE3, while agent mode serves a policy-scoped subset over
 MCP without a mount. Details of human mode are in "QZSFS-DESIGN.md".
@@ -68,7 +68,6 @@ that session; saving a policy from the GUI applies to the next session.
 | qzsfs-agent policy show <image> | Print the decrypted policy JSON; an absent file yields an empty policy |
 | qzsfs-agent policy set <image> --policy-file <json> | Validate and seal the policy |
 | qzsfs-agent audit verify <image> | Verify the audit HMAC chain and tail anchor |
-| qzsfs slot-add <image> | Add a recovery passphrase slot (old and new frame) |
 
 Commands that open the image accept --passphrase-fd, --passphrase-file, or the
 same environment variables as the other tools.
@@ -169,20 +168,7 @@ directory; denied events are highlighted in red.
 Audit records cover broker tool calls. An agent's activity outside the vault and a
 model provider's handling of allowed content are outside this log.
 
-## 6. Recovery passphrase and backup
-
-A volume has eight key slots. qzsfs slot-add <image>, or "Add recovery passphrase"
-in the GUI key-slot section, takes two frames on one pipe: the current passphrase
-and a new recovery passphrase. It writes the new slot and reseals both superblocks.
-Either passphrase unlocks the volume independently.
-
-The GUI disables adding a recovery passphrase while the volume is mounted or an
-agent session is running. Back up the image and keep the passphrase and recovery
-passphrase separately; lost passphrases cannot be recovered. The GUI shows the
-backup reminder after volume creation, in the key-slot area, and after adding a
-recovery passphrase.
-
-## 7. Security boundaries
+## 6. Security boundaries
 
 Agent mode applies path policy at the broker boundary on top of the vault.
 
@@ -201,7 +187,7 @@ The host directory stores policy and audit files. When the volume is locked thei
 contents are encrypted or authenticated with DEK-derived subkeys, while their
 existence and sizes remain observable.
 
-## 8. Example walkthrough
+## 7. Example walkthrough
 
 1. Create a volume in the GUI and add contract.docx, project/, outbox/ and
    secrets/prod.env.

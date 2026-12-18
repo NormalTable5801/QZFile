@@ -63,4 +63,4 @@ First public release. The implementation covers the full CLI surface on both pla
 Refused or reported as errors, never silently approximated: `rekey`, `lease break`, `fsck -y`, whole-image rollback
 detection, cross-host write leases, multi-level B+tree directories (a directory holds at most 255 blocks ≈ 1 MiB of
 entries), memory-page locking (`mlock` / `SeLockMemoryPrivilege`). QZSBOX v1 does not authenticate the sender. See the
-README "known gaps" list and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
+README "Known unimplemented" section.

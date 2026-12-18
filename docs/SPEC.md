@@ -1,6 +1,6 @@
-# QZSFS Byte-Level Specification (SPEC v0.1)
+# QZSFS Byte-Level Specification
 
-> Scope: expand §4 / §5 / §6 of "QZSFS Design v0.8" into implementable byte-level definitions.
+> Scope: expand §4 / §5 / §6 of the QZSFS Design into implementable byte-level definitions.
 > Where this document conflicts with the design document, **this document wins**; every number here is pinned by tests in `crates/qzsfs-format`, and changing a number requires changing the test or CI fails.
 > All integers are **little-endian**; all offsets are in **bytes** counted from 0, and anything marked "block" is 4096 bytes.
 > Undefined versions, algorithm bits, reserved bits: **always rejected** — no guessing, no lenient reading (Strict Profile).
@@ -220,7 +220,7 @@ block_id u64 LE ‖ block_class u8 ‖ 0u8 × 7
 
 `block_id` uses the **data-region index i** (not the absolute image block number), so layout changes do not invalidate the whole disk; `block_class`: 1 = data, 2 = metadata, 3 = journal payload, 4 = lease, 5 = superblock body.
 
-**`epoch` is not in the block AAD** (v1.1 revision, 2026-12-05). The original text put `epoch` into the AAD, which directly conflicts with §10 step 10 "read-write mount does `epoch += 1`": with both in force, every read-write mount would make every block written by the previous generation undecryptable, and `fsck` would report a screenful of authentication failures on a volume that had just been unmounted cleanly. The decision keeps "`epoch` stays a superblock field used only for host-record comparison".
+**`epoch` is not in the block AAD.** It stays a superblock field compared only against the host rollback record. Putting it in the AAD would conflict with §10 step 10 ("read-write mount does `epoch += 1`"): every read-write mount would make every block written by the previous generation undecryptable, and `fsck` would report authentication failures on a volume that had just been unmounted cleanly.
 
 ### 5.2 Metadata blocks (in-block envelope)
 
@@ -372,7 +372,7 @@ Two statements are fixed to avoid future arguments:
 7. Read the lease block: a valid lease held by someone else (last heartbeat < 30 s) → refuse (exit code 7)
 8. If `state.dirty` or `journal_head != journal_tail` → run offline `recover` first, then continue (this is recovery, not downgrade)
 9. Rollback comparison: if a local record exists and parses, and the image `epoch` is older → refuse (exit code 8); no record → allow with a warning; record exists but does not parse → refuse (exit code 9)
-10. Write the lease heartbeat; on read-write mounts `epoch += 1` and `mount_count += 1`, written back to the superblock at checkpoint. `epoch` is **used only to compare with the host rollback record and participates in no block encryption** (see the revision in §5.1)
+10. Write the lease heartbeat; on read-write mounts `epoch += 1` and `mount_count += 1`, written back to the superblock at checkpoint. `epoch` is **used only to compare with the host rollback record and participates in no block encryption** (see §5.1)
 
 **Rejection list** (any hit refuses; there is no "ignore and continue" switch): bad magic, unknown version, block size not 4096, `header_len` not 1096, non-zero reserved bits, out-of-range feature bits, neither A nor B decrypts, layout fields inconsistent with the arithmetic, someone else holds a valid lease, rollback record corrupted, rollback detected.
 
@@ -380,13 +380,4 @@ Two statements are fixed to avoid future arguments:
 
 ## 11. Relationship to other documents
 
-| This document | Expanded from | Notes |
-|---|---|---|
-| §2 / §9 | Design §4.1 | Replaces the original STRIDE 4124 table; journal 16.25 MiB becomes 16.5 MiB (frame 4224) |
-| §3 / §4 | Design §4.2 / §4.3 / §5.1 | Adds AAD boundaries, copy selection order, and all derivation strings |
-| §5 | Design §5.2 | D1 option b; adds `write_ops` |
-| §6 / §7 | Design §4.4 / §4.5 | Fills in inode offsets and extent nodes |
-| §8 | Design §4.6 | Frame length and capacity made self-consistent |
-| §10 | Design §6 / §7.4.3 | Adds the rollback record and exit codes |
-
-To be expanded (phases 5–6, non-blocking for QZSBOX): allocator block-group partitioning, `fsck` phase details, `statfs` field mapping, lease block internal fields.
+This document is the sole authority for byte-level layout, constants, offsets, field formats and parse order. `QZSFS-DESIGN.md` owns goals, architecture and design rationale; `ERRORS.md` owns error codes and messages; `TEST-PLAN.md` owns acceptance and test status.

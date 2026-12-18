@@ -1,8 +1,8 @@
-# QZSBOX Byte-Level SPEC (v0.1)
+# QZSBOX Byte-Level SPEC
 
-> Basis: `docs/QZSBOX-DESIGN.md` §3–§6 (v0.6). This document specifies "what a capsule looks like" in enough detail to implement directly: constants, offsets, fields, validation order, rejection codes.
+> Basis: `docs/QZSBOX-DESIGN.md` §3–§6. This document specifies "what a capsule looks like" in enough detail to implement directly: constants, offsets, fields, validation order, rejection codes.
 > Same rules as the QZSFS SPEC: **fixed-length regions first, no scanning for boundaries, deterministic parsing, reject anything unknown**.
-> Design conclusions are unchanged. Where the original left a point open and the implementation must choose one of two options, the choices are collected in §13, each marked "added by this document"; reviewers only need that section.
+> Design conclusions are unchanged. Where the design left a point open and the implementation must choose one of two options, the choices are collected in §13, each marked "added by this document"; reviewers only need that section.
 
 ---
 
@@ -77,7 +77,7 @@ offset          region    length
 | 40 | 24 | `wrap_nonce` |
 | 64 | 48 | `wrapped_file_key` = 32 B ciphertext + 16 B tag |
 
-`recipient_tag` exposes in plaintext "who this is for" (threat model §2.2, unprotected item 4), in exchange for letting `inspect` decide "is this for me" without touching the private key (the 4-versus-3 split depends on it).
+`recipient_tag` exposes in plaintext "who this is for" (QZSBOX-DESIGN.md §2.3, unprotected item 4), in exchange for letting `inspect` decide "is this for me" without touching the private key (the 4-versus-3 split depends on it).
 
 ---
 
@@ -107,8 +107,7 @@ is **self-declared** and the UI must mark it untrusted.
 This is a **deliberate trade-off**, not "not done yet": Windows has no POSIX permission bits, and inventing a
 mapping (say, turning `0o755` into "executable") would make the same capsule yield different visible attributes
 on the two systems. Restoration happens **before the rename** (set on the temporary file, then `rename`), so there
-is no window where "the file appears first and permissions follow". An earlier version recorded `mode` in `seal` but
-did not read it in `open` — "recorded but unused" is worse than not recording, and it now follows the table above.
+is no window where "the file appears first and permissions follow".
 
 ---
 
@@ -221,16 +220,16 @@ const _: () = assert!(176 == HEADER_LEN + SLOT_LEN);
 const _: () = assert!(CHUNK_SIZE == 65536);
 ```
 
-golden: an empty capsule = `header(64) ‖ slot(112) ‖ tag(16)` = 192 B. The first 176 B are deterministic plaintext and go into the golden file; the last 16 B are the AEAD tag, generated with a fixed key and pinned alongside (done in phase 3).
+golden: an empty capsule = `header(64) ‖ slot(112) ‖ tag(16)` = 192 B. The first 176 B are deterministic plaintext and go into the golden file; the last 16 B are the AEAD tag, generated with a fixed key and pinned alongside.
 An empty capsule has `plaintext_len = 0`, `meta_len = 0`, `n_chunks = 1`, `len_0 = 0` — all four must hold at once; without any one of them it is not 192 B.
 
 ---
 
-## 13. Five points the original left open, closed here
+## 13. Five points the design left open, decided here
 
 > Common to all five: without fixing them, byte-identical goldens on both ends are impossible. Reviewers only need to vote on this table.
 
-| # | Item | Original state | Value here | What happens if disagreed |
+| # | Item | Design state | Value here | What happens if disagreed |
 |---|---|---|---|---|
 | B1 | `info` strings and salt for `k_chunk` / `k_meta` | Design §5.1 writes only `info="...:chunk"` / `"...:meta"` | `"qzsbox:v1:chunk"` / `"qzsbox:v1:meta"`, salt = `0^32` (the RFC 5869 default) | Two implementations by the same person are incompatible; vectors cannot align |
 | B2 | The value of the `final` byte in `aad_i` | Only "`final` (1 byte)" is written | 1 for the last chunk, 0 otherwise | The last chunk can be disguised as a middle chunk (truncation attack) |
@@ -246,14 +245,4 @@ B2 deserves a separate note: `final` is the **anti-truncation** bit. Only the la
 
 ## 14. Relationship to existing documents
 
-| This document | Source | Relationship |
-|---|---|---|
-| §1–§7 | Design §4.1–§4.6 | Copied verbatim; validation order and rejection codes added |
-| §8 | Design §5.1 / §5.2 | The two `info` strings completed (§13 B1) |
-| §9 | Design §5.2 | The 10 steps rewritten as "which code is returned when unmet" |
-| §10–§11 | Design §6.2 / §6.3 / §7.6 | Copied verbatim |
-| §12 | Design §4.1 / §12 | New: self-check assertions and the shape of the empty-capsule golden |
-| §13 | — | **New here**, five points to review; B5 is a formula conflict found while implementing phase 3, not a new design |
-| Exit codes | `docs/ERRORS.md` §1 | Codes 0–7 and message ownership are not repeated here |
-
-**Not covered**: the CLI command surface (design §8), bech32 implementation details (see BIP-173), performance targets (design §10), the v2 signature format (design §7.6, not implemented in v1).
+This document is the sole authority for byte-level layout, field rules, derivations and parse order. `QZSBOX-DESIGN.md` owns goals, design rationale and the no-signature risk analysis; `ERRORS.md` owns exit codes and messages.

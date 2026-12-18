@@ -9,8 +9,9 @@ body:
         means reject, no home-grown cryptography. A proposal that explains how the feature fits without adding a second
         behaviour is more likely to be accepted than one that points at other projects that have it.
 
-        Features already declined on purpose are listed in `docs/PROJECT-OUTLINE.md` (deniable volumes, compatibility
-        modes, ecosystem plugins) and the known-gaps list in the README.
+        Features already declined on purpose are listed under Known unimplemented in the README, and in the design
+        documents where relevant (for example deniable volumes in `docs/QZSFS-DESIGN.md` §15). Compatibility modes
+        and ecosystem plugins conflict with the rules in CONTRIBUTING.md.
 
   - type: textarea
     id: problem
