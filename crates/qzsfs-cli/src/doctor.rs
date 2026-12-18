@@ -161,10 +161,9 @@ fn harden(r: &mut Report) {
             "H3 dump suppression",
             "mitigated (process DACL tightened; administrators can still dump)",
         ),
-        qzsfs_device::Harden::Unsupported => r.skip(
-            "H3 dump suppression",
-            "no equivalent on this platform",
-        ),
+        qzsfs_device::Harden::Unsupported => {
+            r.skip("H3 dump suppression", "no equivalent on this platform")
+        }
         qzsfs_device::Harden::Failed(why) => r.bad("H3 dump suppression", format!("failed：{why}")),
     }
     if let Some(allowed) = qzsfs_device::harden::dumpable() {
