@@ -36,7 +36,7 @@ winfsp-sys = { version = "0.12", default-features = false }
 # 安全描述符不手搓：用 SDDL 让 Windows 自己生成，手写 SID/DACL 的偏移很容易错。
 # 找 winfsp-x64.dll 的那段（注册表 InstallDir + LoadLibraryW）在 qzsfs-device，
 # 因为 CLI 与 GUI 也要在起后端之前问同一句。
-windows = { version = "0.61", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
