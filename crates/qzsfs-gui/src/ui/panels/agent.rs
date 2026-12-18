@@ -242,11 +242,10 @@ impl Gui {
         ui.add_space(8.0);
         ui.label(RichText::new(tr(lang, "MCP 配置片段")).strong());
         let snippet = mcp_config_snippet(&self.tools.agent);
-        let mut shown = snippet.clone();
+        let mut shown: &str = &snippet;
         ui.add(
             egui::TextEdit::multiline(&mut shown)
                 .code_editor()
-                .interactive(false)
                 .desired_rows(5)
                 .desired_width(f32::INFINITY),
         );
