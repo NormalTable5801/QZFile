@@ -1,4 +1,4 @@
-# Dependency and Environment Inventory (v0.2)
+# Dependency and Environment Inventory
 
 > Dependencies live in **three non-overlapping layers**, and any flat list misses one of them.
 
@@ -78,7 +78,7 @@ user_allow_other
 *  hard  memlock  524288
 ```
 
-Platform scope (F1, since 2026-12-08): only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` has been replaced with an explicit `cfg(windows)`, and the platform guard is a `target_os` allowlist (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — never `not(any(unix, windows))`, which would let macOS through and leave only a pile of `E0308`. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.
+Platform scope: only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` uses an explicit `cfg(windows)`, and the platform guard is a `target_os` allowlist (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — never `not(any(unix, windows))`, which would let macOS through and leave only a pile of `E0308`. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.
 
 ---
 
@@ -93,11 +93,11 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 | `chacha20poly1305` | QZSBOX body XChaCha20 | MIT OR Apache-2.0 | RFC 8439 |
 | `argon2` | Passphrase KDF (256 MiB / t=3 / p=4) | MIT OR Apache-2.0 | RFC 9106 |
 | `hkdf` `sha2` | Key derivation / hashing | MIT OR Apache-2.0 | |
-| `hmac` | Key-slot `slot_hmac`, journal frame MAC (SPEC §4 / §8) | MIT OR Apache-2.0 | Added in phase 4, see the review note below |
+| `hmac` | Key-slot `slot_hmac`, journal frame MAC (SPEC §4 / §8) | MIT OR Apache-2.0 | See the note below |
 | `blake3` | Directory keys, signature digests, AAD | CC0-1.0 OR Apache-2.0 | Builds with optional SIMD off |
 | `zeroize` `subtle` | Wiping / constant-time comparison | MIT OR Apache-2.0 / BSD-3-Clause | Rewrites must not be optimized away |
 | `rand_chacha` | CSPRNG | MIT OR Apache-2.0 | |
-| `getrandom` | System entropy source (seeds the CSPRNG) | MIT OR Apache-2.0 | Added in phase 3, see the review note below |
+| `getrandom` | System entropy source (seeds the CSPRNG) | MIT OR Apache-2.0 | See the note below |
 | `x25519-dalek` | QZSBOX public-key encryption | BSD-3-Clause | RFC 7748 |
 | `ed25519-dalek` | Signatures (v2; v1 only generates keys) | BSD-3-Clause | Version locked now |
 | `bech32` | Public-key export encoding | MIT OR Apache-2.0 | BIP-173 |
@@ -105,53 +105,53 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 | `winfsp` `winfsp-sys` | Windows mount (Rust bindings) | **GPL-3.0** (exception, see below) | `cfg(windows)` only; requires WinFsp ≥ 2.x; `deny.toml` has two `licenses.exceptions` |
 | `rayon` | Parallel encryption | MIT OR Apache-2.0 | |
 | `byteorder` `thiserror` | Byte order / error types | MIT OR Apache-2.0 | |
-| `libc` | errno constants in `qzsfs-fuse` (`ENOENT`/`EROFS`/`EIO`); `prctl` in `qzsfs-device::harden` | MIT OR Apache-2.0 | Added in phase 5; harden does one `PR_SET_DUMPABLE` with a SAFETY comment |
+| `libc` | errno constants in `qzsfs-fuse` (`ENOENT`/`EROFS`/`EIO`); `prctl` in `qzsfs-device::harden` | MIT OR Apache-2.0 | `harden` does one `PR_SET_DUMPABLE` with a SAFETY comment |
 | `interprocess` | `LocalSocketStream` / `Listener` for Windows named pipes (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; the Unix side still uses `std::os::unix::net` untouched. Local IPC only, no networking |
-| `widestring` | Converts `PIPE_SDDL` into a `U16CString` for `SecurityDescriptor` (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; a direct dependency added in F4, already in `interprocess`'s tree, so the lockfile adds no downloads |
-| `windows-sys` | Process object DACL: `ConvertStringSecurityDescriptorToSecurityDescriptorW` / `SetSecurityInfo` (`qzsfs-device`) | MIT OR Apache-2.0 | `cfg(windows)` only; added in F5, pinned to 0.61 with only `Foundation`/`Security`/`Security_Authorization`/`System_Threading` enabled; F14 adds `Win32_Storage_FileSystem` + `Win32_System_IO` + `Win32_System_Ioctl` for `FSCTL_SET_SPARSE` (`FSCTL_SET_SPARSE` lives in `System_Ioctl`, not in `Storage_FileSystem`) and `FILE_STANDARD_INFO.AllocationSize`; `qzsfs_device::winfsp` adds `Win32_System_Registry` + `Win32_System_LibraryLoader` for the pre-check |
-| `serde` `serde_json` | JSON encoding for control channel v1 (`qzsfs-control`), GUI display/model layer, and the agent broker/bridge (`qzsfs-agent`: policy, IPC, audit JSONL, MCP JSON-RPC) | MIT OR Apache-2.0 | Added 2026-12-07; **never** in `qzsfs-core`/`qzsfs-crypto`. `qzsfs-agent` adds no new crates: it reuses allowlisted `aes-gcm`, `hmac`, `sha2`, `serde`, `serde_json`, `clap`, and `getrandom` |
-| `clap` | CLI argument parsing (`qzsfs-cli`, `derive` feature) | MIT OR Apache-2.0 | Added 2026-12-17 (PR #8); declared once in `[workspace.dependencies]` with the major constraint `4`, resolved to `4.6.10`; pulls 15 transitive crates, all `MIT OR Apache-2.0` except `strsim` (`MIT`), so no new license category and `deny.toml` is unchanged |
+| `widestring` | Converts `PIPE_SDDL` into a `U16CString` for `SecurityDescriptor` (`qzsfs-control`) | MIT OR Apache-2.0 | `cfg(windows)` only; already in `interprocess`'s tree, so the lockfile adds no downloads |
+| `windows-sys` | Process object DACL: `ConvertStringSecurityDescriptorToSecurityDescriptorW` / `SetSecurityInfo` (`qzsfs-device`) | MIT OR Apache-2.0 | `cfg(windows)` only; pinned to 0.61 with `Foundation`/`Security`/`Security_Authorization`/`System_Threading`, plus `Win32_Storage_FileSystem` + `Win32_System_IO` + `Win32_System_Ioctl` for `FSCTL_SET_SPARSE` (`FSCTL_SET_SPARSE` lives in `System_Ioctl`, not in `Storage_FileSystem`) and `FILE_STANDARD_INFO.AllocationSize`; `qzsfs_device::winfsp` uses `Win32_System_Registry` + `Win32_System_LibraryLoader` for the pre-check |
+| `serde` `serde_json` | JSON encoding for control channel v1 (`qzsfs-control`), GUI display/model layer, and the agent broker/bridge (`qzsfs-agent`: policy, IPC, audit JSONL, MCP JSON-RPC) | MIT OR Apache-2.0 | **Never** in `qzsfs-core`/`qzsfs-crypto`. `qzsfs-agent` adds no new crates: it reuses allowlisted `aes-gcm`, `hmac`, `sha2`, `serde`, `serde_json`, `clap`, and `getrandom` |
+| `clap` | CLI argument parsing (`qzsfs-cli`, `derive` feature) | MIT OR Apache-2.0 | Declared once in `[workspace.dependencies]` with the major constraint `4`, resolved to `4.6.10`; pulls 15 transitive crates, all `MIT OR Apache-2.0` except `strsim` (`MIT`), so no new license category and `deny.toml` is unchanged |
 | `eframe` `egui` `egui_extras` `egui_plot` | GUI | MIT OR Apache-2.0 | Always `default-features = false` |
 | `rfd` `single-instance` `tracing` | File dialogs / single instance / logging | MIT OR Apache-2.0 | GUI only |
 | `winresource` | Emits the exe `VERSIONINFO` block | MIT | Build-dependency only, nothing linked in; Windows targets only; version from `CARGO_PKG_VERSION` |
 | `egui_kittest` | GUI snapshot regression (dev) | MIT OR Apache-2.0 | |
 
 **`deny.toml` already encodes the allowed license set from this table**; adding a license requires a review.
-**Why the GUI pulls in eframe**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, were introduced with `cargo deny check licenses` reporting `licenses ok` — no new license category, so the allowlist is unchanged. It also confirmed: without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client was pulled in (`eframe`'s `links` and `image` features are off). Two historical warnings remain, unrelated to the GUI: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
+**The GUI dependency footprint**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, stays within the existing license allowlist (`cargo deny check licenses` reports `licenses ok`). Without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client is pulled in (`eframe`'s `links` and `image` features are off). Two warnings unrelated to the GUI remain: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
 
-**Why H4 adds these dependencies**:
-- **New crate `qzsfs-unlock`**: a workspace-internal crate (`publish = false`), not a new external dependency. It depends only on `eframe` (same trimmed configuration as `qzsfs-gui`), `qzsfs-format`, and `zeroize` — **deliberately not linking** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`, so that "the little passphrase window" contains no line of code that can touch the volume format.
-- **`zeroize` moved from "crypto only" to a direct dependency of `qzsfs-cli` and `qzsfs-fuse`**: a passphrase read from an fd is wrapped in `Zeroizing`, and the three sources on the fuse side (environment variable / file / fd) are unified as `Option<Zeroizing<Vec<u8>>>`. Already allowlisted; no new license.
-- **Two new licenses: `OFL-1.1`, `Ubuntu-font-1.0`**. They come from fonts, not code: `eframe`/`egui`'s `default_fonts` feature compiles `epaint_default_fonts` into the binary, whose SPDX is `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0`. Fonts are "data carried along with the artifact", create no source-code infection, and do not affect a future GPL-3.0 open-source path; `deny.toml` has a comment saying so.
-- `cargo deny check licenses` now has only the two historical warnings: `winfsp`/`winfsp-sys` using the deprecated `GPL-3.0` identifier (allowed via exceptions), and no crate hitting `MPL-2.0`.
+**Dependencies of the passphrase helper**:
+- **`qzsfs-unlock`** is a workspace-internal crate (`publish = false`), not a new external dependency. It depends only on `eframe` (same trimmed configuration as `qzsfs-gui`), `qzsfs-format`, and `zeroize` — **deliberately not linking** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`, so that the small passphrase window contains no line of code that can touch the volume format.
+- **`zeroize` is a direct dependency of `qzsfs-cli` and `qzsfs-fuse`**: a passphrase read from an fd is wrapped in `Zeroizing`, and the three sources on the fuse side (environment variable / file / fd) are unified as `Option<Zeroizing<Vec<u8>>>`. Already allowlisted; no new license.
+- **Font licenses: `OFL-1.1`, `Ubuntu-font-1.0`**. They come from fonts, not code: `eframe`/`egui`'s `default_fonts` feature compiles `epaint_default_fonts` into the binary, whose SPDX is `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0`. Fonts are "data carried along with the artifact", create no source-code infection, and do not affect a GPL-3.0 open-source path; `deny.toml` has a comment saying so.
+- `cargo deny check licenses` reports only two warnings: `winfsp`/`winfsp-sys` using the deprecated `GPL-3.0` identifier (allowed via exceptions), and no crate hitting `MPL-2.0`.
 
-**Resolved versions (locked when phase 3 first added real dependencies, see `Cargo.lock`)**: `chacha20poly1305 0.10.1`, `hkdf 0.12.4`, `sha2 0.10.9`, `blake3 1.8.9`, `x25519-dalek 3.0.0`, `zeroize 1.9.2`.
+**Resolved versions (see `Cargo.lock`)**: `chacha20poly1305 0.10.1`, `hkdf 0.12.4`, `sha2 0.10.9`, `blake3 1.8.9`, `x25519-dalek 3.0.0`, `zeroize 1.9.2`.
 
-**Added in phase 4 (QZSFS encryption layer)**: `aes-gcm 0.10.3`, `aes-siv 0.7.0`, `hmac 0.12.1`, `argon2 0.5.3`.
+**QZSFS encryption layer**: `aes-gcm 0.10.3`, `aes-siv 0.7.0`, `hmac 0.12.1`, `argon2 0.5.3`.
 
-> **`hmac` is the second "add one line" case**. Rationale: `slot_hmac` in SPEC §4 and the journal frame MAC in §8 are both HMAC-SHA256 (verify the MAC before touching GCM, so a tampered slot never even reaches decryption — one less side channel); `hmac` is already in `hkdf`'s dependency tree, so allowlisting it merely promotes a transitive dependency to a direct one without new code. License MIT OR Apache-2.0, already in `deny.toml`'s allowlist.
+> **`hmac` rationale**: `slot_hmac` in SPEC §4 and the journal frame MAC in §8 are both HMAC-SHA256 (verify the MAC before touching GCM, so a tampered slot never even reaches decryption — one less side channel); `hmac` is already in `hkdf`'s dependency tree, so allowlisting it promotes a transitive dependency to a direct one without new code. License MIT OR Apache-2.0, already in `deny.toml`'s allowlist.
 >
 > **`sha2` will exist in both 0.10 and 0.11**: `ed25519-dalek 3.0` pulls `sha2 0.11` (with `digest 0.11`), while our code uses `sha2 0.10` (with `digest 0.10`, the ecosystem of `hkdf 0.12`/`hmac 0.12`). Both are allowlisted, not linked to each other, and `cargo deny` is green; merge when `hkdf`/`hmac` move to the 0.13 batch — never upgrade early just to make the lockfile look tidy.
 
-> **Phase 3 added one dependency outside the allowlist: `getrandom`.** This is the inventory's first "add one line" case, following the §3 review process. Rationale: the CLI must seed `rand_chacha`, and the standard library on 1.98 has no `std::random` yet; `getrandom` is the rust-lang-maintained binding to the system entropy source (Linux `getrandom(2)` / Windows `BCryptGenRandom`), and there is no smaller alternative. It takes part in no cryptographic computation and only fetches seeds.
+> **Dependency outside the allowlist: `getrandom`.** It follows the §3 review process. Rationale: the CLI must seed `rand_chacha`, and the standard library on 1.98 has no `std::random` yet; `getrandom` is the rust-lang-maintained binding to the system entropy source (Linux `getrandom(2)` / Windows `BCryptGenRandom`), and there is no smaller alternative. It takes part in no cryptographic computation and only fetches seeds.
 >
 > **Lower-bound constraints (security requirements, not preferences)**: `x25519-dalek` must be ≥ 3.0 and `ed25519-dalek` must be ≥ 3.0 (2.x drags back `curve25519-dalek 4.1.3` and hits the same advisory again). `curve25519-dalek 4.1.3`, depended on by 2.x, hits `RUSTSEC-2026-0620` (the AVX-512 backend can miscompute scalar multiplication; x-only multiplication is unaffected, but `deny.toml`'s `ignore` stays empty, so it must be solved by version). 3.0 brings `curve25519-dalek 5.1.0`, outside the affected range. Any future downgrade must first run `cargo deny check advisories`.
 
 > **One licensing exception needs to be stated clearly**: WinFsp itself is **GPLv3 + FLOSS exception**. We link to it dynamically through its DLL and ship its MSI alongside, which falls under the exception's "use by non-free software" and does not infect this project's code; but it is not a crate, so it is not in `deny.toml` and cannot be "upgraded freely" like other dependencies — upgrades require rechecking the exception terms.
 >
-> **The second exception added by M5: the `winfsp` / `winfsp-sys` crates themselves are GPL-3.0.** This is not the same as the FLOSS exception above: the exception covers only WinFsp's DLL, while the official Rust bindings are genuinely GPL-3.0 code statically linked into our binaries. `deny.toml` therefore gained two `licenses.exceptions`, with the cost written in the comments:
+> **The `winfsp` / `winfsp-sys` crates are GPL-3.0.** This is not the same as the FLOSS exception above: the exception covers only WinFsp's DLL, while the official Rust bindings are genuinely GPL-3.0 code statically linked into our binaries. `deny.toml` has two `licenses.exceptions`, with the cost written in the comments:
 > - It affects Windows artifacts only; the Linux/Arch fuse backend does not link it;
 > - **Once a Windows binary is distributed, the whole thing is GPL-3.0**;
 > - Repository crates stay `publish = false` (never published to crates.io; distributed only as part of the repository and its artifacts);
 > - If a closed-source Windows build is ever needed, these two crates must be replaced (writing FFI yourself still faces `winfsp-sys`'s license, or switch to `winfsp_wrs`).
 
-> **Re-settled on open-sourcing (2026-12-09)**: the project is published under **GPL-3.0-or-later** (see `LICENSE`), so:
+> **Project license position**: the project is published under **GPL-3.0-or-later** (see `LICENSE`), so:
 > - The `winfsp` / `winfsp-sys` GPL-3.0 exception is **accepted permanently**; no crate swap, no hand-written FFI;
 > - Repository source is or-later; a distributed Windows binary is a combined work with these v3-only crates and is therefore offered as **GPL-3.0**, carrying its Corresponding Source (`THIRD-PARTY-NOTICES.md` §1.1);
 > - Linux/Arch artifacts do not link them and carry no such obligation;
-> - The old rule changes shape instead of disappearing: **binaries may be published — never without their source.**
+> - **Binaries may be published — never without their source.**
 >
-> While here, state the "indirect call" relationship precisely to avoid future misreading: project code **does not link WinFsp itself**; the call chain is
+> The "indirect call" relationship: project code **does not link WinFsp itself**; the call chain is
 > `qzsfs-core → winfsp crate (GPL-3.0, statically linked into our binaries) → delay-loads the WinFsp DLL at runtime`.
 > In other words, the relationship to WinFsp itself is indeed indirect and dynamic (the DLL comes from a user-installed WinFsp, and the FLOSS exception covers such use),
 > but the `winfsp` Rust binding is still statically linked into the artifact under GPL-3.0 — **"indirect call" addresses the WinFsp layer, not the crate layer**.
@@ -163,7 +163,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 
 1. **Do not share `target/`**. Windows (msvc) and Linux artifacts, incremental caches, and file-lock semantics are mutually incompatible, and a cross-partition `CARGO_TARGET_DIR` brings path and hard-link problems. Each side keeps its own; `.gitignore` already excludes it.
 2. **Do not share `~/.cargo/registry`** (sharing is optional, but the benefit is smaller than the risk). It barely works when both `cargo` versions match; once they diverge, the index cache gets corrupted.
-3. **Line-ending rules**: `core.autocrlf=false`, with the rules in `.gitattributes` (already in place). This is not fastidiousness — QZSFS §12 and QZSBOX §12 both require "no text mode, no line-ending conversion", and any automatic CRLF conversion breaks byte-for-byte cross-platform golden comparison.
+3. **Line-ending rules**: `core.autocrlf=false`, with the rules in `.gitattributes` (already in place). This is not fastidiousness — byte-for-byte acceptance in TEST-PLAN requires no text mode and no line-ending conversion, and any automatic CRLF conversion breaks byte-for-byte cross-platform golden comparison.
 4. **Do not run acceptance on images stored on ntfs-3g**. Sparse semantics, 100 ns timestamps, permission bits, and `SEEK_HOLE` all distort there, and the "inconsistency" you measure is the host FS's fault, not the project's. Correct approach: place a copy on each native partition and compare `SHA-256` + `qzsfs info --json` + `fsck -n` output.
 5. **Dual-boot clocks**: on the Linux side run `timedatectl set-local-rtc 0` (interpret the RTC as UTC consistently), otherwise switching back and forth shifts the mtime baseline and interferes with the timestamp round-trip cases in §12.
 6. **Disk quotas**: an 8 GiB sparse image fits on any modern drive, but M3's "write 1 GiB / 100k files" and M4's 200 crash tests want tens of GB of free space — run them on the Linux partition's ext4, not on the system drive.
@@ -203,22 +203,15 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 - [ ] `cargo generate-lockfile` and commit `Cargo.lock` (first day of M0/M1)
 - [ ] `cargo deny check` / `cargo audit` in the first CI pipeline
 
-**Why the control channel adds `serde`**:
-- **New internal crate `qzsfs-control`** (`publish = false`): protocol and file layout only; touches neither the volume format nor keys; depends only on `serde` + `serde_json` + (unix) `std::os::unix::net`.
-- **New external dependencies `serde` / `serde_json`**: both `MIT OR Apache-2.0`, covered by the existing `deny.toml` set; one new allowlist row. Chosen over hand-written JSON because protocol fields will grow, and a hand-written parser that falls out of sync silently drops fields — more dangerous than one more audited crate.
+**Dependencies of the control channel**:
+- **`qzsfs-control`** is a workspace-internal crate (`publish = false`): protocol and file layout only; touches neither the volume format nor keys; depends only on `serde` + `serde_json` + (unix) `std::os::unix::net`.
+- **External dependencies `serde` / `serde_json`**: both `MIT OR Apache-2.0`, covered by the existing `deny.toml` set; one allowlist row. Chosen over hand-written JSON because protocol fields will grow, and a hand-written parser that falls out of sync silently drops fields — more dangerous than one more audited crate.
 - `qzsfs-gui` depends directly on `serde_json` to render `qzsbox inspect --json` as a field table (same reason, no new license category).
-- `cargo deny check licenses` still reports `licenses ok`; the two historical warnings (`winfsp` deprecated identifier, `MPL-2.0` unmatched) are unchanged.
+- `cargo deny check licenses` reports `licenses ok`; two warnings remain (`winfsp` deprecated identifier, `MPL-2.0` unmatched).
 
-**What the QZSBOX workbench adds**:
-- `qzsbox-cli` gained **`qzsfs-format`** (a workspace-internal crate, `publish = false`) and **`zeroize`** (`Apache-2.0 OR MIT`, already in the dependency set).
+**QZSBOX workbench dependencies**:
+- `qzsbox-cli` depends on **`qzsfs-format`** (a workspace-internal crate, `publish = false`) and **`zeroize`** (`Apache-2.0 OR MIT`, already in the dependency set).
   - Why `qzsfs-format`: the passphrase frame `[u32 LE len][bytes]` must share **one implementation** with the `qzsfs` side — copying it into QZSBOX would plant a "format drift between the two" landmine.
   - Why `zeroize`: the read frame is wrapped in `Zeroizing`, consistent with the `qzsfs` side; no new license category.
-- `qzsfs-unlock` still has only `eframe` + `qzsfs-format` + `zeroize`, and **does not link** `qzsbox-core` — the passphrase window neither needs nor should understand any cryptography.
-- The GUI side added no external dependency: `handshake::run_box()` reuses the existing `Command` + `UnixStream::pair()` path.
-
----
-
-## Revision history
-
-
-- **v0.2** — §0 became "three layers of dependencies and where versions come from", dropping the comparison with `requirements.txt`.
+- `qzsfs-unlock` has only `eframe` + `qzsfs-format` + `zeroize`, and **does not link** `qzsbox-core` — the passphrase window neither needs nor should understand any cryptography.
+- The GUI adds no external dependency: `handshake::run_box()` reuses the existing `Command` + `UnixStream::pair()` path.

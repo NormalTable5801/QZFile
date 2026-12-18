@@ -30,16 +30,7 @@ Two more that are enforced by the build: `unsafe_code = "deny"` (workspace lints
 
 ## Building
 
-Prerequisites: **Rust 1.98** (`rust-toolchain.toml` pins it; edition 2024).
-
-Linux: `libfuse3-dev`; for the GUI also a CJK font (`fonts-noto-cjk` or `noto-fonts-cjk`).
-
-Windows: the **msvc** toolchain plus the WinFsp runtime. Two commands, both needed:
-
-```powershell
-rustup set default-host x86_64-pc-windows-msvc
-rustup default 1.98.0
-```
+Install the toolchain and platform dependencies described in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 ```bash
 cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-mkfs
@@ -126,8 +117,7 @@ design decision: nothing here changes a conclusion in any document.
 | ruler | baseline | A measurement to compare later work against. |
 | "In one sentence:" (as a lead-in) | nothing — write the sentence | The label announces brevity instead of being brief, and it invites a compressed sentence that then needs a second pass to unpack. |
 
-One bold span per paragraph is emphasis; three is decoration. A document's version history belongs at the end of the
-document, under `## Revision history`; the top says what the document is. Prefer the concrete verb — if a sentence
+One bold span per paragraph is emphasis; three is decoration. Prefer the concrete verb — if a sentence
 needs a metaphor to work ("lands", "lives", "carries"), check whether the literal verb says it better.
 
 ```bash
