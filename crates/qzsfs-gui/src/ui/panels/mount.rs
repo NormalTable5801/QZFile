@@ -10,7 +10,7 @@ use eframe::egui::{self, Color32, RichText};
 use qzsfs_control::Command;
 use qzsfs_gui::actions::Action;
 use qzsfs_gui::i18n::tr;
-use qzsfs_gui::state::{MountJob, same_path};
+use qzsfs_gui::state::{MountJob, same_path, strip_path_quotes};
 
 use super::super::Gui;
 use super::super::util::p_hint;
@@ -118,12 +118,13 @@ impl Gui {
             );
             ui.checkbox(&mut self.mount_rw, tr(lang, "读写"));
         });
+        let mountpoint = PathBuf::from(strip_path_quotes(&self.mountpoint));
         let mount_action = Action::Mount {
             path: image.clone(),
-            mountpoint: PathBuf::from(self.mountpoint.trim()),
+            mountpoint: mountpoint.clone(),
             rw: self.mount_rw,
         };
-        let mnt_ok = !self.mountpoint.trim().is_empty();
+        let mnt_ok = !mountpoint.as_os_str().is_empty();
         let busy = self.job.is_some();
         let agent_running = self
             .agent_job
@@ -152,17 +153,12 @@ impl Gui {
                 }
             };
             if btn.clicked() && mnt_ok && !self.elevated {
-                match MountJob::start(
-                    image.clone(),
-                    PathBuf::from(self.mountpoint.trim()),
-                    self.mount_rw,
-                    &self.tools,
-                ) {
+                match MountJob::start(image.clone(), mountpoint.clone(), self.mount_rw, &self.tools) {
                     Ok(m) => {
                         self.app.log.push(format!(
                             "mount {} → {} (session {})",
                             image.display(),
-                            self.mountpoint.trim(),
+                            mountpoint.display(),
                             m.session
                         ));
                         self.app.note(true, tr(lang, "正在挂载，等挂载点出现"));

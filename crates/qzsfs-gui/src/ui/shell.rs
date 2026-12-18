@@ -12,7 +12,7 @@ use egui::containers::{CentralPanel, Panel};
 
 use qzsfs_control::list_sessions;
 use qzsfs_gui::i18n::tr;
-use qzsfs_gui::state::Job;
+use qzsfs_gui::state::{Job, strip_path_quotes};
 
 use super::Gui;
 use super::util::human;
@@ -38,7 +38,7 @@ pub(crate) fn run(initial: Option<String>) -> eframe::Result {
             init_ctx(&cc.egui_ctx);
             let mut gui = Gui::new();
             if let Some(path) = initial.as_ref() {
-                match gui.app.add_volume(PathBuf::from(path)) {
+                match gui.app.add_volume(PathBuf::from(strip_path_quotes(path))) {
                     Ok(idx) => gui.selected = Some(idx),
                     Err(e) => gui.app.notice = Some((false, e)),
                 }

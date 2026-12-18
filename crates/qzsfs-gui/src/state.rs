@@ -139,6 +139,15 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// 去掉路径两端的空白和成对双引号（资源管理器“复制文件地址”会给路径套一层引号）。
+#[must_use]
+pub fn strip_path_quotes(text: &str) -> &str {
+    let s = text.trim();
+    s.strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(s)
+}
+
 /// `key=value` 逐行解析。CLI 的 `--porcelain` 就是这份契约的写方。
 pub fn parse_kv(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut m = std::collections::BTreeMap::new();
@@ -296,7 +305,7 @@ pub struct CreatePlan {
 impl CreateForm {
     /// 校验 → 计划，或者一句能直接显示在输入框下面的错误。
     pub fn plan(&self) -> Result<CreatePlan, String> {
-        let path_text = self.path.trim();
+        let path_text = strip_path_quotes(&self.path);
         if path_text.is_empty() {
             return Err(if cfg!(windows) {
                 r"give an image path first (e.g. D:\vault.bin)".to_string()

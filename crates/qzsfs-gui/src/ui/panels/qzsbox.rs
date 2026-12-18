@@ -9,6 +9,7 @@ use super::super::Gui;
 use super::super::jobs::run_qzsbox_inspect;
 use super::super::util::p_hint;
 use qzsfs_gui::i18n::tr;
+use qzsfs_gui::state::strip_path_quotes;
 
 impl Gui {
     /// QZSBOX 工作台：密钥对 / 封装 / 开封 / 检视，五段各自成方法。
@@ -74,7 +75,7 @@ impl Gui {
                         .on_hover_text(tr(lang, "弹小窗输口令"))
                         .clicked()
                     {
-                        let key = self.box_key.trim().to_string();
+                        let key = strip_path_quotes(&self.box_key).to_string();
                         if key.is_empty() {
                             self.app.notice = Some((false, tr(lang, "先给私钥路径").to_string()));
                         } else if self.out_blocked(&key) {
@@ -96,13 +97,13 @@ impl Gui {
                     }
                     if ui
                         .add_enabled(
-                            ready && !self.box_key.trim().is_empty(),
+                            ready && !strip_path_quotes(&self.box_key).is_empty(),
                             egui::Button::new(tr(lang, "导出公钥")),
                         )
                         .on_hover_text(tr(lang, "弹小窗输口令"))
                         .clicked()
                     {
-                        let key = self.box_key.trim().to_string();
+                        let key = strip_path_quotes(&self.box_key).to_string();
                         if !std::path::Path::new(&key).exists() {
                             self.app.notice = Some((false, format!("{key} does not exist")));
                         } else {
@@ -118,7 +119,7 @@ impl Gui {
                 if let Some((_, pubkey)) = self
                     .box_pub
                     .clone()
-                    .filter(|(k, _)| *k == self.box_key.trim())
+                    .filter(|(k, _)| *k == strip_path_quotes(&self.box_key))
                 {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(tr(lang, "公钥")).weak());
@@ -174,9 +175,9 @@ impl Gui {
                     .clicked()
                 {
                     let (to, inp, out) = (
-                        self.box_seal_to.trim().to_string(),
-                        self.box_seal_in.trim().to_string(),
-                        self.box_seal_out.trim().to_string(),
+                        strip_path_quotes(&self.box_seal_to).to_string(),
+                        strip_path_quotes(&self.box_seal_in).to_string(),
+                        strip_path_quotes(&self.box_seal_out).to_string(),
                     );
                     if to.is_empty() || inp.is_empty() || out.is_empty() {
                         self.app.notice =
@@ -237,9 +238,9 @@ impl Gui {
                     .clicked()
                 {
                     let (key, inp, out) = (
-                        self.box_open_key.trim().to_string(),
-                        self.box_open_in.trim().to_string(),
-                        self.box_open_out.trim().to_string(),
+                        strip_path_quotes(&self.box_open_key).to_string(),
+                        strip_path_quotes(&self.box_open_in).to_string(),
+                        strip_path_quotes(&self.box_open_out).to_string(),
                     );
                     if key.is_empty() || inp.is_empty() || out.is_empty() {
                         self.app.notice =
@@ -285,7 +286,7 @@ impl Gui {
                 .add_enabled(ready, egui::Button::new(tr(lang, "读取")))
                 .clicked()
             {
-                let path = self.qzsbox_path.trim().to_string();
+                let path = strip_path_quotes(&self.qzsbox_path).to_string();
                 if path.is_empty() {
                     self.app.notice = Some((false, tr(lang, "先给胶囊路径").to_string()));
                 } else {
@@ -305,7 +306,7 @@ impl Gui {
         let inspected = self
             .qzsbox_out
             .as_ref()
-            .filter(|(p, _)| *p == self.qzsbox_path.trim())
+            .filter(|(p, _)| *p == strip_path_quotes(&self.qzsbox_path))
             .map(|(_, text)| text.clone());
         if let Some(out) = &inspected {
             match serde_json::from_str::<serde_json::Value>(out) {

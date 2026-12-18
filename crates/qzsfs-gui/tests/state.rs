@@ -13,7 +13,7 @@ use std::process::Stdio;
 
 use qzsfs_gui::actions::Action;
 use qzsfs_gui::handshake::{Tools, run_with};
-use qzsfs_gui::state::{App, CreateForm, VolumeView, parse_fsck, parse_kv};
+use qzsfs_gui::state::{App, CreateForm, VolumeView, parse_fsck, parse_kv, strip_path_quotes};
 use qzsfs_mkfs::{ImageSpec, TestFile, build};
 use qzsfs_testkit::Scratch;
 
@@ -65,6 +65,22 @@ fn create_form_validation_comes_from_core() {
     f.path = "/tmp/y.bin".to_string();
     f.size = "八吉".to_string();
     assert!(f.plan().is_err());
+}
+
+#[test]
+fn quoted_path_is_unwrapped() {
+    assert_eq!(strip_path_quotes("\"E:\\tmp\\a.bin\""), "E:\\tmp\\a.bin");
+    assert_eq!(strip_path_quotes("  \"/tmp/a b.bin\"  "), "/tmp/a b.bin");
+    assert_eq!(strip_path_quotes("/tmp/a.bin"), "/tmp/a.bin");
+    assert_eq!(strip_path_quotes("\"unterminated"), "\"unterminated");
+
+    let keep = scratch("quoted");
+    let target = keep.join("new.bin");
+    let form = CreateForm {
+        path: format!("\"{}\"", target.display()),
+        ..CreateForm::default()
+    };
+    assert_eq!(form.plan().unwrap().path, target);
 }
 
 #[test]

@@ -13,6 +13,7 @@ use qzsfs_gui::control::Attach;
 use qzsfs_gui::i18n::tr;
 use qzsfs_gui::state::{
     VolumeView, same_path, spawn_fsck, spawn_passwd, spawn_slot_add, spawn_unlock,
+    strip_path_quotes,
 };
 
 use super::super::Gui;
@@ -304,7 +305,7 @@ impl Gui {
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if ui.button(tr(lang, "打开")).clicked() || enter {
-                        let p = PathBuf::from(self.new_path.trim());
+                        let p = PathBuf::from(strip_path_quotes(&self.new_path));
                         if p.as_os_str().is_empty() {
                             self.app.notice = Some((false, tr(lang, "先给镜像路径").to_string()));
                         } else {

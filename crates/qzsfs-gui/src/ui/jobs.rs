@@ -7,7 +7,7 @@ use eframe::egui;
 use std::time::{Duration, Instant};
 
 use qzsfs_gui::handshake::Tools;
-use qzsfs_gui::state::{Job, JobOutcome, VolumeView};
+use qzsfs_gui::state::{Job, JobOutcome, VolumeView, strip_path_quotes};
 
 use super::Gui;
 use super::util::{DropTarget, classify_drop, head_magic};
@@ -156,7 +156,7 @@ impl Gui {
             let key = self
                 .box_pub_pending
                 .take()
-                .unwrap_or_else(|| self.box_key.trim().to_string());
+                .unwrap_or_else(|| strip_path_quotes(&self.box_key).to_string());
             self.box_pub = Some((key, stdout.trim().to_string()));
             let hint = stderr.trim();
             self.box_msg = (!hint.is_empty()).then(|| hint.to_string());
