@@ -1,7 +1,11 @@
-# Agent Mode: Three-State Vault and MCP Broker
+# QZSFS Agent Mode: Three-State Vault and MCP Broker
 
-This document describes the qzsfs-agent broker, the GUI AI access granularity panel,
-and the recovery passphrase flow.
+This document describes agent mode, one of the three states of a QZSFS volume
+(locked / human mode / agent mode), together with the `qzsfs-agent` broker, the
+GUI AI access granularity panel, and the recovery passphrase flow. Human mode and
+agent mode are peer access states over the same `.bin`: human mode mounts the
+volume through WinFsp or FUSE3, while agent mode serves a policy-scoped subset over
+MCP without a mount. Details of human mode are in "QZSFS-DESIGN.md".
 
 ## 1. Three states
 
@@ -10,8 +14,11 @@ A volume is in one of three states:
 | State | Meaning | Key holder |
 |---|---|---|
 | Locked | No session is running. Only the plaintext header is readable. | None |
-| Human mode | qzsfs mount exposes the decrypted filesystem at a mount point. | qzsfs mount |
-| Agent mode | qzsfs-agent serve unlocks the image through qzsfs-core and exposes the MCP tools. | qzsfs-agent broker |
+| Human mode | `qzsfs mount` exposes the decrypted filesystem at a mount point. | `qzsfs mount` |
+| Agent mode | `qzsfs-agent serve` unlocks the image through `qzsfs-core` and exposes the MCP tools. | `qzsfs-agent` broker |
+
+The two access states are peers and mutually exclusive per image: a volume is used
+either by its owner through a mount or by an agent through the broker, never both.
 
 One image allows one session at a time. The per-image lock lives in the session
 directory as image-<16hex>.lock. A second mount or serve on the same image exits
@@ -33,7 +40,7 @@ GUI spawns qzsfs-agent serve <image> --ttl-minutes N
  +-- spawns qzsfs-unlock -- passphrase frame --+
                     (anonymous pipe)
 
-MCP client (Claude Desktop / Cursor) --stdio--> qzsfs-agent mcp
+MCP client --stdio--> qzsfs-agent mcp
                                                     | discovers <session>.agent.json
                                                     v
                                            local socket / named pipe
@@ -55,6 +62,7 @@ that session; saving a policy from the GUI applies to the next session.
 | Command | Purpose |
 |---|---|
 | qzsfs-agent serve <image> --ttl-minutes N | Start the broker for one image |
+| qzsfs-agent stop [--session ID] [--socket PATH] | Stop the running broker cleanly and lock the vault |
 | qzsfs-agent mcp [--socket PATH] [--session ID] | MCP stdio bridge |
 | qzsfs-agent tree <image> | Print the directory tree, truncation flag and current policy |
 | qzsfs-agent policy show <image> | Print the decrypted policy JSON; an absent file yields an empty policy |

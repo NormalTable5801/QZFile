@@ -1,11 +1,12 @@
-# QZFile Project Outline (v0.5)
+# QZFile Project Outline (v0.6)
 
-This document covers only the abstract layer: what the project is, what it believes, what it consists of, and where its boundaries lie. Byte-level details live in "QZSFS-DESIGN.md" and "QZSBOX-DESIGN.md" and are not repeated here.
+This document covers the abstract layer: what the project is, what it believes, what it consists of, and where its boundaries lie. Byte-level details live in "QZSFS-DESIGN.md" and "QZSBOX-DESIGN.md" and are not repeated here.
 
 ---
 
 ## 0. Positioning
 
+- QZFile is a **three-state encrypted vault**: the same image is locked at rest, opens in human mode as a mounted drive for its owner, or opens in agent mode so an AI agent can reach only the paths the owner opened. Human mode and agent mode are peer access states; QZSBOX is a small companion envelope tool.
 - It serves insiders first, not a market. **Open source since 2026-12-09 under GPL-3.0-or-later**: implementation, both byte-level SPECs, and the test vectors are published together, for audit and interoperability rather than for adoption targets.
 - No pursuit of ecosystem, compatibility, or user numbers.
 - Features may be sacrificed for "cleanliness" — the one luxury available to a project that does not have to chase users.
@@ -51,17 +52,18 @@ Every member answers the same sentence:
 
 > **once the data leaves your control, what is left that can be exploited?**
 
-### 2.2 Three kinds of loss of control
+### 2.2 Loss modes
 
-| Loss mode | Typical scenario | Member | What remains after control is lost |
+| Loss mode | Typical scenario | Component / state | What remains after control is lost |
 |---|---|---|---|
-| Copied at rest | Image copied, synced to cloud storage, laptop lost | QZSFS | Key-slot ciphertext, nominal capacity, actual physical footprint, format version, used-space ratio, used inode count, directory count and approximate entry counts |
+| Copied at rest | Image copied, synced to cloud storage, laptop lost | QZSFS locked | Key-slot ciphertext, nominal capacity, actual physical footprint, format version, used-space ratio, used inode count, directory count and approximate entry counts |
+| Delegated to an AI agent | Owner opens selected vault paths to an MCP client and lets the agent work on them | QZSFS agent mode | Content the agent was allowed to read can leave the machine through the MCP client or model provider; existence and sizes of policy and audit files; coarse access patterns; activity outside the vault is not recorded |
 | Seen in transit | Capsule sent over IM / email / cloud storage / someone else's computer | QZSBOX | 8 B recipient fingerprint, approximate size and block count |
 | The implementation itself is suspect | Code broken, dependency swapped, own memory faulty | Vectors and self-checks (not yet a member) | None, but problems must be detected immediately |
 
 ### 2.3 Foundation
 
-The shared answer to all three. Currently parasitic on the members; it should stand alone later:
+The shared answer to all of them. Currently parasitic on the components; it should stand alone later:
 
 - **Primitive allowlist**: only audited crates, no self-implemented cryptographic primitives, constant-time comparison via `subtle`.
 - **Format rules**: bounds-checked accessors, no `unsafe` pointer casts, AEAD on every block, AAD binding position and epoch.
@@ -76,18 +78,23 @@ A member must meet three criteria:
 2. One object, one file, one magic; anything unknown is rejected.
 3. It uses only primitives from the foundation allowlist and has its own SPEC and threat model.
 
-**Corollary**: a fourth member appears only when a fourth loss mode appears.
+**Corollary**: a fourth component appears only when a fourth loss mode appears. Agent mode is a state of QZSFS and uses the same image, key slots and format.
 
 ---
 
 ## 3. Boundary ledger
 
-One per member, three lines: protects against / does not protect against / what remains.
+One per component, three lines: protects against / does not protect against / what remains. QZSFS gets a sub-ledger for each of its two access states, human mode and agent mode.
 
-**QZSFS (storage)**
+**QZSFS (storage: locked and human mode)**
 - Protects: image copied away, synced to cloud storage, disk read offline.
 - Does not protect: runtime attacks while unlocked and mounted, administrators/root, side channels, whole-image rollback (best-effort local detection only; changing machines or deleting the local record defeats it), traffic analysis.
 - Remains: nominal capacity, actual physical footprint (sparse file), format version, number of used key slots, used-space ratio, used inode count, directory count and approximate entry counts (see QZSFS §5.3; the lease block is encrypted and leaks no extra host information).
+
+**QZSFS agent mode (MCP broker)**
+- Protects: MCP tool calls beyond the owner's path policy, traversal and symlink escapes, over-quota reads or writes, sessions past their TTL, and overlapping human mounts and agent sessions.
+- Does not protect: a compromised host, administrator or root, or memory scraping while the broker is unlocked; content the agent is allowed to read being kept or forwarded by the MCP client or model provider; agent activity outside the vault; rollback of host-side policy and audit files when both the log and the anchor are replaced from an older snapshot.
+- Remains: existence and sizes of the `<uuid>.policy`, `<uuid>.audit.jsonl`, `<uuid>.audit.anchor` and session files, and the image's coarse access pattern.
 
 **QZSBOX (transfer)**
 - Protects: capsule read on the channel, single-bit flips, truncation/splicing/header swaps.
@@ -117,9 +124,10 @@ One per member, three lines: protects against / does not protect against / what 
 | Item | Value |
 |---|---|
 | Project | QZFile (maintainer-run, started as a solo project) |
-| Members | QZSFS = **QZSafeFileSystem** (encrypted volume), QZSBOX (public-key envelope) |
+| States | locked / human mode / agent mode |
+| Components | QZSFS = **QZSafeFileSystem** (three-state encrypted volume: locked, human mode, agent mode), QZSBOX (small public-key envelope companion) |
 | File types | `.bin`, distinguished by magic: `QZSFSBIN` / `QZSBOX01`; the QZSBOX private key file is `QZSKEY01` |
-| Code prefixes | `qzsfs-*` and `qzsbox-*` (Rust crate names match the CLI names) |
+| Code prefixes | `qzsfs-*` (including `qzsfs-agent`, `qzsfs-gui`, `qzsfs-unlock`) and `qzsbox-*` (Rust crate names match the CLI names) |
 | `QZS` | Family prefix: QZS = **QZSafe** (QZSFS = QZSafeFileSystem); QZSBOX shares the prefix |
 
 ---
@@ -137,3 +145,4 @@ Two for QZSFS (whether to build hidden volumes, the feature-cut list), two for Q
 - **v0.3** — QZSFS nominal capacity defaults to 8 GiB, creatable from 64 MiB to 16 TiB, sparse physical growth on demand (the capacity ceiling is fixed at creation); QZSBOX v1 is fixed to a single recipient; open items drop to QZSFS 2 + QZSBOX 2.
 - **v0.4** — the umbrella project is renamed **SafeFS → QZFile** (the repository directory follows as `QZFile`); member names, crate prefixes, magics, disk format, and all semantics are unchanged.
 - **v0.5** — the body keeps only current conclusions — the empty "rejected index" table and the settled items in the "decision ledger" are removed; section 6 is now limited to open items.
+- **v0.6** — positioning moves to the three-state vault (locked / human mode / agent mode); QZSFS human and agent modes become peer access states with separate boundary-ledger rows; QZSBOX is recorded as a small companion tool; naming adds the state names and `qzsfs-agent`.

@@ -7,9 +7,9 @@ writing code.
 
 ## Maintainers
 
-QZFile is maintained by [@NormalTable5801](https://github.com/NormalTable5801). The maintainer decides what enters the
-codebase; where a decision follows from the design, it is explained by citing the doc. This section is updated in the
-same commit that grants someone commit access.
+QZFile is maintained by [@NormalTable5801](https://github.com/NormalTable5801) and the project's collaborators.
+Maintainers decide what enters the codebase; where a decision follows from the design, it is explained by citing the
+doc. This section is updated in the same commit that grants someone commit access.
 
 ## Ground rules
 

@@ -1,6 +1,6 @@
-# QZSFS (QZSafeFileSystem) Design (v0.8, pending review)
+# QZSFS (QZSafeFileSystem) Design (v0.9, pending review)
 
-> Goal: an **encrypted file system** carried in a single `.bin` image, with the full feature set of a standard file system, read and written directly by ordinary programs on **Windows (as a drive letter)** and **Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend)**.
+> Goal: a **three-state encrypted vault** carried in a single `.bin` image. Locked: only the image and public header exist. Human mode (this document): a standard file system read and written directly by ordinary programs on Windows (as a drive letter) and Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend). Agent mode (`qzsfs-agent`, detailed in "AGENT-MODE.md"): the key is held by the broker and only path-policy-allowed operations are exposed over MCP, with no mount. Human and agent modes are peer access states, mutually exclusive per image; switching is initiated by the owner.
 
 ---
 
@@ -17,9 +17,10 @@
 | Windows | **WinFsp** (user-mode file system, mounted as `Z:` or a directory) | Windows has no native FUSE; WinFsp is the de facto standard, with transparent access from Explorer and any program |
 | Linux | **FUSE3** (`fuser`), mounted at `~/qzsfs` or `/mnt/qzsfs`, usable in fstab/systemd; Arch is the reference platform, Ubuntu 22.04+ uses the same backend | Daily use without root, with semantics closest to POSIX |
 | Compatibility | **Strict Profile, single mode: zero semantic degradation, no switches** (sole exception in 7.4.4) | The feature set is the intersection of both platforms; outside it, both ends reject consistently; no "degrade if the platform cannot" branch exists in the code (7.4) |
-| Positioning | A self-built, teachable, controllable encrypted volume | Format and semantics entirely our own: modifiable and auditable; the cost is owning the correctness risk |
+| Positioning | A self-built, teachable, controllable **three-state encrypted vault**: locked, human mode (mount), agent mode (MCP broker) | Format and semantics entirely our own: modifiable and auditable; the cost is owning the correctness risk |
+| Access states | Human mode (WinFsp / FUSE3 mount) or agent mode (`qzsfs-agent` path-policy broker over MCP); one image runs at most one at a time | Human and agent modes are peers over the same `.bin`; no mount is needed for agent mode |
 
-**Architecture**: `qzsfs-core` (an OS-independent FS kernel + crypto layer) exposes POSIX semantics upward and reads/writes the `.bin` downward through a `BlockDevice` trait; the two thin adapters (WinFsp / FUSE3) **only translate protocols, never fix semantics** (a direct consequence of Strict Profile).
+**Architecture**: `qzsfs-core` (an OS-independent FS kernel + crypto layer) exposes POSIX semantics upward and reads/writes the `.bin` downward through a `BlockDevice` trait. Above the core sit two kinds of adapters: the thin WinFsp / FUSE3 file-system adapters for human mode, and `qzsfs-agent` for agent mode (which uses core directly, without WinFsp or FUSE). The OS adapters **only translate protocols, never fix semantics** (a direct consequence of Strict Profile).
 
 ---
 
@@ -33,7 +34,8 @@
 4. Metadata: `stat/statfs`, permission bits (bits preserved, execution semantics not enabled), owner (fixed for a single-user volume), **100 ns** timestamps + creation time, volume label.
 5. Consistency: write-ahead journal, crash recovery, offline `fsck` (check / auto-repair), read-only mounts.
 6. Encryption: passphrase/key-file unlock, rekey, add/remove key slots, whole-volume wipe (fast key destruction).
-7. Operations and lifecycle: `create / mount / status / unmount / info / doctor / passwd / fsck / bench / recover / rekey / lease break / destroy / cancel` (authoritative command table in §10).
+7. Operations and lifecycle: `create / mount / status / unmount / info / doctor / passwd / fsck / bench / recover / rekey / lease break / destroy / cancel` (authoritative command table in §10); the human and agent access states add `qzsfs mount` and `qzsfs-agent` respectively, while core operations such as create, fsck and offline reads remain shared.
+8. Exclusivity: an image runs at most one access state at a time (human mount or agent session), enforced by the per-image lock in §7.4.5; stopping the access state drops the key holder.
 
 ### 2.2 Explicitly not done
 
@@ -88,7 +90,8 @@ Design principles:
 - **core knows neither Windows nor Linux**, only three traits — `BlockDevice` + `Clock` + `Rng` — so the full unit-test suite runs on an in-memory device with no real mount.
 - All on-disk structure access goes through `qzsfs-format`'s bounds-checked accessors (`read_u32_at` etc. returning `Result`); **`unsafe` pointer casts are forbidden**; the fuzz targets are exactly these accessors.
 - Encryption happens in the block layer beneath core: core sees "4 KiB plaintext block numbers" and the data is encrypted transparently on write. That puts journal, bitmaps, inode tables, and directory blocks under protection automatically, with no per-structure crypto.
-- **Both adapters only translate protocols, never fix semantics**. This is the structural result of Strict Profile: all semantic decisions have exactly one path, in core, and the adapters have no "probe platform capability + branch" (the sole exception is the WinFsp driver-level byte lock, see 7.4.4).
+- **Both OS adapters only translate protocols, never fix semantics**. This is the structural result of Strict Profile: all semantic decisions have exactly one path, in core, and the adapters have no "probe platform capability + branch" (the sole exception is the WinFsp driver-level byte lock, see 7.4.4).
+- **Two access paths over one core.** Human mode uses the WinFsp / FUSE3 adapters; agent mode uses `qzsfs-agent` directly over `qzsfs-core` with a default-deny path policy, quotas, TTL, an audit chain, and a stdio MCP bridge. Agent mode does not require WinFsp or FUSE, and the per-image lock keeps the two modes from overlapping.
 
 ---
 
@@ -346,7 +349,7 @@ WinFsp's byte-range locks are enforced **in the driver** and cannot be turned of
 
 #### 7.4.5 Concurrency and leases (keep the mechanism, drop the escape hatch)
 
-- Single-writer exclusion: Windows opens the image with `dwShareMode=FILE_SHARE_READ`; Linux uses `flock(LOCK_EX|LOCK_NB)`.
+- Single-writer exclusion: Windows opens the image with `dwShareMode=FILE_SHARE_READ`; Linux uses `flock(LOCK_EX|LOCK_NB)`. The same per-image lock excludes human mode and agent mode: a mounted volume cannot start an agent session, and a running agent session makes a human mount report busy.
 - Cross-machine lease: the lease block at logical block 2 (AEAD(k_meta), AAD bound to `block_class=lease`) holds `holder_hash=SHA256(hostname‖boot_id)`, pid, mount_id, and a heartbeat timestamp; heartbeats every 5 s. If another lease is found and its last heartbeat is < 30 s old → refuse to mount. The lease is never plaintext, so a copied image leaks no extra host information.
 - Read-only and read-write mounts are mutually exclusive; read-only also reads the lease and refuses if a valid writer lease exists; read-only does not heartbeat and requires a clean journal.
 - Takeover only via `qzsfs lease break`: print the other host's hash, pid, and last heartbeat, require a confirmation string, and force `recover` first. **It is a separate subcommand, not a mount parameter, and cannot be switched on casually.**
@@ -399,6 +402,8 @@ qzsfs/
 │  │                          #   extents, allocator, block cache, permissions, lock table, statfs, fsck engine
 │  ├─ qzsfs-fuse/               # Linux FUSE3 backend (cfg(target_os="linux"))
 │  ├─ qzsfs-winfsp/             # Windows backend (cfg(windows))
+│  ├─ qzsfs-control/            # control channel: AF_UNIX / named pipe
+│  ├─ qzsfs-agent/              # agent-mode broker: path policy, quotas, TTL, HMAC audit chain, IPC, MCP bridge
 │  ├─ qzsfs-cli/                # qzsfs executable: create/mount/status/unmount/info/doctor/passwd/fsck/bench/recover/rekey/lease break/destroy
 │  └─ qzsfs-gui/ · qzsfs-unlock/  # eframe frontend + separate passphrase process (windows built only with `--features gui`)
 │                                # integration/property/fuzz/crash-injection cases live under each crate's tests/
@@ -447,6 +452,17 @@ qzsfs recover qzsfs.bin         # offline journal replay
 qzsfs rekey qzsfs.bin           # rewrite the DEK and re-encrypt beyond 2³² blocks (not a default path)
 qzsfs lease break qzsfs.bin     # seize the lease: print evidence + second confirmation (not a mount parameter)
 qzsfs destroy qzsfs.bin         # wipe all key slots (data becomes unrecoverable)
+```
+
+Agent mode has a separate CLI (`qzsfs-agent`; details in "AGENT-MODE.md"):
+
+```bash
+qzsfs-agent tree qzsfs.bin
+qzsfs-agent policy set qzsfs.bin --policy-file policy.json
+qzsfs-agent serve qzsfs.bin --ttl-minutes 30
+qzsfs-agent stop [--session ID]
+qzsfs-agent mcp
+qzsfs-agent audit verify qzsfs.bin
 ```
 
 ---
@@ -573,3 +589,4 @@ Current machine state: `rustc/cargo` available, `gcc` available, **WinFsp not in
 - **v0.6** — internal contradictions fixed per review — key slots gained `reserved2(8)` to reach 128 B; added the encrypted lease region at logical block 2 (previously 7.4.8 had the mechanism but no layout); crate prefix unified to `qzsfs-*`; setuid/setgid/sticky explicitly "bits preserved, execution semantics not in force" (no longer counted under `ENOTSUP`); removed `--no-sparse`; rollback detection changed to local best-effort; added the Ubuntu 22.04+ baseline and the CLI command surface (status/unmount/cancel/rekey).
 - v0.7 — capacity definition settled — nominal capacity defaults to 8 GiB, `create --size` accepts 64 MiB–16 TiB (4 KiB aligned); the image becomes a sparse file whose logical length equals nominal capacity and whose physical usage grows with writes; the capacity ceiling is fixed at creation and v1 has no online grow; `info` separates nominal capacity from physical usage.
 - **v0.8** — removed the 26-item divergence handling table, the xattr→ADS mapping argument, the "cascading deletion degradation logic" table, and the "comparison with existing solutions" appendix; §7.4 subsections renumbered to 7.4.1–7.4.5 with cross-references synced.
+- **v0.9** — positions QZSFS as a three-state encrypted vault (locked / human mode / agent mode); records `qzsfs-agent` as the peer adapter directly over `qzsfs-core`; adds access-state exclusivity, the `qzsfs-agent` crate and the agent CLI block.

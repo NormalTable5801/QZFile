@@ -3,14 +3,14 @@
 > Scope: merge the threat models scattered across documents into **one ledger** — the boundary ledger in Outline §3, QZSFS §2.3 / §5.3 / §5.4, QZSBOX §2.3 / §7, UI §1.1 / §6.1.
 > This document does three things only: align "protects against / does not protect against / what remains" item by item; map every protection to "which layer guarantees it, which acceptance covers it"; and put v1's gaps in the body (rule 1.2).
 > **No new conclusions are introduced.** Where it conflicts with a source, the source document wins and a defect is recorded in §8 — this document never quietly overrules.
-> Versions relied on: Outline v0.5 / QZSFS v0.8 / QZSBOX v0.6 / UI v1.7 / SPEC v0.1.
+> Versions relied on: Outline v0.6 / QZSFS v0.9 / AGENT-MODE / QZSBOX v0.6 / UI v1.7 / SPEC v0.1.
 
 ---
 
 ## 0. One page
 
-1. What is protected against are the three losses of control "after data leaves your control": copied at rest (QZSFS), seen in transit (QZSBOX), implementation itself suspected (vectors and self-checks).
-2. What is not protected is everything "inside control": an unlocked runtime, administrators/root, stolen private keys, side channels, cross-machine rollback, and **the one step the user skips — verifying the fingerprint**.
+1. What is protected against are the losses of control "after data leaves your control": copied at rest (QZSFS locked), seen in transit (QZSBOX), delegated to an AI agent (QZSFS agent mode), implementation itself suspected (vectors and self-checks).
+2. What is not protected is everything "inside control": an unlocked runtime, administrators/root, stolen private keys, side channels, cross-machine rollback, **content the agent was allowed to read leaving through the MCP client or model provider**, and **the one step the user skips — verifying the fingerprint**.
 3. "What remains" is listed in full in §3; no unlisted leakage is accepted — if it cannot be listed, the design is unfinished.
 
 **We guarantee "others cannot see it", not "he really said it"** (QZSBOX §7).
@@ -68,7 +68,7 @@ The template has four fixed columns: **protects against / does not protect again
 
 ### 2.4 GUI and control surface (a client outside the boundary)
 
-The UI is not part of the security boundary — the boundary is `qzsfs-core` plus the `qzsfs mount` process, and the UI is merely a client outside it (UI §1.1). So this column records not "how secure the GUI is" but "the GUI must not widen the boundary".
+The UI is not part of the security boundary — the boundary is `qzsfs-core` plus the active access-state process: `qzsfs mount` in human mode or the `qzsfs-agent` broker in agent mode. The UI is merely a client outside it (UI §1.1). So this column records not "how secure the GUI is" but "the GUI must not widen the boundary".
 
 | Column | Content |
 |---|---|
@@ -77,10 +77,11 @@ The UI is not part of the security boundary — the boundary is `qzsfs-core` plu
 | **Remains** | Nothing ("zero passphrase hits in a GUI process dump" is a UI §8 acceptance item, not a promise here) |
 | **Key constraints** | The passphrase passes only through the two short-lived processes `qzsfs-unlock` and mount (H4); the passphrase field bypasses the IME, accepts only visible ASCII, and zeroizes its buffer on drop (H1); the GUI can be compiled out with `--features gui` |
 
-### 2.5 Agent mode (MCP broker)
+### 2.5 QZSFS agent mode (MCP broker)
 
-The broker enforces path policy on top of the vault; its guarantees and limits
-are in [AGENT-MODE.md](AGENT-MODE.md).
+Agent mode is one of the two peer access states of QZSFS. The broker enforces path
+policy on top of the vault; its guarantees and limits are in
+[AGENT-MODE.md](AGENT-MODE.md).
 
 | Column | Content |
 |---|---|
@@ -156,7 +157,7 @@ The value of the T13 / T14 rows: **they are proof of what we do not do**. Any da
 3. **No side-channel protection**: power, cache timing, and access patterns are all unprotected.
 4. **Screenshot and dump protection is not equivalent across the two ends**: on Windows screenshot protection covers only the passphrase window (`WDA_EXCLUDEFROMCAPTURE`); Linux has none at all. For process dumps, Linux is hard-off (`PR_SET_DUMPABLE=0`, `qzsfs-device` reports `Applied`) while Windows only tightens the process object DACL (reports `Mitigated`; a same-user administrator can still dump). **The two states are reported separately and must never be merged into "hardened"** (UI H2 / H3, the `[hardening]` section of `qzsfs doctor`).
 5. **The byte lock is the only non-equivalence**: the Windows kernel rejects unruly concurrent writes while Linux allows them (QZSFS §7.4.4).
-6. **Implementation lags far behind design**: of the 15 items in §4 only T3 / T4 have code; the rest are "format settled, code not written". The biggest real risk today is not a design gap but **progress**.
+6. **Agent mode boundary and manual checks**: the automated suite covers the policy matrix, path normalization, symlink refusal, quotas, TTL, per-image lock, audit tamper/truncation, and the MCP bridge, but interactive MCP client connectivity and the GUI desktop walkthrough remain manual acceptance items (AGENT-MODE §8). Content the agent is allowed to read can leave through the MCP client; the audit log records broker calls only, not activity outside the vault, and host-side policy/audit files can be rolled back if both log and anchor are replaced from an older snapshot.
 
 ---
 
@@ -267,11 +268,12 @@ The definition of `identity_tag` binds **both** `enc_pub` and `sign_pub`. If v1 
 
 | This document | Comes from | Relationship |
 |---|---|---|
-| §0 / §1 | Outline §2.1–§2.2, §3; QZSFS §2.3; QZSBOX §2.3 | The three "protects against" lists merged into one attacker table, no judgment changed |
+| §0 / §1 | Outline §2.1–§2.2, §3; QZSFS §2.3; AGENT-MODE; QZSBOX §2.3 | The boundary and loss-control lists merged into one attacker table, no judgment changed |
 | §2.1 | QZSFS §2.3, §5.5; Outline §3 | Four columns copied verbatim; adds the `epoch` and local-record boundary |
 | §2.2 | QZSBOX §2.3, §7.1 | Four columns copied verbatim |
 | §2.3 | Outline §3 (vectors and self-checks), §2.2 row 3 | First time as a ledger: vectors can prove "the implementation matches the spec", not "the spec is right" |
 | §2.4 | UI §1.1 (I1–I6), §6.1 (H1–H4) | The GUI enters the threat model for the first time: records only "must not widen the boundary" |
+| §2.5 | AGENT-MODE | Agent mode as a peer access state of QZSFS; the broker's four-column ledger copied from AGENT-MODE |
 | §3 | Outline §2.2; QZSFS §5.3 | Two exposure lists merged; QZSFS §5.3 is the sole authority |
 | §4 | QZSFS §5.4, §7.4.4, §7.4.5; QZSBOX §12; SPEC §3 / §5 / §10; ERRORS §1 | Only the "enforcement point + status" columns are new; no threat is added |
 | §7 | QZSBOX §7, full text | Included to satisfy QZSBOX §11's M0 requirement; the two must be word-for-word identical |

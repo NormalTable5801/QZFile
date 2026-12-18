@@ -22,7 +22,7 @@ Specifically:
 
 ## Maintainer decisions
 
-The maintainer decides what enters the codebase, may close issues that are out of scope, and may decline a
+Maintainers decide what enters the codebase, may close issues that are out of scope, and may decline a
 contribution without it being a judgement of the contributor. Decisions cite the design docs where the answer comes
 from them; "the docs say so" is a legitimate reason.
 

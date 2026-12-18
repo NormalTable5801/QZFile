@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may break the CLI surface; the
 on-disk format changes only with a SPEC version bump.
 
+## [Unreleased]
+
+### Added
+
+- QZSFS agent mode (`qzsfs-agent`): a third peer state alongside locked and human mode, with a default-deny path policy, read/write quotas, 15/30/60 minute TTLs, an HMAC-chained audit log, and a stdio MCP bridge; GUI AI access panel and recovery passphrase flow.
+
+### Changed
+
+- Documentation reframed around the three-state encrypted vault (locked / human mode / agent mode); QZSBOX is documented as a small companion envelope tool and `qzsfs-agent` is listed in the architecture and command surface.
+
 ## [0.1.1] — 2026-12-12
 
 ### Added
