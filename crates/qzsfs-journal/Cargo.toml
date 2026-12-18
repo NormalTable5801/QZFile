@@ -16,8 +16,8 @@ workspace = true
 
 [dependencies]
 qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
-hmac = "0.12"
-sha2 = "0.10"
+hmac = "0.13"
+sha2 = "0.11"
 
 [dev-dependencies]
 hex = "0.4"
