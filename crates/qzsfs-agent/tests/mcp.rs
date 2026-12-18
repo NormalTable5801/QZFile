@@ -34,6 +34,9 @@ struct Fixture {
 }
 
 fn fixture(tag: &str) -> Fixture {
+    #[cfg(unix)]
+    let keep = Scratch::short_dir(tag);
+    #[cfg(not(unix))]
     let keep = Scratch::dir(tag);
     let root = keep.dir_path().to_path_buf();
     let image = root.join("vol.img");
