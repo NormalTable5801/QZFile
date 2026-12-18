@@ -30,8 +30,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the policy-enforcing broker until Stop, TTL expiry, or Ctrl-C.
+    /// Run the policy-enforcing broker until stop, TTL expiry, or termination.
     Serve(ServeArgs),
+    /// Stop the running broker cleanly and lock the vault.
+    Stop(StopArgs),
     /// Run the MCP stdio bridge that forwards tool calls to the broker.
     Mcp(McpArgs),
     /// Print the volume tree as JSON for policy editing.
@@ -112,6 +114,16 @@ struct McpArgs {
 }
 
 #[derive(clap::Args)]
+struct StopArgs {
+    /// Explicit broker socket/pipe path (default: discover the running session).
+    #[arg(long, value_name = "PATH")]
+    socket: Option<String>,
+    /// Only stop the broker session with this id.
+    #[arg(long, value_name = "ID")]
+    session: Option<String>,
+}
+
+#[derive(clap::Args)]
 struct TreeArgs {
     #[command(flatten)]
     pass: PassArgs,
@@ -124,6 +136,7 @@ fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let code = match cli.command {
         Cmd::Serve(a) => serve_cmd(a),
+        Cmd::Stop(a) => stop_cmd(a),
         Cmd::Mcp(a) => mcp_cmd(a),
         Cmd::Tree(a) => tree_cmd(a),
         Cmd::Audit {
@@ -313,6 +326,68 @@ impl Drop for EndpointGuard {
         #[cfg(unix)]
         let _ = std::fs::remove_file(&self.sock_path);
     }
+}
+
+fn stop_cmd(a: StopArgs) -> u8 {
+    let targets: Vec<(String, String)> = if let Some(socket) = a.socket {
+        vec![(a.session.unwrap_or_default(), socket)]
+    } else {
+        let dir = qzsfs_control::session_dir();
+        let sessions = agent_session::discover(&dir, a.session.as_deref());
+        if sessions.is_empty() {
+            eprintln!("agent session is not running");
+            return 2;
+        }
+        sessions
+            .into_iter()
+            .map(|s| (s.session, s.socket))
+            .collect()
+    };
+    let mut last = String::new();
+    for (session, socket) in targets {
+        let info = qzsfs_control::SessionInfo {
+            protocol: qzsfs_control::PROTOCOL,
+            session: session.clone(),
+            image: String::new(),
+            mountpoint: String::new(),
+            rw: false,
+            pid: 0,
+            socket,
+            started_at: 0,
+        };
+        let mut conn = match qzsfs_control::connect(&info) {
+            Ok(conn) => conn,
+            Err(e) => {
+                last = format!("cannot connect ({e})");
+                continue;
+            }
+        };
+        let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+        if conn.send_json(&WireRequest::Stop).is_err() {
+            last = "session ended while sending the request".to_string();
+            continue;
+        }
+        match conn.recv_json::<WireResponse>() {
+            Ok(Some(resp)) if resp.ok => {
+                if session.is_empty() {
+                    println!("stopped agent session");
+                } else {
+                    println!("stopped agent session {session}");
+                }
+                return 0;
+            }
+            Ok(Some(resp)) => {
+                last = format!(
+                    "broker refused to stop: {}",
+                    resp.message.or(resp.reason).unwrap_or_default()
+                );
+            }
+            Ok(None) => last = "session ended before the broker replied".to_string(),
+            Err(e) => last = format!("session ended while reading the reply ({e})"),
+        }
+    }
+    eprintln!("agent session is not running ({last})");
+    2
 }
 
 fn mcp_cmd(a: McpArgs) -> u8 {

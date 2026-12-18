@@ -883,8 +883,21 @@ fn cli_tree_and_serve_roundtrip() {
     assert!(!resp.ok);
     assert_eq!(resp.reason.as_deref(), Some("read_only"));
 
-    let resp = call(&WireRequest::Stop);
-    assert!(resp.ok);
+    let stop = |bin: &str, session: &str| -> std::process::Output {
+        Command::new(bin)
+            .arg("stop")
+            .arg("--session")
+            .arg(session)
+            .env("QZSFS_SESSION_DIR", &sessions)
+            .output()
+            .unwrap()
+    };
+    let out = stop(bin, ready["session"].as_str().unwrap());
+    assert!(
+        out.status.success(),
+        "stop failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let mut child = guard.0.take().unwrap();
     let status = child.wait().unwrap();
     assert!(status.success());
