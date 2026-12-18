@@ -163,7 +163,7 @@ fn harden(r: &mut Report) {
         ),
         qzsfs_device::Harden::Unsupported => r.skip(
             "H3 dump suppression",
-            "no equivalent on this platform (see THREAT-MODEL)",
+            "no equivalent on this platform",
         ),
         qzsfs_device::Harden::Failed(why) => r.bad("H3 dump suppression", format!("failed：{why}")),
     }
