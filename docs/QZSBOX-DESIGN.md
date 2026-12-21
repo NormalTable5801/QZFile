@@ -58,19 +58,7 @@
 | F9 | Cross-platform consistency | ✅ | Same binary semantics on Windows and Linux (Arch / Ubuntu), capsules open on either end, byte-identical |
 | F10 | Sender signing | ❌ v2 | `seal --sign`, the two-zone keyring, `pub verify/revoke` are all v2 (design frozen, see 7.6) |
 
-### 2.2 Explicitly not done
-
-- **v1 has no origin authentication**: no signing, no verification, no allowlist. This is the version's biggest capability gap; §7 explains it in full and **does not hide it in parentheses**.
-- **No bidirectional channel**: no handshake, no session, no "reply". To reply, the other side generates an identity too.
-- **No forward secrecy**: leaking the long-term private key = all historical capsules become openable. That is the cost of the envelope model; it goes into the threat model, with no "pseudo forward secrecy" hand-waving.
-- **No anonymity/deniability**: no hidden recipient (the slot holds an 8 B fingerprint in plaintext, see the trade-off note in 4.3).
-- **No M-of-N threshold multisig**: multisig offers only "all valid means valid", reasoning in 7.6.
-- **No trusted timestamps**: signatures carry no time and cannot prove "when it was signed", reasoning in 7.6.
-- **No PKI / certificate chains / key servers / web of trust**: out-of-band fingerprint verification is the only honest choice.
-- **No compression, no multi-volume, no incremental**: one file, one capsule; whether to compress is the user's business.
-- **No "forgot passphrase" recovery**: a forgotten private-key passphrase means it is gone, consistent with QZSFS.
-
-### 2.3 Threat model
+### 2.2 Threat model
 
 **Protection goals** (once the capsule leaves your machine):
 
@@ -261,7 +249,6 @@ qzsbox open -k alice -i material.zip.bin -o material.zip   # without -k it selec
 qzsbox key list                          # every identity locally: name / fingerprint / creation time / sign status
 qzsbox export-key alice                  # ASCII armor private key backup (still passphrase-encrypted)
 qzsbox inspect --json x.bin              # machine-readable, for scripts
-qzsbox self-test                         # run the built-in test vectors to check the local implementation
 ```
 
 *(`seal --sign`, `pub import/verify/revoke` appear only in v2.)*
@@ -370,13 +357,6 @@ Acceptance criteria and test status are owned by [TEST-PLAN.md](TEST-PLAN.md).
 | Keys | Passphrase-derived KEK wrapping a DEK, multiple key slots | One identity with two long-term keys (enc + sign), public key handed out |
 | Across people | Not involved (single-user volume) | The core scenario |
 | Origin authentication | Not needed (you talk to yourself) | **Not in v1, added in v2** |
-| Shared | RustCrypto dependency whitelist, single-profile rule, CLI taste, `zeroize`/mlock constraints | Same |
+| Shared | RustCrypto dependency whitelist, single-profile rule, CLI taste, `zeroize` constraints | Same |
 
-**Combined use** (the project's real shape): a QZSFS image is already encrypted, but sending it to someone still means "whoever gets it can try to crack it". Wrapping it in a QZSBOX capsule for the recipient's public key turns it into "only he can obtain that encrypted image, and he still needs the passphrase to mount it" — two independent layers, and failure of either alone is not fatal. Note: **this still does not solve "who sent it"**; substitution attacks remain (§7.2 scenario 2), except the attacker receives "an image he cannot open", downgrading the harm from "content leak" to "poisoning".
-
----
-
-## 15. Two points for you to confirm (they do not block M0/M1)
-
-1. **Must private keys be passphrase-protected?** I recommend **yes**, and no empty passphrases (leaving the only root of trust bare on disk equals having no envelope). If what you want is a "plug and run" lab experience, say so explicitly; I will change it to "allowed but warn every time", which goes onto the risk table.
-2. **Default output naming**: when `seal -o` is omitted, use `<name>.bin` (e.g. `report.pdf` → `report.pdf.bin`), or `<name>.qsb` to distinguish QZSFS images? I lean to the former (matching your "send a .bin"), relying on magic to tell types apart.
+**Combined use**: a QZSFS image is already encrypted; wrapping it in a QZSBOX capsule limits transport access to the recipient's public key, and the recipient still needs the passphrase to mount it. The two layers are independent. QZSBOX does not authenticate the sender; substitution attacks remain (§7.2 scenario 2), but the attacker receives an image it cannot open.

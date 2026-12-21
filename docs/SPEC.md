@@ -280,7 +280,7 @@ A directory block is a data block and follows §5.1. The first 24 B are a header
 
 | Offset | Length | Field |
 |---|---|---|
-| 0 | 1 | `level` (0 = leaf) |
+| 0 | 1 | `level`, must be 0 |
 | 4 | 4 | `count` |
 | 8 | 4 | `used` |
 | 12 | 8 | `parent_inode` |

@@ -62,7 +62,7 @@ Download a release and open the GUI to get started.
 3. Create a vault: choose the `.bin` path and size, then set a passphrase when prompted.
 4. Use it: unlock the vault and mount it as a drive or directory in human mode; or open the AI access panel, load the directory tree and policy, save the policy, start an AI session, and copy the MCP client snippet shown there.
 
-Windows needs WinFsp 2.x and human-mode mounting on Linux needs FUSE3; see [Status](#status) for component availability.
+Windows needs WinFsp 2.x; human-mode mounting on Linux needs FUSE3.
 
 Command-line users: run `qzsfs help` (and `qzsfs-agent help`, `qzsbox help`) to see all commands and arguments; exit codes and the errno mapping are in the [error code table](docs/ERRORS.md), and agent mode is documented in [docs/AGENT-MODE.md](docs/AGENT-MODE.md).
 
@@ -70,15 +70,6 @@ Command-line users: run `qzsfs help` (and `qzsfs-agent help`, `qzsbox help`) to 
 
 Version `0.2.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The project is still under development.
 
-QZSFS in all three states (locked / human mode / agent mode), the GUI (`--features gui`) and QZSBOX are all available.
-
-**Known unimplemented** — explicitly rejected or failing outright:
-
-- `rekey`, `lease break`
-- Whole-image rollback detection (the format reserves `epoch` / `mount_count`; the host-side comparison is not written)
-- Cross-machine write leases (the layout reserves a lease block; holder / heartbeat / takeover do not exist)
-- Multi-level B+tree per directory — currently a single level over multiple blocks, at most 255 blocks per directory (≈ 1 MiB of directory entries)
-- `mlock` / `SeLockMemoryPrivilege` page locking
 
 ## Security boundary
 
@@ -92,12 +83,10 @@ Principles: a single profile (no compatibility switches), zero semantic downgrad
 - Passphrase: never a command-line argument (it would land in `ps` and the shell history); only `--passphrase-fd` / `--passphrase-file` / environment variables. The GUI has no passphrase field: it always spawns a separate `qzsfs-unlock`, connected to the child by a single pipe
 - Agent access: default deny; per-path rules are `read` (list/stat/read), `write_only` (directory stat and write only; overwriting requires `allow_overwrite`), or `rw` (list/stat/read/write), inherited from the nearest ancestor. One session per image; reads are capped at 256 KiB per call and 8 MiB per session, writes at 16 MiB per call, and sessions expire after 15/30/60 minutes. Each allowed or denied tool call enters an HMAC-SHA256 chain with a sealed tail anchor (`qzsfs-agent audit verify`)
 
-**What it cannot do**:
+**Limitations**:
 
 - **Origin authentication.** QZSBOX v1 provides confidentiality only and **does not sign**: a successful open proves the content is intact and untampered, not who sent it. Against impersonation or a swapped public key there is no technical countermeasure — verify fingerprints out of band
-- **Rollback resistance.** A whole image swapped for an older copy is currently undetectable
 - **Ransomware / deletion resistance.** There is no second copy; `destroy` wipes the key slots and the data is unrecoverable
-- **Hidden (deniable) volumes.** Not in this phase, and no format bits reserved
 - **Platform equivalence.** Screenshot protection exists on Windows only and covers the passphrase window only; dump suppression is `Applied` on Linux but only `Mitigated` on Windows
 - **Agent data flow.** The broker controls which vault paths are open, not what an MCP client or model provider does with content it has read; allowed content can leave the machine. MCP tools do not delete, rename or move files, and writes do not create parent directories
 

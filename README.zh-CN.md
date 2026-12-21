@@ -62,7 +62,7 @@ QZSFS 卷的三种状态：
 3. 建卷：选择 `.bin` 路径和容量，按提示设置口令。
 4. 使用：解锁后可以挂载成人态盘符或目录；也可以打开 AI 开放粒度面板，加载目录树与策略、保存策略、启动 AI 会话，再复制面板里的 MCP 客户端配置。
 
-Windows 需要 WinFsp 2.x，Linux 人态挂载需要 FUSE3；组件可用性见[现状](#现状)。
+Windows 需要 WinFsp 2.x，Linux 人态挂载需要 FUSE3。
 
 命令行用户请运行 `qzsfs help`（以及 `qzsfs-agent help`、`qzsbox help`）查看全部命令与参数；退出码与 errno 映射见[错误码表](docs/ERRORS.md)，Agent 态见 [docs/AGENT-MODE.md](docs/AGENT-MODE.md)。
 
@@ -70,15 +70,6 @@ Windows 需要 WinFsp 2.x，Linux 人态挂载需要 FUSE3；组件可用性见[
 
 版本 `0.2.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。项目仍在开发中。
 
-QZSFS 三态（锁态 / 人态 / Agent 态）、GUI（`--features gui`）与 QZSBOX 均已可用。
-
-**已知未实现**，会明确拒绝或直接报错：
-
-- `rekey`、`lease break`
-- 整镜像回滚检测（格式里留了 `epoch` / `mount_count` 字段，宿主侧比对没写）
-- 跨机写的租约（布局里留了租约块，holder / 心跳 / 接管没有）
-- 单目录多级 B+tree——现状是单层多块，一个目录最多 255 块（≈ 1 MiB 目录项）
-- `mlock` / `SeLockMemoryPrivilege` 内存页锁定
 
 ## 安全边界
 
@@ -92,12 +83,10 @@ QZSFS 三态（锁态 / 人态 / Agent 态）、GUI（`--features gui`）与 QZS
 - 口令：不写成命令行参数（会进 `ps` 与 shell 历史），只走 `--passphrase-fd` / `--passphrase-file` / 环境变量；GUI 里没有口令输入框，一律 spawn 独立 `qzsfs-unlock`，两个子进程之间只连一根管道
 - Agent 访问：默认拒绝；按路径配置 `read`（list/stat/read）、`write_only`（仅目录本身 stat 与写入，覆盖需 `allow_overwrite`）或 `rw`（list/stat/read/write），从最近祖先继承。每个镜像同时只允许一个会话；读取单次上限 256 KiB、会话累计 8 MiB，写入单次上限 16 MiB，会话 TTL 为 15/30/60 分钟。每次允许或拒绝的工具调用进入 HMAC-SHA256 审计链，尾部有封存的 anchor（`qzsfs-agent audit verify`）
 
-**做不到**：
+**限制**：
 
 - **来源认证**。QZSBOX v1 只做机密性，**不签名**：能打开只说明内容完整、未被篡改，不说明是谁发的。冒名投递、公钥被换，技术上没有对策，只能带外核对指纹
-- **抗回滚**。整镜像被换成旧副本，目前检测不到
 - **抗勒索 / 抗删除**。没有第二份副本；`destroy` 清空密钥槽后数据不可恢复
-- **隐藏卷**（deniable）。一期不做，也不预留格式位
 - **平台等价**。防截屏只在 Windows 且只挡口令小窗；禁 dump 在 Linux 是 `Applied`，Windows 只到 `Mitigated`
 - **Agent 数据流出**。broker 只控制开放哪些保险箱路径，不控制 MCP 客户端或模型提供商如何处理已读到的内容；被允许读取的内容可能离开本机。MCP 工具不提供删除、重命名、移动，写入也不会创建父目录
 

@@ -131,15 +131,6 @@ fine-grained progress — the `Argon2id` block measured in the sandbox is an ind
 CLI exit codes follow the global table: `0` success / `1` usage / `2` I/O or runtime failure /
 `3` authentication / `4` key mismatch / `5` unlock / `6` format / `7` state conflict.
 
-## 5. Deliberately not done
-
-| Not done | Why |
-|---|---|
-| Authentication / tokens | No defenses between same-user local processes is the default semantics of local IPC; the real boundary is "no keys in the protocol" |
-| Event sequence `seq` / replay | State is an idempotent snapshot (`stat` can be asked again at any time); reconnecting suffices, no history needed |
-| Fine-grained byte progress | KDF and `mount2` are both indivisible; faking it would deceive (see §2.2) |
-| Remote (TCP) | No. Cross-machine access wants an SSH tunnel, not exposing this to the network |
-
 > **Windows named pipes**. `qzsfs-control` hosts both transports: AF_UNIX on
 > Unix (directory 0700 / socket 0600, pinned by `security-check`), named pipes on Windows
 > (`interprocess`, name `\\.\pipe\qzsfs-<session>`). The session logic above (`Shared`/`Session`/`serve`)

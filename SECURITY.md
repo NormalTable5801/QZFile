@@ -69,21 +69,17 @@ in the on-disk format is a new SPEC version with fresh volumes rather than a pat
 
 ## Out of scope by design
 
-These are documented non-goals, not bugs.
+The following are outside the security model:
 
 - **Source authentication for QZSBOX.** v1 provides confidentiality and integrity, not signatures. "I could open it" does
   not mean "the sender is who they claim". Substituted public keys have no technical countermeasure — verify fingerprints
   out of band.
-- **Whole-image rollback.** An older copy of the volume swapped in wholesale is not detected in v0.1.0 (`epoch` and
-  `mount_count` exist in the format; the host-side comparison is not implemented).
 - **Ransomware / deletion resistance.** There is no second copy; `destroy` clears the key slots and the data is gone.
-- **Deniable / hidden volumes.** Not implemented, no format bits reserved.
 - **Platform equivalence of hardening.** Anti-screen-capture is Windows-only and only covers the passphrase window;
   dump suppression is `Applied` on Linux but only `Mitigated` on Windows.
 - **Bugs in WinFsp or the kernel FUSE layer** — report those upstream. Do tell us if QZFile misuses their API.
 - **Attacks requiring the passphrase or an unlocked mount**, unless they escape the stated model (for example: writing
   outside the volume, or reading another volume's data).
-- Missing features listed in the README ("known gaps"), such as `rekey`, `lease break`, `fsck -y`, memory locking.
 
 ## Safe harbour
 

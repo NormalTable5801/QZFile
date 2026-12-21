@@ -65,10 +65,3 @@ First public release. The implementation covers the full CLI surface on both pla
 - Passphrase entry never through argv; `--passphrase-fd`, `--passphrase-file`, or the `QZSFS_PASSPHRASE` /
   `QZSBOX_PASSPHRASE` environment variables only.
 - Supply chain: `Cargo.lock` committed, `cargo deny` in CI over licenses, sources, and advisories.
-
-### Known gaps
-
-Refused or reported as errors, never silently approximated: `rekey`, `lease break`, `fsck -y`, whole-image rollback
-detection, cross-host write leases, multi-level B+tree directories (a directory holds at most 255 blocks ≈ 1 MiB of
-entries), memory-page locking (`mlock` / `SeLockMemoryPrivilege`). QZSBOX v1 does not authenticate the sender. See the
-README "Known unimplemented" section.

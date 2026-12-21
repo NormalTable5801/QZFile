@@ -29,25 +29,21 @@
 ### 2.1 Functional requirements
 
 1. Files: create, open, read, write, append, truncate, sparse, `fallocate`, `SEEK_DATA/HOLE`, 64-bit size, `fsync`, file locks.
-2. Directories: multi-level, `readdir(plus)`, atomic `rename` (including across directories), correct `.`/`..` semantics, large-directory indexing.
+2. Directories: `readdir(plus)`, atomic `rename` (including across directories), correct `.`/`..` semantics.
 3. Links: hard links (link count), symlinks (≤ 60 B inline, otherwise a data block).
 4. Metadata: `stat/statfs`, permission bits (bits preserved, execution semantics not enabled), owner (fixed for a single-user volume), **100 ns** timestamps + creation time, volume label.
 5. Consistency: write-ahead journal, crash recovery, offline `fsck` (check / auto-repair), read-only mounts.
-6. Encryption: passphrase/key-file unlock, rekey, add/remove key slots, whole-volume wipe (fast key destruction).
-7. Operations and lifecycle: `create / mount / status / unmount / info / doctor / passwd / fsck / bench / recover / rekey / lease break / destroy / cancel` (authoritative command table in §10); the human and agent access states add `qzsfs mount` and `qzsfs-agent` respectively, while core operations such as create, fsck and offline reads remain shared.
+6. Encryption: passphrase/key-file unlock, add/remove key slots, whole-volume wipe (fast key destruction).
+7. Operations and lifecycle: `create / mount / status / unmount / info / doctor / passwd / fsck / bench / recover / destroy / cancel` (authoritative command table in §10); the human and agent access states add `qzsfs mount` and `qzsfs-agent` respectively, while core operations such as create, fsck and offline reads remain shared.
 8. Exclusivity: an image runs at most one access state at a time (human mount or agent session), enforced by the per-image lock in §7.4.5; stopping the access state drops the key holder.
 
-### 2.2 Explicitly not done
-
-Device nodes, FIFO/socket files (consistent `EPERM` on both ends); extended attributes (xattr), alternate data streams (ADS), immutable/append-only flags (all three consistently `ENOTSUP` on both ends); mandatory locks (not implemented in core; the Windows driver-level byte lock cannot be disabled, see 7.4.4); setuid/setgid/sticky bits preserved while execution semantics are consistently not in force on both ends (Linux mounts fixed `nosuid,nodev`, see 7.4.2, without returning `ENOTSUP`); plus SELinux/AppArmor labels, full POSIX ACLs, quotas, snapshots/CoW, online compression, and TRIM passthrough (mapped to punch-hole). Scenarios that need extra metadata travelling with a file use ordinary files inside the volume (for example a conventional `.qzsfsmeta/` directory).
-
-### 2.3 Threat model
+### 2.2 Threat model
 
 **Protection goals**: when the image file is copied away, synced to a cloud drive, on a stolen laptop, or read offline from the disk, the attacker learns no file names, directory structure, file contents, or file sizes (approximately).
 
-**Not protected**: runtime attacks while mounted and unlocked (memory scraping, keyloggers, malicious processes), admin/root privileges, side channels (power, cache timing), whole-image rollback to an old version (only local best-effort detection; transferring machines or deleting the local state record defeats it, and no cross-machine or hardware-level rollback resistance is provided), and traffic-analysis-level inference of sizes/access patterns.
+**Not protected**: runtime attacks while mounted and unlocked (memory scraping, keyloggers, malicious processes), admin/root privileges, side channels (power, cache timing), and traffic-analysis-level inference of sizes/access patterns.
 
-**Key constraints**: keys exist in memory only after unlock, with `zeroize` and dumps prohibited; page-file leakage is on the risk table (Windows can use `SeLockMemoryPrivilege`, Linux uses `mlock`).
+**Key constraints**: keys exist in memory only after unlock, with `zeroize` and dumps prohibited.
 
 ---
 
@@ -221,7 +217,7 @@ The creation command is only `qzsfs create <file> --size <n>`; there is **no** `
 | Open semantics | pure POSIX: ignore Windows share modes; deleting/renaming an open file allowed | No `EBUSY` branch in the backend |
 | Locks | advisory, single lock table in core | See 7.4.4 |
 | Symlinks | enabled; Windows requires Developer Mode | A mount prerequisite; mount is refused when unmet |
-| Extended attributes | **not provided**, `ENOTSUP` on both ends | Consistent rejection, see 2.2 |
+| Extended attributes | **not provided**, `ENOTSUP` on both ends | Consistent rejection |
 | immutable / append-only | **not provided**, `ENOTSUP` on both ends | Windows cannot express them |
 | setuid / setgid / sticky | bits preserved, execution semantics ineffective on both ends (Linux mounts `nosuid,nodev`) | Consistently ineffective rather than effective on one side |
 | Encryption | fixed AES-256-GCM, no selectable suite | Software fallback without hardware acceleration; only a speed difference |
@@ -265,7 +261,7 @@ WinFsp's byte-range locks are enforced **in the driver** and cannot be turned of
 | Sequential write | ≥ 500 MB/s | Affected by journal and checkpoints |
 | 4K random read | ≥ 20k IOPS | Higher on cache hits |
 | 4K random write | ≥ 10k IOPS | ordered mode |
-| `create`+`stat` | ≥ 15k ops/s | Directory index (B+tree by design; currently single-level multi-block, see §4.5) |
+| `create`+`stat` | ≥ 15k ops/s | Directory lookup |
 | 100k-file `readdir` | < 300 ms | |
 | Mounting an 8 GiB image | < 200 ms (excluding unlock) | unlock adds ~1 s |
 
@@ -297,13 +293,13 @@ qzsfs/
 │  ├─ qzsfs-crypto/             # KDF, AEAD, SIV, HKDF, key slots, zeroize
 │  ├─ qzsfs-device/             # BlockDevice trait; file image / memory / read-only wrapper
 │  ├─ qzsfs-journal/            # WAL writing, commit, replay, checkpoint
-│  ├─ qzsfs-core/               # path resolution, inode, directory blocks (single-level multi-block; B+tree not implemented),
+│  ├─ qzsfs-core/               # path resolution, inode, directory blocks,
 │  │                          #   extents, allocator, block cache, permissions, lock table, statfs, fsck engine
 │  ├─ qzsfs-fuse/               # Linux FUSE3 backend (cfg(target_os="linux"))
 │  ├─ qzsfs-winfsp/             # Windows backend (cfg(windows))
 │  ├─ qzsfs-control/            # control channel: AF_UNIX / named pipe
 │  ├─ qzsfs-agent/              # agent-mode broker: path policy, quotas, TTL, HMAC audit chain, IPC, MCP bridge
-│  ├─ qzsfs-cli/                # qzsfs executable: create/mount/status/unmount/info/doctor/passwd/fsck/bench/recover/rekey/lease break/destroy
+│  ├─ qzsfs-cli/                # qzsfs executable: create/mount/status/unmount/info/doctor/passwd/fsck/bench/recover/destroy
 │  └─ qzsfs-gui/ · qzsfs-unlock/  # eframe frontend + separate passphrase process (windows built only with `--features gui`)
 │                                # integration/property/fuzz/crash-injection cases live under each crate's tests/
 │                                # property tests, tamper matrix, golden vectors live under each crate's tests/
@@ -392,13 +388,13 @@ Acceptance criteria, test layers and matrices are owned by [TEST-PLAN.md](TEST-P
 | Encryption plus journal explodes complexity | High | The journal stores only "already-encrypted final blocks", so recovery is fully decoupled from encryption (replay just writes blocks, never touching plaintext) |
 | Strict Profile cuts xattr/ADS/immutable/setuid/mandatory locks, breaking some tools | Medium-high | The feature set is the intersection of both platforms and cannot satisfy both; the docs list affected software, and a compatibility survey with your actual toolchain runs before M0 |
 | Unified limits change Linux habits (`:` unusable, 100 ns precision, 4096-byte paths) | Medium | That is the price of zero difference, identical on both ends; `create` prints a profile summary when done |
-| Two ends / multiple machines writing the same image concurrently cause corruption | **Extremely high** | Exclusive lock + in-image lease heartbeat + read-only mount exclusivity; when locks are unreliable on SMB, the lease wins |
+| Two ends / multiple machines writing the same image concurrently cause corruption | **Extremely high** | Per-image exclusive lock (§7.4.5) |
 | Misuse of the ASCII case-fold boundary (non-ASCII exact match) | Low | Fold A–Z only; `info` always shows `casefold=ascii`; the docs give examples |
 | Lock enforcement is stronger than Linux (WinFsp driver layer) | Medium | The only irreducible item; log it and mark it in the docs; M5 verifies whether it can be disabled |
 | Argon2 unlock fails on low-memory machines | Medium | Default slots do not lower parameters; use a key-file slot; a low-spec slot must be created explicitly and is marked `weak-slot` by `info` (not a default path) |
 | User-mode FS small-I/O performance shortfall | Medium | Large-request coalescing, block cache, read-ahead; state the expected gap versus a native FS clearly |
-| Keys reach the page file / core dump | High | `zeroize` + `mlock`/`VirtualLock`, dumps disabled at startup; documented |
-| GCM random nonce risk beyond 16 TiB | Low | Hard limit + rekey tool + block-count check at mount |
+| Keys reach the page file / core dump | High | `zeroize`, dumps disabled at startup; documented |
+| GCM random nonce risk beyond 16 TiB | Low | Hard limit + block-count check at mount; writes refused at the limit |
 | Data loss in a self-built FS | High | ordered sync by default, dual superblocks, fsck, and crash testing moved to M4 rather than the end |
 | Effort estimates are optimistic | Medium | M2/M3 are hard gates, so ship a demoable version first; features already out of profile (xattr/ADS/immutable/setuid) are not built and cost no schedule |
 
@@ -407,13 +403,6 @@ Acceptance criteria, test layers and matrices are owned by [TEST-PLAN.md](TEST-P
 ## 14. Dependencies and environment
 
 Toolchain, system dependencies, crate allowlist and platform setup are owned by [DEPENDENCIES.md](DEPENDENCIES.md).
-
-## 15. Two points for you to confirm (they do not block M0/M1)
-
-1. **Whether a "hidden volume" (deniable) is needed**: a second passphrase unlocks a hidden partition whose existence cannot be proven from the outside. Implementation costs about +1 week and significantly increases format complexity. I recommend **not doing it in phase one and not reserving unimplemented format bits** — reserved bits get misread as "already supported"; if it is wanted later, do it as a format version bump with migration.
-2. **Confirm the feature cut list**: Strict Profile removes xattr, ADS, immutable/append-only, setuid execution semantics (bits preserved but ineffective), and mandatory locks, and Linux users cannot use characters like `:`. If your current toolchain depends on any of these (for example some backup/sync tools use xattr, or SQLite relies on fcntl locks), tell me now and I will evaluate alternatives; otherwise we execute on zero difference with no switches offered.
-
----
 
 ## Appendix: references
 

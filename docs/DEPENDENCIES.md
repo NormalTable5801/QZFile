@@ -66,16 +66,11 @@ rustup toolchain install nightly --component llvm-tools   # fuzzing only, not in
 | POSIX semantics | — | `pjdfstest` (`make` after cloning) | same |
 | Symlink prerequisite | **Developer mode on** (QZSFS §7.4.3) | native support | native support |
 
-Two runtime settings that are easy to forget:
+One runtime setting that is easy to forget:
 
 ```bash
 # /etc/fuse.conf: needed when using -o allow_other
 user_allow_other
-
-# DEK resident in memory (QZSFS §2.3 key constraint), otherwise mlock fails
-# /etc/security/limits.d/qzsfs.conf
-*  soft  memlock  524288
-*  hard  memlock  524288
 ```
 
 Platform scope: only two columns in this table are first-class platforms — Windows 10/11 x64 (MSVC) and Linux x64 (glibc ≥ 2.35). macOS / *BSD / ARM are out of scope; every "anything not Unix is Windows" pattern in `crates/*/src` uses an explicit `cfg(windows)`, and the platform guard is a `target_os` allowlist (`#[cfg(not(any(target_os = "linux", windows)))] compile_error!`) — never `not(any(unix, windows))`, which would let macOS through and leave only a pile of `E0308`. Hence this table has no third column: adding a platform means adding a whole row of system dependencies plus an EXPLAIN, not editing a few `cfg`s.

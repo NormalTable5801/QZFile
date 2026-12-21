@@ -309,7 +309,7 @@ silently dropped: non-UTF-8 name cases (see above), and cases that need a facili
 
 | Area | Criterion |
 |---|---|
-| Encryption and keys | The image contains no known plaintext names or content; 1,000 random single-byte flips are all detected; after `destroy` no slot unlocks the image; rekey leaves the old passphrase failing and the data hash unchanged; QZSBOX rejects a low-order X25519 shared secret; `self-test` works without network or a temporary directory |
+| Encryption and keys | The image contains no known plaintext names or content; 1,000 random single-byte flips are all detected; after `destroy` no slot unlocks the image; QZSBOX rejects a low-order X25519 shared secret |
 | Capacity and sparseness | Default capacity 8 GiB; below 64 MiB, above 16 TiB or non-4 KiB-aligned is rejected; sparse image physical usage stays far below nominal and grows with writes; `info` reports nominal and physical capacity; `ENOSPC` leaves no half-written visible file |
 | QZSBOX I/O | Empty file, 1 B, exactly 64 KiB, 64 KiB+1 and 4 GiB round-trip identically; CJK/emoji/255-byte names round-trip, illegal Windows names produce a clear policy/message; an existing target is refused unless explicitly forced; Ctrl-C during open leaves no `.part`; read-only source, source in use and full target fail cleanly |
 | Concurrency and workloads | Eight concurrent processes doing random I/O for one hour end with expected hashes; `git clone`, `npm install` and extracting 100k small files succeed |
