@@ -34,7 +34,7 @@ pub enum BoxError {
     Usage(String),
     /// 源文件比声明的长度更长（边读边写时发现源被改过）。
     SourceChanged,
-    /// 元数据不是 SPEC §13.4 规定的规范形式。
+    /// 元数据不是 SPEC §5 规定的规范形式。
     BadMeta,
     /// 私钥文件结构不对（magic / 版本 / 套件 / 长度）。
     BadKeyFile,

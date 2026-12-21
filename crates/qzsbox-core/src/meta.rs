@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! Meta 段：固定五个键、固定键序、无空格的 JSON（docs/QZSBOX-SPEC.md §5 / §13.4）。
+//! Meta 段：固定五个键、固定键序、无空格的 JSON（docs/QZSBOX-SPEC.md §5）。
 //!
 //! 为什么自己写这 80 行而不引 serde：
 //!
@@ -78,7 +78,7 @@ impl Meta {
     }
 }
 
-/// 规范键序（SPEC §13.4）。
+/// 规范键序（SPEC §5）。
 pub const KEYS: [&str; 5] = ["name", "mtime", "mode", "note", "sender_hint"];
 
 fn quote(s: &str) -> String {

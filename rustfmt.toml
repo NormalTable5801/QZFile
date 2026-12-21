@@ -1,6 +1,6 @@
 # 格式基线：全仓库一份，两个平台必须产出相同结果。
 # newline_style 显式写 Unix —— .gitattributes 已禁止换行转换，
-# 若 rustfmt 自己写 CRLF，跨平台 golden 向量会在第一步就比对失败（QZSFS §12）。
+# 若 rustfmt 自己写 CRLF，跨平台 golden 向量会在第一步就比对失败（TEST-PLAN §4）。
 
 edition = "2024"
 newline_style = "Unix"

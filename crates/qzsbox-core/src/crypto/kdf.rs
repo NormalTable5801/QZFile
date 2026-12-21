@@ -12,7 +12,7 @@
 //! k_meta   = HKDF-SHA256(file_key, salt = 0^32, info = "qzsbox:v1:meta")
 //! ```
 //!
-//! 后两条的 salt/info 是 SPEC §13 B1 的补齐项：三个密钥必须来自不同的 info 串，
+//! 三个密钥必须来自不同的 info 串（见 SPEC §8），
 //! 否则 `k_chunk` 就等于 `k_meta`，正文与元数据之间就没有域隔离了。
 
 use hkdf::Hkdf;
@@ -29,7 +29,7 @@ use crate::BoxError;
 pub const INFO_WRAP: &[u8] = b"qzsbox:v1:wrap";
 /// 正文分块加密用的 info（SPEC §8）。
 pub const INFO_CHUNK: &[u8] = b"qzsbox:v1:chunk";
-/// 元数据加密用的 info（SPEC §8，B1 补齐）。
+/// 元数据加密用的 info（SPEC §8）。
 pub const INFO_META: &[u8] = b"qzsbox:v1:meta";
 
 const _: () = assert!(KEY_LEN <= 255 * 32);

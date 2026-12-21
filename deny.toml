@@ -1,4 +1,4 @@
-# cargo-deny 策略：供应链纪律（QZSFS §5.5 / QZSBOX §13「锁 Cargo.lock、固定版本、校验来源与许可证」）
+# cargo-deny 策略：供应链纪律（QZSFS §5.5 / QZSBOX §11「锁 Cargo.lock、固定版本、校验来源与许可证」）
 # 需要 cargo-deny >= 0.16（version = 2 的配置格式）。
 
 [graph]
