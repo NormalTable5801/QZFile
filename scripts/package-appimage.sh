@@ -27,7 +27,7 @@ arch=$(uname -m)
 
 echo "== 编译（release）"
 cargo build --release --locked --manifest-path "$root/Cargo.toml" \
-    -p qzsfs-cli -p qzsbox-cli -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
+    -p qzsfs-cli -p qzsbox-cli -p qzsfs-agent -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
 cargo build --release --locked --manifest-path "$root/Cargo.toml" -p qzsfs-gui --features gui
 bindir="$root/target/release"
 
@@ -42,7 +42,7 @@ rm -rf "$appdir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
          "$appdir/usr/share/icons/hicolor/scalable/apps"
 
-for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-unlock:qzsfs-unlock \
+for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-agent:qzsfs-agent qzsfs-unlock:qzsfs-unlock \
             qzsfs-fuse:qzsfs-fuse qzsfs-gui:qzsfs-gui qzsfs-mkfs:mini-mkfs; do
     src=${pair%%:*}; bin=${pair##*:}
     install -m 0755 "$bindir/$bin" "$appdir/usr/bin/$bin"

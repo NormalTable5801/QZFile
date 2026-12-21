@@ -44,9 +44,9 @@ $stage = Join-Path $Out $name
 $zip = Join-Path $Out "$name.zip"
 
 if (-not $SkipBuild) {
-    Write-Host "== cargo build --release（五个二进制 + GUI）"
+    Write-Host "== cargo build --release（六个二进制 + GUI）"
     # GUI 必须带 feature；顺序上先测试后编 GUI（README"开始"那节），这里直接编。
-    & cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-winfsp -p qzsfs-unlock
+    & cargo build --release -p qzsfs-cli -p qzsbox-cli -p qzsfs-agent -p qzsfs-winfsp -p qzsfs-unlock
     if ($LASTEXITCODE -ne 0) { exit 1 }
     & cargo build --release -p qzsfs-gui --features gui
     if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -55,7 +55,7 @@ if (-not $SkipBuild) {
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-$bins = @('qzsfs.exe', 'qzsbox.exe', 'qzsfs-winfsp.exe', 'qzsfs-unlock.exe', 'qzsfs-gui.exe')
+$bins = @('qzsfs.exe', 'qzsbox.exe', 'qzsfs-agent.exe', 'qzsfs-winfsp.exe', 'qzsfs-unlock.exe', 'qzsfs-gui.exe')
 foreach ($b in $bins) {
     $src = Join-Path $root "target\release\$b"
     if (-not (Test-Path -LiteralPath $src)) { Write-Host "缺产物：$src" -ForegroundColor Red; exit 1 }

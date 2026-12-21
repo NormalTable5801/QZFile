@@ -35,7 +35,7 @@ prepare() {
 build() {
     cd "$startdir/.."
     export RUSTFLAGS="${RUSTFLAGS:-}"
-    cargo build --release --locked -p qzsfs-cli -p qzsbox-cli -p qzsfs-unlock \
+    cargo build --release --locked -p qzsfs-cli -p qzsbox-cli -p qzsfs-agent -p qzsfs-unlock \
         -p qzsfs-fuse -p qzsfs-mkfs
     cargo build --release --locked -p qzsfs-gui --features gui
 }
@@ -46,6 +46,7 @@ package() {
     # crate 名 ≠ bin 名
     install -m 0755 target/release/qzsfs          "$pkgdir/usr/bin/qzsfs"
     install -m 0755 target/release/qzsbox         "$pkgdir/usr/bin/qzsbox"
+    install -m 0755 target/release/qzsfs-agent    "$pkgdir/usr/bin/qzsfs-agent"
     install -m 0755 target/release/qzsfs-unlock   "$pkgdir/usr/bin/qzsfs-unlock"
     install -m 0755 target/release/qzsfs-fuse     "$pkgdir/usr/bin/qzsfs-fuse"
     install -m 0755 target/release/qzsfs-gui      "$pkgdir/usr/bin/qzsfs-gui"

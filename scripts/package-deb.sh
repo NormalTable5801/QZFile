@@ -5,7 +5,7 @@
 #   scripts/package-deb.sh [--release] [--out 目录]
 #
 # 产物：<out>/qzfile_<版本>_<架构>.deb，内含
-#   /usr/bin/{qzsfs,qzsbox,qzsfs-unlock,qzsfs-fuse,qzsfs-gui,mini-mkfs}
+#   /usr/bin/{qzsfs,qzsbox,qzsfs-agent,qzsfs-unlock,qzsfs-fuse,qzsfs-gui,mini-mkfs}
 #   /usr/share/applications/qzfile.desktop + hicolor 图标
 #   /usr/share/doc/qzfile/{README.md,LICENSE,THIRD-PARTY-NOTICES.md,LICENSES/,changelog.gz,copyright}
 #
@@ -53,18 +53,18 @@ mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/doc/qzfile"
 echo "== 编译（profile=$profile）"
 if [ "$profile" = release ]; then
     cargo build --release --locked --manifest-path "$root/Cargo.toml" \
-        -p qzsfs-cli -p qzsbox-cli -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
+        -p qzsfs-cli -p qzsbox-cli -p qzsfs-agent -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
     cargo build --release --locked --manifest-path "$root/Cargo.toml" -p qzsfs-gui --features gui
     bindir="$root/target/release"
 else
     cargo build --locked --manifest-path "$root/Cargo.toml" \
-        -p qzsfs-cli -p qzsbox-cli -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
+        -p qzsfs-cli -p qzsbox-cli -p qzsfs-agent -p qzsfs-unlock -p qzsfs-fuse -p qzsfs-mkfs
     cargo build --locked --manifest-path "$root/Cargo.toml" -p qzsfs-gui --features gui
     bindir="$root/target/debug"
 fi
 
 # crate 名 ≠ bin 名：这几个必须一一对上
-for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-unlock:qzsfs-unlock \
+for pair in qzsfs-cli:qzsfs qzsbox-cli:qzsbox qzsfs-agent:qzsfs-agent qzsfs-unlock:qzsfs-unlock \
             qzsfs-fuse:qzsfs-fuse qzsfs-gui:qzsfs-gui qzsfs-mkfs:mini-mkfs; do
     src=${pair%%:*}; bin=${pair##*:}
     [ -x "$bindir/$bin" ] || { echo "缺二进制 $bindir/$bin" >&2; exit 1; }
@@ -141,7 +141,8 @@ Priority: optional
 Homepage: https://github.com/NormalTable5801/QZFile
 Description: encrypted single-file volumes (QZSFS) and public-key envelopes (QZSBOX)
  QZSFS: a single-file encrypted volume mounted through FUSE3 (qzsfs,
- qzsfs-fuse, mini-mkfs).
+ qzsfs-fuse, mini-mkfs), or served to MCP clients under a path policy by
+ qzsfs-agent.
  QZSBOX: public-key envelopes (qzsbox). The GUI (qzsfs-gui) and the
  passphrase window (qzsfs-unlock) are installed together; the GUI never
  touches the passphrase, which travels over a socketpair from qzsfs-unlock
