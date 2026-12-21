@@ -1,8 +1,7 @@
 # Security policy
 
 QZFile stores data in a single encrypted volume (QZSFS) or a public-key envelope (QZSBOX). Bugs here mean lost
-confidentiality or lost data. Read the scope first: much of what a storage tool is expected to defend against is
-**out of scope by design**.
+confidentiality or lost data. The supported security scope is defined below.
 
 ## Not audited
 

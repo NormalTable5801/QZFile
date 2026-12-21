@@ -17,7 +17,7 @@ AI agents now hold real access to files and systems. Humans and agents stand on 
 
 Put your files into a single `.bin` vault, then choose how it is used: keep it locked with only ciphertext on disk; unlock it with a passphrase and mount it like a USB drive; or, when you need to use an agent, open only the paths and read/write permissions you specify, letting an MCP client access them under policy with an access log. Human mode and agent mode cannot run at the same time, and you decide when to switch. The project's own code does not touch the network, run a daemon, or rely on a cloud (third-party components it loads are outside that promise).
 
-> QZFile is developed by a group of people with a deep interest in computers, and contributions are welcome. The computing world cannot be made absolutely safe, but being on the road toward safety is enough.
+> QZFile is developed by a group of people with a deep interest in computers, and contributions are welcome.
 
 ## Contents
 

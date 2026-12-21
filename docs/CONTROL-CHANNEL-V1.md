@@ -10,9 +10,9 @@
 ## 0. Boundary
 
 The control channel **carries status and commands only, never keys**. It is a local AF_UNIX
-byte stream that any process of the same user can connect to — so the protocol deliberately
-has no fields like "passphrase", "key", or "handle", and `--control` is mutually exclusive
-with `--passphrase-stdin` to the point of "giving both exits 1".
+byte stream that any process of the same user can connect to, so the protocol has no fields
+such as "passphrase", "key", or "handle". `--control` is mutually exclusive with
+`--passphrase-stdin`; supplying both exits 1.
 
 ## 1. Transport and session directory
 
@@ -88,9 +88,8 @@ Field table (`Stat`):
 | `cancel_requested` | Cancellation accepted, exit not finished | Gives the user "clicked, waiting for it to stop" feedback |
 
 `progress` is **reserved for percentage progress**: v1 emits it only for the `open` phase
-(KDF → verify → mount), and `done/total` counts steps, not bytes. No pretending to have
-fine-grained progress — the `Argon2id` block measured in the sandbox is an indivisible
-40–60 s black box, and a fake progress bar would only deceive.
+(KDF → verify → mount), and `done/total` counts steps, not bytes. v1 does not emit
+byte-level progress because the Argon2id phase is a single opaque step.
 
 ## 3. State machine
 

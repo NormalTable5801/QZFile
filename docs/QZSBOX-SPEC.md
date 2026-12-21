@@ -64,7 +64,7 @@ offset          region    length
 | 26 | 2 | `meta_len` | 0–1024; >1024 → code 6 |
 | 28 | 36 | `reserved` | All zero; non-zero → code 6 |
 
-**The plaintext header carries no creation time, no file name, no sender.** Without a passphrase, `inspect` can report only: type, fingerprint, `plaintext_len`, `meta_len`. This is the structural guarantee behind §12 "a keyless inspect cannot infer content", not mere restraint in wording.
+**The plaintext header carries no creation time, no file name, no sender.** Without a passphrase, `inspect` can report only: type, fingerprint, `plaintext_len`, `meta_len`. This is the structural basis for §12: a keyless `inspect` cannot infer content.
 
 ---
 
@@ -77,7 +77,7 @@ offset          region    length
 | 40 | 24 | `wrap_nonce` |
 | 64 | 48 | `wrapped_file_key` = 32 B ciphertext + 16 B tag |
 
-`recipient_tag` exposes in plaintext "who this is for" (QZSBOX-DESIGN.md §2.3, unprotected item 4), in exchange for letting `inspect` decide "is this for me" without touching the private key (the 4-versus-3 split depends on it).
+`recipient_tag` exposes in plaintext "who this is for" (QZSBOX-DESIGN.md §2.2, unprotected item 4), in exchange for letting `inspect` decide "is this for me" without touching the private key (the 4-versus-3 split depends on it).
 
 ---
 
@@ -104,10 +104,10 @@ is **self-declared** and the UI must mark it untrusted.
 | Unix | `set_permissions(mode & 0o777)`, restored verbatim | `stat -c %a out` matches the value in the capsule |
 | Windows | Read-only attribute only: `mode & 0o444 == 0` (all three read bits clear) → set read-only; everything else **explicitly ignored** | `(Get-Item out).IsReadOnly` |
 
-This is a **deliberate trade-off**, not "not done yet": Windows has no POSIX permission bits, and inventing a
-mapping (say, turning `0o755` into "executable") would make the same capsule yield different visible attributes
-on the two systems. Restoration happens **before the rename** (set on the temporary file, then `rename`), so there
-is no window where "the file appears first and permissions follow".
+Windows has no POSIX permission bits; mapping them to another attribute would make the same capsule produce
+different visible attributes on the two systems. On Windows, `open` restores only the read-only attribute and
+ignores all other mode bits. Restoration happens **before the rename** (set on the temporary file, then `rename`),
+so the file never appears with unfinalized permissions.
 
 ---
 
@@ -136,7 +136,7 @@ final     = 1 (this is the last chunk) / 0 (otherwise)   // 1 B
 | 1 | 3 | `reserved` all zero; non-zero → code 6 |
 | 4 | 72n | n × { `signer_tag`(8) ‖ `sig`(64) } |
 
-**v1 has exactly one behavior**: on reading `capsule_type = 2` it returns code 6 at step 3 of §9 and **parses no trailer and decrypts nothing**. The reason is not "not implemented yet" but "decrypting while ignoring a signature is more dangerous than not supporting signatures" (design §7.3 item 1).
+**v1 rejects `capsule_type = 2`** at step 3 of §9 with code 6: it does not parse the trailer and does not decrypt the body. This prevents accepting a signed envelope without verifying its signature (design §7.3 item 1).
 
 ---
 

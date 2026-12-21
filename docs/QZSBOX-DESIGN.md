@@ -1,20 +1,20 @@
 # QZSBOX Design
 
 > Positioning: the sibling project of QZSFS — a **public-key envelope**. Generate a key pair locally and hand out the public key; the other side uses a small tool to seal any file into a single `.bin` that **only your local private key can open**. The sender needs no keys, no network, and no prior negotiation.
-> **v1's positioning must be nailed down: this is "a confidentiality tool between acquaintances on a trusted channel", not "a trusted-delivery tool".** It guarantees content is not seen by bystanders; it **does not guarantee who sent the file**. Capability boundaries are in §7.
-> It shares QZSFS's cryptographic choices, its "single profile, zero degradation" rules, and its CLI taste; it **does not share the on-disk format** (QZSFS is "a mountable encrypted volume", QZSBOX is "an envelope torn open once" — two different things).
+> v1 provides confidentiality between acquaintances on a trusted channel. It does not authenticate the sender; §7 describes the consequences and mitigations.
+> It shares QZSFS's cryptographic choices, single-profile rules, and CLI conventions; it has a separate on-disk format (QZSFS is a mountable encrypted volume; QZSBOX is a single-file envelope).
 
 ---
 
-## 0. Four things to state up front
+## 0. Four core points
 
 1. **A public key cannot encrypt a file directly.** RSA-4096 encrypts only about 190 bytes at a time; X25519 is key agreement, not an encryption function at all. So **hybrid encryption** is inevitable: the public key protects only a random 32 B file key, and the file itself is streamed through a symmetric AEAD in chunks. age, GPG, and libsodium's sealed box are all this structure. If you expect "feed the public key straight into the `.bin`", you will find it mathematically impossible.
 
-2. Handing out a public key ≠ being able to verify the other side's identity. Anyone holding your public key can send you a `.bin`, including an impersonator. You can open it but do not know who sent it. v1 has no solution for this (signing is scheduled for v2); §7 lists the consequences one by one, and all v1 can do is two manual actions: "verify out of band" and "use only trusted channels".
+2. A public key does not establish the sender's identity. Anyone holding your public key can send you a `.bin`. Opening a type=1 capsule verifies integrity, not origin; §7 lists the consequences and the two manual mitigations: verify out of band and use trusted channels.
 
 3. **After sending, the sender cannot open it either.** The file key exists only inside the capsule and is unwrapped by the recipient's private key; the sender keeps no copy and derives none. That is the correct envelope semantics, but it surprises first-time users ("I can't even open the file I sent myself?"). If you truly need a copy, keep the original; v1 is fixed to a single recipient and has no "also seal to myself" slot.
 
-4. **"Acquaintances sharing files" has preconditions; it is not a feeling.** Three must hold at once: ① the other side's fingerprint has been verified in person or by phone (a WeChat contact ≠ an acquaintance; accounts get stolen); ② the channel is one you control (not a public group, not a forwarding chain); ③ if the content is lost, resending once is acceptable, with no money or legal effect involved. If any one fails, escalate per §7.5's hard limits to v2 signing rather than "just send it and hope".
+4. **"Acquaintances sharing files" has three preconditions:** ① the other side's fingerprint has been verified in person or by phone (a chat contact is not an acquaintance; accounts can be stolen); ② the channel is controlled (not a public group or forwarding chain); ③ the content can be resent if lost and has no monetary or legal effect. If any condition does not hold, use hand delivery or wait for v2 signing (see §7.5).
 
 ---
 
@@ -68,14 +68,14 @@
 4. A truncated, spliced, header-swapped, or cross-capsule-harvested capsule → fails.
 5. The sender needs no long-term key and no shared secret with you (no N² key-management problem).
 
-**Not protected** (stated plainly, to avoid "so much for security"):
+**Not protected:**
 
 1. The recipient's private key stolen, coerced, or copied → everything is lost. **There is no second path.**
 2. The recipient's machine already compromised (keylogging, memory scraping, reading the output file after opening).
-3. **Who sent it, whether it was really them, whether it is the latest version** — v1 ignores this entirely, and v2 can only get as far as "signed by this key" (§7).
+3. **Who sent it, whether it was really them, whether it is the latest version** — v1 does not provide origin authentication; see §7.
 4. Metadata: capsule size, chunk count, file system mtime, delivery time, channel traces; the plaintext recipient fingerprint reveals "who it is for".
 5. Traffic analysis, side channels (power, cache timing), implementation-level vulnerabilities.
-6. Rollback/replacement: an attacker cannot read plaintext but can seal a fake with your public key — **v1 cannot tell, and this is §7.3's headline scenario.**
+6. Rollback/replacement: an attacker cannot read plaintext but can seal a fake with your public key; v1 cannot detect this (see §7.3).
 7. Everything temporal: when it was signed, when it was delivered, whether a key leak can be retroactively revoked.
 
 **Key constraints**: after decryption, the private key exists only in memory until opening finishes, then `zeroize`; core dumps are prohibited; the source file is never modified; output goes through a temporary file + atomic rename, deleted on failure.
@@ -131,13 +131,13 @@ The public-key encodings, `identity_tag` derivation and fingerprint display are 
 
 ## 7. Origin authentication: no signing in v1, and what that means
 
-> This is the most important section of this version. §0 and the threat model say "v1 does not guarantee who sent it"; here it is broken into concrete scenarios, concrete consequences, concrete countermeasures, and concrete hard limits. **Read it once before first use.**
+> v1 does not authenticate origin. This section lists concrete scenarios, consequences, countermeasures, and hard limits.
 >
-> **v1 protects "others cannot see it", not "he is the one speaking".**
+> **v1 protects content confidentiality and integrity, not sender identity.**
 
-### 7.1 v1's real security boundary
+### 7.1 v1 security boundary
 
-| v1 guarantees | v1 absolutely does not guarantee |
+| v1 guarantees | v1 does not guarantee |
 |---|---|
 | Bystanders in transit/storage, cloud drives, USB sticks, and stolen laptops get no plaintext | Who sent this file |
 | If one bit is changed, or it is truncated or spliced, opening fails | That what you received is the same file the other side sent |
@@ -145,7 +145,7 @@ The public-key encodings, `identity_tag` derivation and fingerprint display are 
 | The sender needs no key, account, or install (beyond the tool itself) | That you can prove afterwards "he really did send it" |
 | The public key being public is not a risk by itself | That the public key you hold was not swapped by a man in the middle (unless the fingerprint was verified) |
 
-Readers familiar with QZSFS will notice: the capability boundary is almost the same as "password-protect a zip", with the one addition that **you do not have to transmit the password** — and that is this project's entire value and exactly its entire limitation: **the eliminated "send the password" step is traded for "no shared secret to align on".**
+For QZSFS users: the confidentiality model is similar to a password-protected archive, except the password does not need to be transmitted. The public key is used for encryption; no shared secret is available for sender authentication.
 
 ### 7.2 Six concrete attack scenarios
 
@@ -158,18 +158,18 @@ Readers familiar with QZSFS will notice: the capability boundary is almost the s
 | 5 | **Recipient correlation** | The plaintext `recipient_tag` reveals "this one is for whom" | The social graph leaks: who is sending what to whom | **No (design trade-off)** | Use a separate identity for highly sensitive cases; do not receive sensitive items under the same tag long-term |
 | 6 | **Retroactive denial** | The other side says "I never sent this" | Cannot be proven | **No** | Unsolvable. Only process evidence (mail body, chat logs, out-of-band confirmation) |
 
-The difference between scenarios 1 and 2 is worth remembering: **1 is "anyone can impersonate him and send to you"; 2 is "you really did receive his file, but it was swapped."** The former is mitigated by "channel + ask out of band"; the latter by "verify the hash out of band". Neither needs a signature, but both need you to **do one extra thing** — v1's entire security cost rests on that one thing.
+Scenario 1 is mitigated by channel checks and out-of-band confirmation; scenario 2 by out-of-band hash verification. Both mitigations require an out-of-band step.
 
-### 7.3 Three lines that must not be crossed
+### 7.3 v1 implementation rules
 
-1. **Never "ignore the signature and decrypt anyway".** v1 seeing `capsule_type=2` must hard-reject (code 6). Once implemented as "the signature does not matter, skip it and decrypt", every forgery before v2 ships passes silently — far more dangerous than not supporting signatures at all.
-2. **Never describe a successful `open` as "origin trusted".** The CLI outputs only "authentication passed: content complete, not tampered with". The moment the wording slips, users treat "can open" as "he really sent it".
-3. **Never skip fingerprint verification because "he is an acquaintance".** A WeChat contact is not an acquaintance; accounts get stolen and phones get lost. **Acquaintance = fingerprint verified + channel controlled + resendable**; missing any one means it is not an acquaintance.
+1. **v1 rejects `capsule_type=2` with code 6.** It does not parse the trailer or decrypt the body; decrypting without verifying the signature would accept forged type=2 capsules before v2 support exists.
+2. **`open` reports integrity, not origin.** The CLI outputs only "authentication passed: content complete, not tampered with".
+3. **Fingerprint verification is required for identity.** A chat contact does not establish identity; accounts can be stolen and devices lost. Treat an acquaintance as fingerprint verified + channel controlled + resendable; missing any one fails the condition.
 
 ### 7.4 Fingerprint verification (v1's only security action)
 
 - **Signing governs the sending direction** (did he sign this?); **the fingerprint governs the receiving direction** (is this string really his public key?). v1 has only the latter.
-- If the public key is swapped during distribution (scenario 4), the other side encrypts to the attacker's key and the attacker can read it — "only I can open it" never held at all. So `pub inspect` + reading the 16 digits over the phone **must be done**; it is the only operation in v1 that materially improves security.
+- If the public key is swapped during distribution (scenario 4), the sender encrypts to the attacker's key and the attacker can read the file. `pub inspect` plus comparing the 16 digits by phone is v1's only defense against this substitution.
 
 The concrete procedure (30 seconds):
 
@@ -179,22 +179,22 @@ sender:   qzsbox export-pub alice > alice.pub
 recipient:(phone) read the fingerprint aloud → compare; use this .pub only if all digits match
 ```
 
-### 7.5 Hard limits: any one of these means stop using v1 and wait for signing (or hand-deliver)
+### 7.5 When not to use v1
 
-| hard limit | Why |
+| Case | Reason |
 |---|---|
-| Involves money, contracts, quotes, or legal effect | The consequences of scenarios 1/2/3 are unbearable, and nothing can be proven |
-| The other side's identity was never verified in person or by phone (including "a friend I have chatted with on WeChat for ages") | Accounts get stolen; with unverified identity, "acquaintance" does not hold |
+| Involves money, contracts, quotes, or legal effect | Scenarios 1/2/3 cannot be detected or proven |
+| The other side's identity was never verified in person or by phone | Accounts can be stolen; an unverified contact does not establish identity |
 | The channel is not fully controlled (public groups, mail forwarding chains, third-party cloud share links, relayed delivery) | Scenario 2's probability rises sharply |
-| You need to prove afterwards "who gave me this and when" | v1 has zero evidential capability |
-| Files that will be executed after receipt (.exe/.msi/.bat) or macro documents | Scenario 1's payload; opening it is the compromise |
+| You need to prove afterwards "who gave me this and when" | v1 does not create evidence |
+| Files that will be executed after receipt (.exe/.msi/.bat) or macro documents | Scenario 1's payload; opening it compromises the machine |
 | One-shot delivery with no second chance (tenders, notarization, key handover) | An error cannot be rolled back |
 
-Conversely, **v1 suits**: transferring files between your own two machines; non-sensitive material between acquaintances whose fingerprints were verified (photos, assets, drafts, logs); anything that can simply be resent if lost; or — sealing a QZSFS image and sending it to someone (the image has its own passphrase layer, double protection).
+v1 is intended for: transferring files between your own machines; non-sensitive material between acquaintances whose fingerprints were verified (photos, assets, drafts, logs); files that can simply be resent if lost; or sealing a QZSFS image for delivery (the image has its own passphrase layer).
 
-### 7.6 The v2 signing system (design frozen, not implemented in v1)
+### 7.6 The v2 signing system
 
-It lives here so that "the format is reserved correctly now" and reviewers can judge whether v1's gap can be closed later.
+The layout is specified here so v2 can use the reserved fields and reviewers can assess the extension path. v1 rejects `type=2` capsules.
 
 **Summary**: one identity, two keys; sign outside the ciphertext, carrying only an 8 B `signer_tag`; pure Ed25519 over a BLAKE3 digest; all n signatures must be valid.
 
@@ -219,7 +219,7 @@ It lives here so that "the format is reserved correctly now" and reviewers can j
 `identity_tag`'s definition binds both `enc_pub` **and** `sign_pub`. If v1 generated only `enc`, adding signing in v2 would change the tag definition — every verified fingerprint would be void and every acquaintance would have to re-verify, and fingerprint verification depends most on "that one human conversation".
 
 - Cost: one extra 69-character line of text, 64 extra bytes in the private key file.
-- The second line is "generated, not enabled" in v1, and `key list` labels it truthfully as `sign: unused (v1)`.
+- The second line is "generated, not enabled" in v1, and `key list` labels it as `sign: unused (v1)`.
 
 ### 7.8 A paragraph for acquaintances (copy-paste ready)
 
@@ -268,7 +268,7 @@ qzsbox inspect --json x.bin              # machine-readable, for scripts
 | 9 | Machine A | Manually change header byte 9 from 1 to 2, then `open` | **Exit code 6, "this version does not support signed envelopes", never decrypts** |
 | 10 | Any | `qzsbox seal --help` | **No `--sign` parameter exists** |
 
-Steps 9 and 10 are v1's "negative acceptance": **proving it really does not secretly pretend to support signing**.
+Steps 9 and 10 verify that v1 rejects signed capsules without decrypting them and exposes no signing flag.
 
 ---
 
@@ -329,7 +329,7 @@ Acceptance criteria and test status are owned by [TEST-PLAN.md](TEST-PLAN.md).
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **v1 has no origin authentication → impersonated delivery / man-in-the-middle substitution / old-file replay are all unsolvable** | **Extremely high** | The version's biggest known gap, not papered over with engineering: §7.2/7.3/7.5 make it a usage precondition and hard limits; `keygen` prints the §7.8 paragraph directly; `open` messages must not imply origin |
+| **No origin authentication in v1; impersonated delivery, man-in-the-middle substitution, and old-file replay are not detectable** | **Extremely high** | §7.2/7.3/7.5 list the scenarios and usage limits; `keygen` prints the §7.8 notice; `open` reports integrity only |
 | Users treat "it opens" as "he really sent it" | **Extremely high** | CLI message snapshot tests (§12); `inspect` always prints "anonymous delivery: origin unverifiable" for type=1; §0 item 2 up front |
 | The public key is swapped during distribution → "only I can open it" fails | **Extremely high** | `pub inspect` + phone fingerprint check is v1's only solution; `keygen`/`export-pub` output both carry fingerprint guidance; §7.4 stands alone |
 | "Acquaintance" gets relaxed to "WeChat contact" | High | §0 item 4 and 7.3 item 3 state the three preconditions; no "skip verification" convenience switch is provided |

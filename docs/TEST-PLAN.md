@@ -149,7 +149,7 @@ anyone using this volume for backup/sync must rely on a successful `fsync` recei
 **What this tier proves and does not**: `cache=none` makes QEMU bypass the host page cache straight to the block device,
 so what `kill -9` takes away is "writes not yet handed to the device"; but the host storage's own cache is out of control —
 whether the device truly persisted after `fsync` returned cannot be measured here. To create a "half-written sector" one would need
-a device-side tear (§8.1) or `dm-flakey` failing one write; neither is wired into §5.1 yet and both are . So this tier's conclusion boundary is "the guest + block-device stack is not corrupted when interrupted at any moment",
+a device-side tear (§8.1) or `dm-flakey` failing one write; neither is covered by §5.1. This tier's conclusion boundary is "the guest + block-device stack is not corrupted when interrupted at any moment",
 not "`fsync` semantics still hold when hardware lies".
 
 **`scripts/crash-200.sh`** (process `kill -9`) takes the transaction size from `journal_frames − 16` at runtime (240 blocks = 960 KiB on a 64 MiB volume).
@@ -182,7 +182,7 @@ not "`fsync` semantics still hold when hardware lies".
 | Slot swap (someone else's slot) | Rejected (AAD covers `recipient_tag ‖ eph_pub`) |
 | Unknown `aead_id` / `kdf_id` / non-zero `reserved` | Code 6, uniform message |
 
-All length checks live in one place, `CapsuleLayout::check_actual_len`, deliberately: **one criterion means there can never be two stories**.
+All length checks live in one place, `CapsuleLayout::check_actual_len`.
 
 ---
 

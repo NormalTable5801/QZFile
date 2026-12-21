@@ -115,7 +115,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 **The GUI dependency footprint**: `eframe 0.38` (`default-features = false` plus `glow`/`default_fonts`/`x11`/`wayland`), together with `egui`, `winit`, `glow`, `ahash` and other transitive dependencies, stays within the existing license allowlist (`cargo deny check licenses` reports `licenses ok`). Without the `gui` feature the dependency tree contains no eframe/egui (a parity requirement), and no `image`/`webbrowser`/HTTP client is pulled in (`eframe`'s `links` and `image` features are off). Two warnings unrelated to the GUI remain: `winfsp`/`winfsp-sys` use the deprecated `GPL-3.0` identifier (already allowed via `licenses.exceptions`), and the allowlisted `MPL-2.0` has no matching crate yet.
 
 **Dependencies of the passphrase helper**:
-- **`qzsfs-unlock`** is a workspace-internal crate (`publish = false`), not a new external dependency. It depends only on `eframe` (same trimmed configuration as `qzsfs-gui`), `qzsfs-format`, and `zeroize` — **deliberately not linking** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`, so that the small passphrase window contains no line of code that can touch the volume format.
+- **`qzsfs-unlock`** is a workspace-internal crate (`publish = false`), not a new external dependency. It depends only on `eframe` (same trimmed configuration as `qzsfs-gui`), `qzsfs-format`, and `zeroize` — **does not link** `qzsfs-core` / `qzsfs-crypto` / `egui_extras` / `egui_plot` / `rfd`, so that the small passphrase window contains no line of code that can touch the volume format.
 - **`zeroize` is a direct dependency of `qzsfs-cli` and `qzsfs-fuse`**: a passphrase read from an fd is wrapped in `Zeroizing`, and the three sources on the fuse side (environment variable / file / fd) are unified as `Option<Zeroizing<Vec<u8>>>`. Already allowlisted; no new license.
 - **Font licenses: `OFL-1.1`, `Ubuntu-font-1.0`**. They come from fonts, not code: `eframe`/`egui`'s `default_fonts` feature compiles `epaint_default_fonts` into the binary, whose SPDX is `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0`. Fonts are "data carried along with the artifact", create no source-code infection, and do not affect a GPL-3.0 open-source path; `deny.toml` has a comment saying so.
 - `cargo deny check licenses` reports only two warnings: `winfsp`/`winfsp-sys` using the deprecated `GPL-3.0` identifier (allowed via exceptions), and no crate hitting `MPL-2.0`.
@@ -191,7 +191,7 @@ Per QZSFS §5.5 and QZSBOX §9: **only audited crates, no self-implemented crypt
 - [ ] A cheaper smoke level: `qemu-system-x86 busybox-static cpio` is enough to run `scripts/qemu-smoke.sh`
       (host `vmlinuz` + a homemade initramfs, TCG without KVM, about 100 s for 8 stages; this is the path actually used in the sandbox)
 - [ ] `fio`, `pjdfstest`
-- [ ] `user_allow_other`, the `memlock` limits, `set-local-rtc 0`
+- [ ] `user_allow_other`, `set-local-rtc 0`
 - [ ] Bring up an `ubuntu:22.04` container and build the deb with it
 
 **Repository**
