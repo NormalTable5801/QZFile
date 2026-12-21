@@ -2551,11 +2551,11 @@ dependencies = [
 
 [[package]]
 name = "qz-cli-support"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "qzsbox-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "qz-cli-support",
@@ -2570,7 +2570,7 @@ dependencies = [
 
 [[package]]
 name = "qzsbox-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "bech32",
@@ -2588,11 +2588,11 @@ dependencies = [
 
 [[package]]
 name = "qzsbox-format"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "qzsfs-agent"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "clap",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "clap",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-control"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "interprocess",
  "qzsfs-testkit",
@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.2.17",
  "hex",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-crypto"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "aes-siv",
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-device"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "qzsfs-testkit",
@@ -2683,14 +2683,14 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-format"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "qz-cli-support",
 ]
 
 [[package]]
 name = "qzsfs-fuse"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "fuser",
  "libc",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-gui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-journal"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hex",
  "hmac",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-mkfs"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "getrandom 0.3.4",
@@ -2756,11 +2756,11 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-testkit"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "qzsfs-unlock"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "qz-cli-support",
@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "qzsfs-winfsp"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "qz-cli-support",
  "qzsfs-control",

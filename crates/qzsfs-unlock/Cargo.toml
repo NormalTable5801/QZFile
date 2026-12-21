@@ -19,10 +19,10 @@ name = "qzsfs-unlock"
 path = "src/main.rs"
 
 [dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }
 # 只为了"写一帧"和"读一帧"的布局：不链 qzsfs-core / qzsfs-crypto，
 # 这个二进制不派生任何密钥。
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
 zeroize.workspace = true
 
 # 最小 egui：只要窗口 + 文字 + 一个自绘输入框。没有 egui_extras / egui_plot / rfd。

@@ -20,4 +20,4 @@ workspace = true
 [dependencies]
 
 [dev-dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }

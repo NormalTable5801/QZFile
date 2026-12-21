@@ -40,4 +40,4 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 # 稀疏探针的落脚点：target/scratch，不进 %TEMP%。
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }

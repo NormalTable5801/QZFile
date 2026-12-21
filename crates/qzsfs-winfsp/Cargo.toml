@@ -19,13 +19,13 @@ path = "src/bin/qzsfs-winfsp.rs"
 workspace = true
 
 [dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
-qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }
+qzsfs-core = { path = "../qzsfs-core", version = "0.2.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
 # G2b：控制通道（会话文件 + 命名管道）。与 qzsfs-fuse 共用同一份 session 实现。
-qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
+qzsfs-control = { path = "../qzsfs-control", version = "0.2.0" }
 # H3：挂载前收紧本进程的 dump 面（Windows 上是进程 DACL 的缓解，见 crate 注释）。
-qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
+qzsfs-device = { path = "../qzsfs-device", version = "0.2.0" }
 
 # WinFsp 的 Rust 绑定只在 Windows 上编；Linux/CI 上这个 crate 只有骨架。
 [target.'cfg(windows)'.dependencies]
@@ -49,5 +49,5 @@ winfsp = "0.13"
 winresource = "0.1"
 
 [dev-dependencies]
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
-qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.2.0" }

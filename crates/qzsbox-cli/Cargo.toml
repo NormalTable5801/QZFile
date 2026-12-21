@@ -19,11 +19,11 @@ name = "qzsbox"
 path = "src/main.rs"
 
 [dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
-qzsbox-core = { path = "../qzsbox-core", version = "0.1.0" }
-qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }
+qzsbox-core = { path = "../qzsbox-core", version = "0.2.0" }
+qzsbox-format = { path = "../qzsbox-format", version = "0.2.0" }
 # 口令帧 `[u32 LE len][bytes]`：与 qzsfs 的 H4 通道**同一份实现**，不另写一套解析。
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
 zeroize.workspace = true
 rand_chacha.workspace = true
 getrandom.workspace = true
@@ -34,4 +34,4 @@ winresource = "0.1"
 
 [dev-dependencies]
 # 夹具落 target/scratch，不进 %TEMP%。
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }

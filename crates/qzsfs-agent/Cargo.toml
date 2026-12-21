@@ -19,10 +19,10 @@ name = "qzsfs-agent"
 path = "src/main.rs"
 
 [dependencies]
-qzsfs-core = { path = "../qzsfs-core", version = "0.1.1" }
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.1" }
-qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.1" }
-qzsfs-control = { path = "../qzsfs-control", version = "0.1.1" }
+qzsfs-core = { path = "../qzsfs-core", version = "0.2.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.2.0" }
+qzsfs-control = { path = "../qzsfs-control", version = "0.2.0" }
 aes-gcm.workspace = true
 hmac.workspace = true
 sha2.workspace = true
@@ -32,5 +32,5 @@ clap.workspace = true
 getrandom.workspace = true
 
 [dev-dependencies]
-qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.1" }
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.1" }
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.2.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }

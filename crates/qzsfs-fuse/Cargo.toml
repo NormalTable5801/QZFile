@@ -15,13 +15,13 @@ categories = ["filesystem"]
 workspace = true
 
 [dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
-qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }
+qzsfs-core = { path = "../qzsfs-core", version = "0.2.0" }
 # H3：关 dumpable（prctl），先于开卷调用。
-qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
+qzsfs-device = { path = "../qzsfs-device", version = "0.2.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
 # G0：控制通道（会话文件 + 本机 socket + JSON 事件）。
-qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
+qzsfs-control = { path = "../qzsfs-control", version = "0.2.0" }
 serde_json.workspace = true
 # H4：口令缓冲区用完即擦（文件 / 环境变量 / fd 帧三条来源统一）。
 zeroize.workspace = true
@@ -33,5 +33,5 @@ fuser = { version = "0.16.0", default-features = false, features = ["abi-7-31"] 
 libc = "0.2"
 
 [dev-dependencies]
-qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.2.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }

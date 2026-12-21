@@ -15,13 +15,13 @@ categories = ["filesystem", "cryptography"]
 workspace = true
 
 [dependencies]
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
-qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
-qzsfs-journal = { path = "../qzsfs-journal", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.2.0" }
+qzsfs-journal = { path = "../qzsfs-journal", version = "0.2.0" }
 zeroize.workspace = true
 getrandom = "0.2"
 
 [dev-dependencies]
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
-qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.2.0" }
 hex.workspace = true

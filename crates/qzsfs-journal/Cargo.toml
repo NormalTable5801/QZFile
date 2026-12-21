@@ -15,7 +15,7 @@ categories = ["filesystem", "cryptography"]
 workspace = true
 
 [dependencies]
-qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.2.0" }
 hmac = "0.12"
 sha2 = "0.10"
 

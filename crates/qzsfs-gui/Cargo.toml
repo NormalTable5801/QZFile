@@ -21,17 +21,17 @@ default = []
 gui = ["dep:eframe"]
 
 [dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }
 # H4 之后 GUI **不链** qzsfs-core / qzsfs-crypto 的开卷路径，也不链 qzsfs-mkfs：
 # 解锁、体检、建卷全部交给 `qzsfs` 子进程，口令由 `qzsfs-unlock` 写进管道。
 # 这里只留"读明文头"要用的格式层 + 槽参数（都是公开信息，与口令无关）。
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
-qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.2.0" }
 # 拖入分流要看文件头 8 字节的 magic：`.bin` 既可能是卷镜像、也可能是胶囊。
 # 这个 crate 零依赖（只解析头），不给产物多加任何东西。
-qzsbox-format = { path = "../qzsbox-format", version = "0.1.0" }
+qzsbox-format = { path = "../qzsbox-format", version = "0.2.0" }
 # G0：会话目录 + 控制通道协议（客户端那边只用到 JSON 与 socket，不链后端）。
-qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
+qzsfs-control = { path = "../qzsfs-control", version = "0.2.0" }
 # QZSBOX 检视：把 `inspect --json` 拆成字段表给用户看（纯展示，不碰密钥）。
 serde_json.workspace = true
 serde.workspace = true
@@ -54,14 +54,14 @@ eframe = { version = "0.38", optional = true, default-features = false, features
 ] }
 
 [dev-dependencies]
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }
 # 报告里的子集断言要读 CLI 的命令表，只读常量，不执行二进制。
-qzsfs-cli = { path = "../qzsfs-cli", version = "0.1.0" }
-qzsbox-cli = { path = "../qzsbox-cli", version = "0.1.0" }
+qzsfs-cli = { path = "../qzsfs-cli", version = "0.2.0" }
+qzsbox-cli = { path = "../qzsbox-cli", version = "0.2.0" }
 # 报告里的子集断言要读 agent 的命令表，只读常量，不执行二进制。
-qzsfs-agent = { path = "../qzsfs-agent", version = "0.1.0" }
+qzsfs-agent = { path = "../qzsfs-agent", version = "0.2.0" }
 # 测试要造一个真卷（TEST 槽参数，秒级）；只在测试里用，不进产物。
-qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.2.0" }
 # 界面回归：无显示器也能把整窗画一帧，再按无障碍树断言文字与控件。
 # 只测结构（谁出现、写了什么），不做像素比对——像素取决于跑测试那台机器的字形栅格化。
 egui_kittest = "0.38"
@@ -78,7 +78,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # 挂载前问一句 WinFsp 装没装（`qzsfs_device::winfsp`）。只读到"文件在不在"，
 # 不把 DLL 载进 GUI 进程；不链 core / crypto / mkfs，与 H4 的隔离口径一致。
-qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
+qzsfs-device = { path = "../qzsfs-device", version = "0.2.0" }
 windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Globalization",

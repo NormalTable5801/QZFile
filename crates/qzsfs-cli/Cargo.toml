@@ -19,23 +19,23 @@ name = "qzsfs"
 path = "src/main.rs"
 
 [dependencies]
-qz-cli-support = { path = "../qz-cli-support", version = "0.1.0" }
+qz-cli-support = { path = "../qz-cli-support", version = "0.2.0" }
 # SIGPIPE 复原（`status | head` 不能 panic）。平台判断在代码里。
 libc = "0.2"
-qzsfs-format = { path = "../qzsfs-format", version = "0.1.0" }
-qzsfs-core = { path = "../qzsfs-core", version = "0.1.0" }
+qzsfs-format = { path = "../qzsfs-format", version = "0.2.0" }
+qzsfs-core = { path = "../qzsfs-core", version = "0.2.0" }
 # `doctor` 要读槽里的 KDF 参数（不解锁），这是唯一用处。
-qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.1.0" }
+qzsfs-crypto = { path = "../qzsfs-crypto", version = "0.2.0" }
 # `create` 直接复用建卷布局（与 golden 同一条代码路径），不是测试依赖。
-qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.1.0" }
+qzsfs-mkfs = { path = "../qzsfs-mkfs", version = "0.2.0" }
 # `bench` 的临时卷要一次性口令；只在临时卷上用，不参与任何长期密钥。
 getrandom.workspace = true
 # H4：`--passphrase-fd` 读完首帧立刻擦；擦除不靠"编译器大概会覆盖"。
 zeroize.workspace = true
 # G0：`status --json` / `cancel` / `unmount` 走控制通道。
-qzsfs-control = { path = "../qzsfs-control", version = "0.1.0" }
+qzsfs-control = { path = "../qzsfs-control", version = "0.2.0" }
 # `doctor` 报 H3 的**平台能力**（applied / mitigated / unsupported），不是猜的。
-qzsfs-device = { path = "../qzsfs-device", version = "0.1.0" }
+qzsfs-device = { path = "../qzsfs-device", version = "0.2.0" }
 serde_json.workspace = true
 # F14：默认挂载点里的 6 位卷指纹（blake3(卷绝对路径) 前 6 位）。
 blake3.workspace = true
@@ -53,4 +53,4 @@ winresource = "0.1"
 [dev-dependencies]
 # 夹具目录走 qzsfs-testkit，落 target/scratch 而不是 %TEMP%。
 # 不引入 tempfile：白名单里没有它，加一条要走 review。
-qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.1.0" }
+qzsfs-testkit = { path = "../qzsfs-testkit", version = "0.2.0" }
