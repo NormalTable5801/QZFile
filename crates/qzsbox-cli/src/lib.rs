@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! `qzsbox` 命令行：无网络、无后台、单文件（QZSBOX §11 M3）。
+//! `qzsbox` 命令行：无网络、无后台、单文件。
 //!
 //! 只做四件事：参数解析、文件落盘（临时文件 + 原子改名）、口令来源、退出码。
 //! 所有"怎么算"都在 `qzsbox-core`，所有"怎么加解密"都在 `qzsbox-core::crypto`。

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 全量门禁：本机一条命令跑完 M2 的全部硬指标。
+# 全量门禁：本机一条命令跑完全部硬指标。
 # 用法：scripts/gate.sh [--with-golden] [--with-scale]
 #       QZ_ROOT=/tmp/qzcheck scripts/gate.sh   # 门禁别的克隆
 set -euo pipefail

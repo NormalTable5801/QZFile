@@ -161,7 +161,7 @@ else {
 
 # 6) 稀疏属性实测
 #
-# docs/QZSFS-DESIGN.md 的 M0 有一条「Windows 建出来的镜像带稀疏属性」，
+# Windows 建出来的镜像带稀疏属性，由这一节实证；
 # 这条只有在 Windows 上才验得了（Linux 走 ftruncate 天然稀疏，由 sparse.rs 的
 # SEEK_HOLE 断言覆盖）。fsutil 是唯一能直接问出这个属性的东西，
 # 数值部分（物理占用 < 标称的 1/32）交给 sparse.rs，这里只管属性在不在。

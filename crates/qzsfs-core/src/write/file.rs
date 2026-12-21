@@ -17,7 +17,7 @@ pub(crate) struct Placed<'a> {
 impl Volume {
     /// 在 `parent` 目录下建一个普通文件并写入 `data`，返回新 inode 号。
     ///
-    /// M3 的边界：父目录 ≤ 4 块（不新建 extent 树），
+    /// 写路径的边界：父目录 ≤ 4 块（不新建 extent 树），
     /// 文件按连续 extent 分配（≤ 4 块走 inline，> 4 块用一个 extent 叶节点）。
     pub fn put_file(&mut self, parent: u64, name: &str, data: &[u8]) -> Result<u64, MountError> {
         self.put_file_mode(parent, name, data, 0o644)

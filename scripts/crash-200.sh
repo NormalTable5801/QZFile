@@ -1,5 +1,5 @@
 #!/bin/sh
-# 断电 200 次验收（M4 第 1 条）：每次都是"建卷 → 后台写 → 随机时刻 kill -9 → 扫描/恢复/再扫描"。
+# 断电 200 次验收：每次都是"建卷 → 后台写 → 随机时刻 kill -9 → 扫描/恢复/再扫描"。
 #
 #   QZSFS_BIN_DIR=target/debug scripts/crash-200.sh [次数] [工作目录]
 # 没有 QZSFS_BIN_DIR 时退回 cargo run（慢，不建议跑 200 次）。

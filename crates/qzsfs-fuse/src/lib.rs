@@ -28,7 +28,7 @@ use fuser::{
 };
 use qzsfs_core::{Inode, MountError, StatFs, Volume, WriteCache};
 
-/// 元数据缓存时长：1 秒。只读卷内容不变，但 M3 接上写路径后这个值要跟着失效逻辑走。
+/// 元数据缓存时长：1 秒。只读卷内容不变；接入写路径后这个值要跟着失效逻辑走。
 const TTL: Duration = Duration::from_secs(1);
 
 /// 一次目录项：FUSE 要的 inode 号、类型、名字。

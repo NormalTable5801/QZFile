@@ -59,7 +59,7 @@ impl Volume {
         // 这里原本还有一次"写完 journal 就先写超级块 + fsync"，那是纯冗余：那个
         // 超级块只改 `journal_head`（内存里的优化值），`journal_tail` 没动，
         // 恢复扫 journal 本来就从 tail 开始扫、看到 commit 帧就重放。省掉它以后
-        // 一个事务 4 次 fsync 变 2 次，写放大与延迟都降一半（P3 的口径）。
+        // 一个事务 4 次 fsync 变 2 次，写放大与延迟都降一半。
         // 顺序仍然安全：崩溃在两次 fsync 之间时，超级块还是旧的 `last_seq`，
         // 重放同一批块是幂等的（写进去的内容完全相同）。
         for p in &pending {

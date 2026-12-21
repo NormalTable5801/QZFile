@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! `qzsfs-fuse`：把镜像挂到一个目录上。默认只读；加 `--rw` 走 M3 写路径
+//! `qzsfs-fuse`：把镜像挂到一个目录上。默认只读；加 `--rw` 走写路径
 //! （`create/mkdir/unlink/rmdir/rename/write/setattr(size)`）。
 //!
 //! 需要 `/dev/fuse` 与 `fusermount3`（Ubuntu: `apt install fuse3`）。没有这两样时，

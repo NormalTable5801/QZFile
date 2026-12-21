@@ -18,8 +18,7 @@ mod pubkey;
 
 /// 密码层：X25519 / HKDF / XChaCha20-Poly1305 / Argon2id 的薄封装。
 ///
-/// 原先是独立包 `qzsbox-crypto`，但它只有本 crate 一个消费者，按
-/// `agent_read/改动清单-crate与模块粒度.md` P1-1 并入；函数签名与常量名保持不变。
+/// 原先是独立包 `qzsbox-crypto`，只有本 crate 一个消费者，故并入为子模块；函数签名与常量名保持不变。
 pub mod crypto;
 
 pub use capsule::{

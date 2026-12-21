@@ -1,5 +1,5 @@
 #!/bin/sh
-# pjdfstest 在 QEMU 客户机里跑（M3 验收的第二个判据）。
+# pjdfstest 在 QEMU 客户机里跑。
 #
 # 为什么要客户机：宿主沙箱没有 /dev/fuse，FUSE 挂载在这里根本起不来；
 # 客户机内核的 CONFIG_FUSE_FS 是内建的，`/dev/fuse` 天然存在，

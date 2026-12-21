@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! M2 的规模验收：10 万文件、多块目录、extent 节点，一条路走完开卷 → 列目录 → 读文件 → fsck。
+//! 规模测试：10 万文件、多块目录、extent 节点，一条路走完开卷 → 列目录 → 读文件 → fsck。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

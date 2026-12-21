@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! M3 写路径：分配器 + 写事务（journal 先落盘 → home → 超级块）。
+//! 写路径：分配器 + 写事务（journal 先落盘 → home → 超级块）。
 //!
 //! 一次 `put_file` 的顺序是固定的，和 SPEC §8 / §10 一致：
 //!

@@ -377,7 +377,7 @@ impl Volume {
 
     /// `statfs` 口径：容量与可用空间都只算**数据区**（元数据区是固定开销）。
     ///
-    /// 与 `free_blocks` 同一口径，M3 的分配器也按这个数判"还能不能写"。
+    /// 与 `free_blocks` 同一口径，写路径的分配器也按这个数判"还能不能写"。
     /// 是否以读写方式打开。
     #[must_use]
     pub fn is_writable(&self) -> bool {

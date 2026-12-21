@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! M3 验收：假 MCP 客户端经 stdio 桥跑通 initialize / tools/list / tools/call、
+//! 假 MCP 客户端经 stdio 桥跑通 initialize / tools/list / tools/call、
 //! 读文档、写 outbox、未开放路径被拒，以及 broker 不在时的错误映射。
 
 #![allow(

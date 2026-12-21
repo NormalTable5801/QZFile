@@ -3,7 +3,7 @@
 
 //! 三态保险箱的 Agent broker：策略判定、审计链、会话与工具调用。
 //!
-//! 口令只由 broker 进程经管道持有；桥（M3）只转发 JSON-RPC。
+//! 口令只由 broker 进程经管道持有；桥只转发 JSON-RPC。
 
 pub mod audit;
 pub mod broker;

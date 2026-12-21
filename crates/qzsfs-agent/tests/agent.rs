@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! M2 验收：策略矩阵、路径检查、符号链接、覆盖开关、配额、TTL、锁冲突、
+//! 策略矩阵、路径检查、符号链接、覆盖开关、配额、TTL、锁冲突、
 //! 审计链/锚点、封存策略，以及 `serve` / `tree` / `audit verify` 的端到端冒烟。
 
 #![allow(

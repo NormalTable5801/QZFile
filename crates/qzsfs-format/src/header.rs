@@ -8,7 +8,7 @@
 //! 因为解它需要 DEK，而 DEK 来自密钥槽，所以顺序永远是：
 //! 读明文头 → 解锁 → 取 DEK → 试解 A/B → 选 `sb_seq` 较大者。
 //!
-//! D3 的结论在这里：`total_blocks` 放明文头，`qzsfs info` 不带口令也能报容量。
+//! `total_blocks` 放明文头，`qzsfs info` 不带口令也能报容量。
 
 use std::fmt;
 
