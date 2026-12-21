@@ -6,7 +6,7 @@
 [![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![rust 1.98](https://img.shields.io/badge/rust-1.98-orange.svg?logo=rust)](rust-toolchain.toml)
 [![platform: Windows 11 | Linux](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Linux%20FUSE3-lightgrey.svg)](#平台)
-[![version 0.1.1](https://img.shields.io/badge/version-0.1.1-blue.svg)](CHANGELOG.md)
+[![version 0.2.0](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 
 [English](README.md) | **简体中文**
 
@@ -68,7 +68,7 @@ Windows 需要 WinFsp 2.x，Linux 人态挂载需要 FUSE3；组件可用性见[
 
 ## 现状
 
-版本 `0.1.1`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。项目仍在开发中。
+版本 `0.2.0`，以 **GPL-3.0-or-later** 开源（[LICENSE](LICENSE)）。项目仍在开发中。
 
 QZSFS 三态（锁态 / 人态 / Agent 态）、GUI（`--features gui`）与 QZSBOX 均已可用。
 
@@ -168,7 +168,7 @@ crates/
   qzsfs-unlock/    独立口令小窗（GUI 唯一的口令入口）
   qz-cli-support/  argv 公共外壳（全仓唯一一处读进程参数）
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              设计文档（13 份，见下）
+docs/              设计文档（9 份，见下）
 scripts/           门禁、验收、打包、冒烟
 packaging/         PKGBUILD
 src/               README 插图（块级结构，中英各一份）

@@ -5,15 +5,23 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may break the CLI surface; the
 on-disk format changes only with a SPEC version bump.
 
-## [Unreleased]
+## [0.2.0] — 2026-12-21
 
 ### Added
 
 - QZSFS agent mode (`qzsfs-agent`): a third peer state alongside locked and human mode, with a default-deny path policy, read/write quotas, 15/30/60 minute TTLs, an HMAC-chained audit log, and a stdio MCP bridge; GUI AI access panel and recovery passphrase flow.
+- `qzsfs-agent stop` stops the running broker cleanly; `qzsfs-agent tree`, `policy show|set`, and `audit verify` inspect and manage agent sessions.
+- `qzsfs slot-add`: appends a passphrase slot to an existing volume for a recovery passphrase or another key holder.
 
 ### Changed
 
+- One access session per image: a human mount and an agent session exclude each other, and a second session on the same image exits with code 7.
+- The CLI now parses arguments with `clap`; the documented `cancel`, `lease`, `rekey`, and `control` forms are accepted.
 - Documentation reframed around the three-state encrypted vault (locked / human mode / agent mode); QZSBOX is documented as a small companion envelope tool and `qzsfs-agent` is listed in the architecture and command surface.
+
+### Fixed
+
+- GUI: paths entered with surrounding quotes are accepted, and the MCP client snippet can be selected and copied.
 
 ## [0.1.1] — 2026-12-12
 

@@ -6,7 +6,7 @@
 [![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![rust 1.98](https://img.shields.io/badge/rust-1.98-orange.svg?logo=rust)](rust-toolchain.toml)
 [![platform: Windows 11 | Linux](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Linux%20FUSE3-lightgrey.svg)](#platforms)
-[![version 0.1.1](https://img.shields.io/badge/version-0.1.1-blue.svg)](CHANGELOG.md)
+[![version 0.2.0](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -68,7 +68,7 @@ Command-line users: run `qzsfs help` (and `qzsfs-agent help`, `qzsbox help`) to 
 
 ## Status
 
-Version `0.1.1`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The project is still under development.
+Version `0.2.0`, open source under **GPL-3.0-or-later** ([LICENSE](LICENSE)). The project is still under development.
 
 QZSFS in all three states (locked / human mode / agent mode), the GUI (`--features gui`) and QZSBOX are all available.
 
@@ -165,7 +165,7 @@ crates/
   qzsfs-unlock/    standalone passphrase window (the GUI's only passphrase entry)
   qz-cli-support/  argv plumbing (the only place that reads process arguments)
   qzsbox-format/   qzsbox-core/   qzsbox-cli/
-docs/              design documents (13, see below)
+docs/              design documents (9, see below)
 scripts/           gates, acceptance, packaging, smoke tests
 packaging/         PKGBUILD
 src/               README figures (block-level layout, EN and CN)
