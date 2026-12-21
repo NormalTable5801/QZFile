@@ -132,7 +132,7 @@ fn tampered_data_block_is_auth_error() {
     let mut vol = Volume::open(&path, &spec.passphrase).unwrap();
     let ino = vol.resolve("/hello.txt").unwrap();
     assert!(matches!(vol.read_file(ino), Err(MountError::Auth)));
-    assert_eq!(report.write_ops, 1 + 1 + 1 + 1 + 6 + 1 + 2);
+    assert_eq!(report.write_ops, 1 + 1 + 1 + 6 + 1 + 2);
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
 

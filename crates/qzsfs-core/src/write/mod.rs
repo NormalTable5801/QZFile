@@ -13,8 +13,6 @@
 //!
 //! 崩在 2 之后 3 之前，`recover` 会把 journal 里**已提交**的事务重放回 home；
 //! 崩在 3 之后 4 之前，home 已经是新的，超级块还是旧的。重放同样的块是幂等的。
-//!
-//! `epoch` 不参与块 AAD（§6.5.1 方案 A），所以写路径不必在挂载时给全盘换密钥。
 
 use std::io::{Read, Seek, SeekFrom, Write};
 

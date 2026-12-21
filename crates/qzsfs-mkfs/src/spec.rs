@@ -84,7 +84,7 @@ pub struct ImageReport {
     pub image_bytes: u64,
     /// 写进超级块的 `write_ops`。
     pub write_ops: u64,
-    /// 镜像 uuid（同时是 HKDF salt 与回滚记录文件名）。
+    /// 镜像 uuid（同时是 HKDF salt）。
     pub image_uuid: [u8; 16],
     /// 实际落盘的块数（其余是稀疏洞）。
     pub blocks_written: u64,

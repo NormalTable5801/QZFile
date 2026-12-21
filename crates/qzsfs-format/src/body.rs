@@ -36,15 +36,15 @@ pub mod off {
     pub const FREE_BLOCKS: usize = 128;
     pub const FREE_INODES: usize = 136;
     pub const ROOT_INODE: usize = 144;
-    pub const EPOCH: usize = 152;
+    pub const RESERVED_152: usize = 152;
     pub const STATE: usize = 156;
     pub const JOURNAL_HEAD: usize = 160;
     pub const JOURNAL_TAIL: usize = 168;
     pub const LAST_SEQ: usize = 176;
     pub const WRITE_OPS: usize = 184;
     pub const CREATED_AT: usize = 192;
-    pub const LAST_MOUNTED_AT: usize = 200;
-    pub const MOUNT_COUNT: usize = 208;
+    pub const RESERVED_200: usize = 200;
+    pub const RESERVED_208: usize = 208;
     pub const VOLUME_LABEL: usize = 216;
     pub const RESERVED: usize = 280;
 }
@@ -98,8 +98,6 @@ pub struct SuperblockBody {
     pub free_blocks: u64,
     pub free_inodes: u64,
     pub root_inode: u64,
-    /// 写入纪元，每次读写挂载 +1。
-    pub epoch: u32,
     /// `dirty` / `needs_recovery`。
     pub state: u32,
     /// journal 头（帧序号）。
@@ -112,8 +110,6 @@ pub struct SuperblockBody {
     pub write_ops: u64,
     /// 建卷时间（100 ns since 1601）。
     pub created_at: u64,
-    pub last_mounted_at: u64,
-    pub mount_count: u64,
     /// 卷标（UTF-8，≤ 64 B，不足补 0）。
     pub volume_label: String,
 }
@@ -158,15 +154,12 @@ impl SuperblockBody {
         put(&mut b, off::FREE_BLOCKS, self.free_blocks);
         put(&mut b, off::FREE_INODES, self.free_inodes);
         put(&mut b, off::ROOT_INODE, self.root_inode);
-        b[off::EPOCH..off::EPOCH + 4].copy_from_slice(&self.epoch.to_le_bytes());
         b[off::STATE..off::STATE + 4].copy_from_slice(&self.state.to_le_bytes());
         put(&mut b, off::JOURNAL_HEAD, self.journal_head);
         put(&mut b, off::JOURNAL_TAIL, self.journal_tail);
         put(&mut b, off::LAST_SEQ, self.last_seq);
         put(&mut b, off::WRITE_OPS, self.write_ops);
         put(&mut b, off::CREATED_AT, self.created_at);
-        put(&mut b, off::LAST_MOUNTED_AT, self.last_mounted_at);
-        put(&mut b, off::MOUNT_COUNT, self.mount_count);
         let label = self.volume_label.as_bytes();
         b[off::VOLUME_LABEL..off::VOLUME_LABEL + label.len().min(VOLUME_LABEL_LEN)]
             .copy_from_slice(&label[..label.len().min(VOLUME_LABEL_LEN)]);
@@ -175,7 +168,17 @@ impl SuperblockBody {
 
     /// 解码。保留区、`state` 未定义位、卷标编码，任一不合即拒绝（未知即拒绝）。
     pub fn parse(b: &[u8; BODY_PLAIN_LEN]) -> Result<Self, BodyError> {
-        if b[off::RESERVED..].iter().any(|x| *x != 0) {
+        if b[off::RESERVED_152..off::RESERVED_152 + 4]
+            .iter()
+            .any(|x| *x != 0)
+            || b[off::RESERVED_200..off::RESERVED_200 + 8]
+                .iter()
+                .any(|x| *x != 0)
+            || b[off::RESERVED_208..off::RESERVED_208 + 8]
+                .iter()
+                .any(|x| *x != 0)
+            || b[off::RESERVED..].iter().any(|x| *x != 0)
+        {
             return Err(BodyError::NonZeroReserved);
         }
         let state = get32(b, off::STATE);
@@ -207,18 +210,67 @@ impl SuperblockBody {
             free_blocks: get(b, off::FREE_BLOCKS),
             free_inodes: get(b, off::FREE_INODES),
             root_inode: get(b, off::ROOT_INODE),
-            epoch: get32(b, off::EPOCH),
             state,
             journal_head: get(b, off::JOURNAL_HEAD),
             journal_tail: get(b, off::JOURNAL_TAIL),
             last_seq: get(b, off::LAST_SEQ),
             write_ops: get(b, off::WRITE_OPS),
             created_at: get(b, off::CREATED_AT),
-            last_mounted_at: get(b, off::LAST_MOUNTED_AT),
-            mount_count: get(b, off::MOUNT_COUNT),
             volume_label,
         })
     }
 }
 
 const _: () = assert!(off::VOLUME_LABEL + VOLUME_LABEL_LEN <= BODY_PLAIN_LEN);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zero_body() -> SuperblockBody {
+        SuperblockBody {
+            inode_count: 0,
+            inode_bitmap_start: 0,
+            inode_bitmap_blocks: 0,
+            block_bitmap_start: 0,
+            block_bitmap_blocks: 0,
+            inode_table_start: 0,
+            inode_table_blocks: 0,
+            journal_start: 0,
+            journal_blocks: 0,
+            journal_frames: 0,
+            nonce_area_start: 0,
+            nonce_area_blocks: 0,
+            tag_area_start: 0,
+            tag_area_blocks: 0,
+            data_start: 0,
+            total_blocks: 0,
+            free_blocks: 0,
+            free_inodes: 0,
+            root_inode: 0,
+            state: 0,
+            journal_head: 0,
+            journal_tail: 0,
+            last_seq: 0,
+            write_ops: 0,
+            created_at: 0,
+            volume_label: String::new(),
+        }
+    }
+
+    #[test]
+    fn reserved_gaps_must_decode_as_zero() {
+        let raw = zero_body().encode();
+        assert_eq!(SuperblockBody::parse(&raw), Ok(zero_body()));
+        for at in [
+            off::RESERVED_152,
+            off::RESERVED_200,
+            off::RESERVED_208,
+            off::RESERVED,
+        ] {
+            let mut bad = raw;
+            bad[at] = 1;
+            assert_eq!(SuperblockBody::parse(&bad), Err(BodyError::NonZeroReserved));
+        }
+    }
+}

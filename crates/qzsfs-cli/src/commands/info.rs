@@ -132,7 +132,6 @@ fn body_kv(vol: &Volume) -> Vec<(&'static str, String)> {
     vec![
         ("seq", vol.seq.to_string()),
         ("label", vol.body.volume_label.clone()),
-        ("epoch", vol.body.epoch.to_string()),
         ("inodes", vol.body.inode_count.to_string()),
         ("free_inodes", vol.body.free_inodes.to_string()),
         ("used_blocks", used_blocks.to_string()),
@@ -212,7 +211,6 @@ fn print_body(vol: &Volume) {
     let used_blocks = vol.body.total_blocks - vol.body.free_blocks;
     println!("label          {}", vol.body.volume_label);
     println!("superblock seq {}", vol.seq);
-    println!("epoch          {}", vol.body.epoch);
     println!(
         "inodes         {} ({} free)",
         vol.body.inode_count, vol.body.free_inodes

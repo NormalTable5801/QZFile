@@ -142,7 +142,6 @@ feature_flags=0x0000000000000001
 slots_used=1
 seq=1
 label=演示卷
-epoch=0
 inodes=4096
 free_inodes=4095
 used_blocks=657

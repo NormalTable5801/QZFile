@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 QZFile contributors
 
-//! 落盘：按阶段写租约、位图、inode 表、数据区、超级块。
+//! 落盘：按阶段写位图、inode 表、数据区、超级块。
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -62,7 +62,6 @@ pub fn build(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsError> {
 
     let cleanup = CleanupOnDrop::new(path);
     let mut img = open_image(path, &layout)?;
-    write_lease(&mut img, keys, spec, &layout)?;
     write_bitmaps(&mut img, keys, spec, &layout, inodes_used, used_data_blocks)?;
 
     let mut extents: Vec<(u64, u64)> = Vec::new(); // (phys, len)
@@ -227,26 +226,6 @@ pub(crate) fn open_image(path: &Path, layout: &Layout) -> Result<Image, MkfsErro
         sparse,
         effective_sparse,
     })
-}
-
-/// 租约块：明文全零，整体加密，免得"全零"本身成为信号。
-pub(crate) fn write_lease(
-    img: &mut Image,
-    keys: &ImageKeys,
-    spec: &ImageSpec,
-    layout: &Layout,
-) -> Result<(), MkfsError> {
-    let lease = seal_meta(
-        &keys.k_meta,
-        &derive_nonce(&spec.seed, "nonce:lease"),
-        BlockAad {
-            block_id: layout.lease_block,
-            class: BlockClass::Lease,
-        },
-        &[0u8; qzsfs_crypto::META_PLAIN_LEN],
-    )?;
-    img.put(layout.lease_block, &lease)?;
-    Ok(())
 }
 
 /// 两张位图：按页填，末页补零。整张都要封，只封第一页的话后面几页读回来是 Auth。
@@ -538,7 +517,6 @@ pub fn build_tree(path: &Path, spec: &ImageSpec) -> Result<ImageReport, MkfsErro
 
     let cleanup = CleanupOnDrop::new(path);
     let mut img = open_image(path, &layout)?;
-    write_lease(&mut img, keys, spec, &layout)?;
     write_bitmaps(
         &mut img,
         keys,

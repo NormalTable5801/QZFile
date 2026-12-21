@@ -211,7 +211,7 @@ impl<'a> PlainHeader<'a> {
 /// `mini-mkfs`（阶段 4），因为那里才有确定性的密钥派生。
 #[derive(Debug, Clone, Copy)]
 pub struct HeaderDraft {
-    /// 建卷时确定的镜像 uuid（同时是 HKDF salt 与回滚记录文件名）。
+    /// 建卷时确定的镜像 uuid（同时是 HKDF salt）。
     pub image_uuid: [u8; 16],
     /// 标称容量对应的数据区块数。
     pub total_blocks: u64,

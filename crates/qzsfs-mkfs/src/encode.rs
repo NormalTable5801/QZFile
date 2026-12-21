@@ -39,15 +39,12 @@ pub(crate) fn encode_body(
         free_blocks,
         free_inodes,
         root_inode: ROOT_INODE,
-        epoch: 0,
         state: 0,
         journal_head: 2,
         journal_tail: 2,
         last_seq: 1,
         write_ops,
         created_at,
-        last_mounted_at: 0,
-        mount_count: 0,
         volume_label: label.to_string(),
     };
     Ok(body.encode())

@@ -37,7 +37,7 @@ The 4096 block size and `SB_HEADER_LEN + TAG_LEN + SB_BODY_LEN = 4096` are enfor
 |---|---|---|---|
 | 0 | Superblock A | 1 block | Plaintext header + encrypted body (in-block nonce/tag) |
 | 1 | Superblock B | 1 block | Same; the one with the larger `sb_seq` wins |
-| 2 | Lease | 1 block | In-block envelope `nonce12 ‖ ct4068 ‖ tag16` |
+| 2 | Reserved | 1 block | In-block envelope `nonce12 ‖ ct4068 ‖ tag16` |
 | 3 … | Journal | `journal_blocks` | Frames of 4224 B, nonce/tag inside the frame |
 | … | Inode bitmap | `inode_bitmap_blocks` | In-block envelope, plaintext 4068 |
 | … | Block bitmap | `block_bitmap_blocks` | Same |
@@ -65,7 +65,7 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | Region | Start block | Blocks |
 |---|---|---|
 | Superblock A / B | 0 / 1 | 1 / 1 |
-| Lease | 2 | 1 |
+| Reserved | 2 | 1 |
 | Journal | 3 | 4,224 |
 | Inode bitmap | 4,227 | 17 |
 | Block bitmap | 4,244 | 65 |
@@ -93,7 +93,7 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | 0 | 8 | `magic` | `"QZSFSBIN"` |
 | 8 | 4 | `format_ver` | = 1 |
 | 12 | 4 | `block_size` | = 4096 |
-| 16 | 16 | `image_uuid` | Random at creation; used as HKDF salt and as the rollback record's file name |
+| 16 | 16 | `image_uuid` | Random at creation; used as HKDF salt |
 | 32 | 8 | `feature_flags` | bit0 `casefold=ascii` **must be 1**; bits outside the set are rejected |
 | 40 | 8 | `total_blocks` | **D3**: capacity is in the plaintext so `info` can report it without a passphrase |
 | 48 | 2 | `header_len` | = 1096 |
@@ -129,15 +129,15 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | 128 | 8 | `free_blocks` |
 | 136 | 8 | `free_inodes` |
 | 144 | 8 | `root_inode` |
-| 152 | 4 | `epoch`, incremented on every **read-write** mount |
+| 152 | 4 | `reserved`, all zero |
 | 156 | 4 | `state`: bit0 `dirty`, bit1 `needs_recovery`; all other bits must be 0 |
 | 160 | 8 | `journal_head` (frame number) |
 | 168 | 8 | `journal_tail` |
 | 176 | 8 | `last_seq` |
 | 184 | 8 | `write_ops`, **D2**: cumulative encryption count, not block count |
 | 192 | 8 | `created_at` (100 ns since 1601) |
-| 200 | 8 | `last_mounted_at` |
-| 208 | 8 | `mount_count` |
+| 200 | 8 | `reserved`, all zero |
+| 208 | 8 | `reserved`, all zero |
 | 216 | 64 | `volume_label`, UTF-8, zero-padded |
 | 280 | 2688 | `reserved`, all zero |
 
@@ -218,13 +218,11 @@ tag        : block (tag_area_start  + i / 256), page offset (i % 256) × 16, len
 block_id u64 LE ‖ block_class u8 ‖ 0u8 × 7
 ```
 
-`block_id` uses the **data-region index i** (not the absolute image block number), so layout changes do not invalidate the whole disk; `block_class`: 1 = data, 2 = metadata, 3 = journal payload, 4 = lease, 5 = superblock body.
-
-**`epoch` is not in the block AAD.** It stays a superblock field compared only against the host rollback record. Putting it in the AAD would conflict with §10 step 10 ("read-write mount does `epoch += 1`"): every read-write mount would make every block written by the previous generation undecryptable, and `fsck` would report authentication failures on a volume that had just been unmounted cleanly.
+`block_id` uses the **data-region index i** (not the absolute image block number), so layout changes do not invalidate the whole disk; `block_class`: 1 = data, 2 = metadata, 3 = journal payload, 4 = reserved, 5 = superblock body.
 
 ### 5.2 Metadata blocks (in-block envelope)
 
-Bitmaps, the inode table, backup layout, and lease all use:
+Bitmaps, the inode table, and backup layout all use:
 
 ```
 nonce12 ‖ ciphertext(4068) ‖ tag16 = 4096
@@ -352,16 +350,16 @@ Entries start at 24, sorted by `key` ascending, and are binary-searched:
 | Fixed overhead | The difference between the two | Always |
 | Host physical usage | `du` / `GetCompressedFileSize` | Always (no passphrase needed) |
 | Used space / used inodes | `free_blocks` / `free_inodes` | **Requires `-k`** |
-| Volume label, mount history, `write_ops` | Inside the encrypted body | **Requires `-k`** |
+| Volume label, `write_ops` | Inside the encrypted body | **Requires `-k`** |
 
 Two statements are fixed to avoid future arguments:
 
 1. `--size 8G` means **how much data fits**, not the file size. The `.bin` of an 8 GiB volume is 8.20 GiB.
-2. 16 TiB = 2³² blocks = the cumulative per-key encryption ceiling, **creation is allowed**; the limit is reached when full, after which `rekey` is required to continue writing.
+2. 16 TiB = 2³² blocks = the cumulative per-key encryption ceiling, **creation is allowed**; once the limit is reached, writes are refused.
 
 ---
 
-## 10. Mount order (fixed 10 steps, order not interchangeable)
+## 10. Mount order (fixed 7 steps, order not interchangeable)
 
 1. Open the image and read blocks 0 and 1
 2. `PlainHeader::validate()`: magic / version / block size / header_len / reserved bits / feature bits; any mismatch is rejected (exit code 6)
@@ -369,12 +367,9 @@ Two statements are fixed to avoid future arguments:
 4. Unlock: try slots 0→7 in order, skipping unknown `type`/`kdf_id`; after obtaining the DEK run the `kcv` self-check (all fail → exit code 5)
 5. Derive `k_meta`, try to decrypt the A/B bodies, and take the larger `sb_seq` (§3.3)
 6. Compare the body's layout fields field by field against `Layout::from_total_blocks(total_blocks)`; any mismatch → exit code 7 (prevents "changing the layout to fool fsck")
-7. Read the lease block: a valid lease held by someone else (last heartbeat < 30 s) → refuse (exit code 7)
-8. If `state.dirty` or `journal_head != journal_tail` → run offline `recover` first, then continue (this is recovery, not downgrade)
-9. Rollback comparison: if a local record exists and parses, and the image `epoch` is older → refuse (exit code 8); no record → allow with a warning; record exists but does not parse → refuse (exit code 9)
-10. Write the lease heartbeat; on read-write mounts `epoch += 1` and `mount_count += 1`, written back to the superblock at checkpoint. `epoch` is **used only to compare with the host rollback record and participates in no block encryption** (see §5.1)
+7. If `state.dirty` or `journal_head != journal_tail` → run offline `recover` first, then continue (this is recovery, not downgrade)
 
-**Rejection list** (any hit refuses; there is no "ignore and continue" switch): bad magic, unknown version, block size not 4096, `header_len` not 1096, non-zero reserved bits, out-of-range feature bits, neither A nor B decrypts, layout fields inconsistent with the arithmetic, someone else holds a valid lease, rollback record corrupted, rollback detected.
+**Rejection list** (any hit refuses; there is no "ignore and continue" switch): bad magic, unknown version, block size not 4096, `header_len` not 1096, non-zero reserved bits, out-of-range feature bits, neither A nor B decrypts, layout fields inconsistent with the arithmetic.
 
 ---
 

@@ -92,8 +92,8 @@ pub struct Layout {
     pub sb_a: u64,
     /// 超级块 B 所在块（恒为 1）。与 A 不同页，这是 D1 的目的之一。
     pub sb_b: u64,
-    /// 跨机租约块（恒为 2）
-    pub lease_block: u64,
+    /// 保留块（恒为 2）
+    pub reserved_block: u64,
 
     pub journal_start: u64,
     pub journal_frames: u64,
@@ -162,7 +162,7 @@ impl Layout {
 
         let sb_a = 0;
         let sb_b = 1;
-        let lease_block = 2;
+        let reserved_block = 2;
 
         let journal_start = 3;
         let inode_bitmap_start = journal_start + journal_blocks;
@@ -181,7 +181,7 @@ impl Layout {
             inode_count,
             sb_a,
             sb_b,
-            lease_block,
+            reserved_block,
             journal_start,
             journal_frames,
             journal_blocks,
@@ -222,7 +222,7 @@ impl Layout {
         for (start, blocks) in [
             (self.sb_a, 1),
             (self.sb_b, 1),
-            (self.lease_block, 1),
+            (self.reserved_block, 1),
             (self.journal_start, self.journal_blocks),
             (self.inode_bitmap_start, self.inode_bitmap_blocks),
             (self.block_bitmap_start, self.block_bitmap_blocks),

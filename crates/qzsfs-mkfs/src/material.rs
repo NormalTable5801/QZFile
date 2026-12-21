@@ -51,8 +51,7 @@ pub(crate) fn count_write_ops(inodes_used: u64, used_data_blocks: u64) -> u64 {
     let inode_table_pages = inodes_used.div_ceil(15);
     let inode_bitmap_pages = inodes_used.div_ceil(4068 * 8);
     let block_bitmap_pages = used_data_blocks.div_ceil(4068 * 8);
-    1 // 租约
-        + inode_bitmap_pages
+    inode_bitmap_pages
         + block_bitmap_pages
         + inode_table_pages
         + used_data_blocks

@@ -13,10 +13,6 @@ pub const BLOCK_SIZE: usize = 4096;
 /// GCM tag 长度。
 pub const TAG_LEN: usize = 16;
 /// AAD 长度：`block_id u64 ‖ class u8 ‖ 0×7`。
-///
-/// **`epoch` 不在 AAD 里**（2026-12-05 定案）：
-/// SPEC §10 要求读写挂载 `epoch += 1`，若它进 AAD，每次读写挂载都会让上一代写下的块全部解不开。
-/// 回滚检测改由宿主记录文件 + `last_mounted_at` / `mount_count` 单调性承担。
 pub const AAD_LEN: usize = 16;
 /// 元数据块内的明文长度：4096 − 12 − 16。
 pub const META_PLAIN_LEN: usize = BLOCK_SIZE - NONCE_LEN - TAG_LEN;
@@ -28,7 +24,7 @@ pub enum BlockClass {
     Data = 1,
     Meta = 2,
     Journal = 3,
-    Lease = 4,
+    // 4 is reserved.
     Superblock = 5,
 }
 

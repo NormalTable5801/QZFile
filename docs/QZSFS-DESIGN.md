@@ -121,8 +121,8 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 - Algorithm: **fixed AES-256-GCM**, no suite selection. Without AES-NI it falls back to a software implementation: slower, but the ciphertext format and decryption results are identical — a performance difference, not a compatibility difference.
 - nonce: 12 B **random** per block, stored with the block (not derived from the block number, avoiding nonce reuse caused by block reallocation).
-- AAD: `physical_block_id(8) || block_class(1) || 0×7` → a block moved elsewhere or interpreted as another type fails authentication. `block_class` is a fixed enum: data / meta / journal / lease / super. `epoch` stays a superblock field compared against the host rollback record and is deliberately not in the AAD (SPEC §5.1).
-- At most 2³² blocks per key (16 TiB); beyond that a rekey is triggered (rewrite the DEK and re-encrypt; the command is `qzsfs rekey`, not a default path).
+- AAD: `physical_block_id(8) || block_class(1) || 0×7` → a block moved elsewhere or interpreted as another type fails authentication. `block_class` is a fixed enum: data / meta / journal / super.
+- At most 2³² blocks per key (16 TiB); beyond that writes are refused.
 - **Sparse inside the volume**: all-zero blocks never hit disk (sparse); reads return a zero page and skip decryption — at the cost of leaking "this region is empty", which is acceptable. This is **fixed behavior with no off switch**: adding `--no-sparse` would introduce a second on-disk mode, violating zero degradation (7.4.2).
 
 ### 5.3 File names and metadata
@@ -136,13 +136,11 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 | Host image file | sparse file on the host FS | actual physical usage (approximate used space; same level as bitmap leakage, acceptable) |
 | Superblock | plaintext header + encrypted body + HMAC | nominal image capacity, format version, number of used key slots and each slot's KDF parameters (plaintext header: acceptable and good for identification) |
 | Journal | records are ciphertext blocks plus AEAD | none |
-| Lease | AEAD(k_meta) per block, AAD bound to block_class=lease | none (fixed location, exposes nothing extra) |
 
-### 5.4 Integrity, replay, rollback
+### 5.4 Integrity and replay
 
 - Single-block tampering → tag verification fails → `EIO`, plus a "block N authentication failed" message in `dmesg`/the event log; no garbage data is returned.
-- Whole-directory / whole-block substitution → AAD binds position and epoch, so it fails.
-- Whole-image rollback to an older image → the in-image `epoch` / `last_seq` monotonicity only stops "frame-level" replay; whole-image rollback needs an out-of-image record: locally the highest `epoch/last_seq` seen and the last mount time are stored in `$XDG_STATE_HOME/qzsfs/<image_uuid>.json` (Windows `%LOCALAPPDATA%\qzsfs\`), and a later mount that finds an older image **refuses to mount** with recovery guidance. That record is not part of the format and can be deleted or bypassed by switching machines, so this is **local best-effort detection**, not cross-machine or hardware-level rollback resistance; there is no tolerance switch.
+- Whole-directory / whole-block substitution → AAD binds position, so it fails.
 - Cross-reference integrity between metadata and data is backstopped by the journal plus `fsck`'s reference-count checks.
 
 ### 5.5 Cryptographic implementation constraints
@@ -238,7 +236,7 @@ The creation command is only `qzsfs create <file> --size <n>`; there is **no** `
 | WinFsp ≥ 2.x installed (Windows only) | Refuse to mount, print install guidance |
 | Developer Mode enabled (Windows only, symlinks) | Refuse to mount, print how to enable it |
 | Available memory meets the chosen key slot's KDF demand (default passphrase slot reserves 512 MiB; Argon2 needs 256 MiB) | Refuse, suggest a key-file slot; if a low-spec passphrase slot is truly needed, create one explicitly and `info` marks it `weak-slot` |
-| Image intact, lease usable | Refuse |
+| Image intact | Refuse |
 | Unfinished journal present | Run `recover` automatically, then mount (that is recovery, not degradation) |
 
 #### 7.4.4 The one residual: mandatory locks
@@ -250,12 +248,10 @@ WinFsp's byte-range locks are enforced **in the driver** and cannot be turned of
 - Handling: no adapter code (it cannot be adapted); document it in the docs and in `info` as the known sole non-equivalence.
 - M5 verification: confirm whether WinFsp offers a parameter that fully disables byte locks. If it does, this item disappears too and the residual goes to zero.
 
-#### 7.4.5 Concurrency and leases (keep the mechanism, drop the escape hatch)
+#### 7.4.5 Per-image concurrency lock
 
 - Single-writer exclusion: Windows opens the image with `dwShareMode=FILE_SHARE_READ`; Linux uses `flock(LOCK_EX|LOCK_NB)`. The same per-image lock excludes human mode and agent mode: a mounted volume cannot start an agent session, and a running agent session makes a human mount report busy.
-- Cross-machine lease: the lease block at logical block 2 (AEAD(k_meta), AAD bound to `block_class=lease`) holds `holder_hash=SHA256(hostname‖boot_id)`, pid, mount_id, and a heartbeat timestamp; heartbeats every 5 s. If another lease is found and its last heartbeat is < 30 s old → refuse to mount. The lease is never plaintext, so a copied image leaks no extra host information.
-- Read-only and read-write mounts are mutually exclusive; read-only also reads the lease and refuses if a valid writer lease exists; read-only does not heartbeat and requires a clean journal.
-- Takeover only via `qzsfs lease break`: print the other host's hash, pid, and last heartbeat, require a confirmation string, and force `recover` first. **It is a separate subcommand, not a mount parameter, and cannot be switched on casually.**
+- Read-only and read-write mounts share the same per-image lock and are mutually exclusive; a read-only mount requires a clean journal (dirty images must be recovered first).
 
 ---
 

@@ -33,7 +33,7 @@ pub struct CreateOptions {
 
 /// 建一个真实的空卷。`path` 会被截断重写（"目标已存在"由 CLI 判，不在这一层）。
 ///
-/// 空卷只落少量块：两份超级块、租约块、两张位图、inode 表、根目录块、备份布局块；
+/// 空卷只落少量块：两份超级块、两张位图、inode 表、根目录块、备份布局块；
 /// 其余是稀疏洞（读出来全零，首次分配时由写路径初始化）。
 pub fn create_image(path: &Path, opts: &CreateOptions) -> Result<ImageReport, MkfsError> {
     let mut seed = [0u8; 32];

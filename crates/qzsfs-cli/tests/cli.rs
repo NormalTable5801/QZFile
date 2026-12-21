@@ -583,7 +583,6 @@ fn info_porcelain_keys_are_exactly_the_whitelist() {
         "block_size",
         "body_total_blocks",
         "data_start",
-        "epoch",
         "feature_flags",
         "format_ver",
         "free_blocks",

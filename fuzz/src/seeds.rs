@@ -58,15 +58,12 @@ fn main() {
         free_blocks: 15_000,
         free_inodes: 2000,
         root_inode: 1,
-        epoch: 3,
         state: 0,
         journal_head: 9,
         journal_tail: 9,
         last_seq: 7,
         write_ops: 42,
         created_at: 0,
-        last_mounted_at: 0,
-        mount_count: 2,
         volume_label: "seed".to_string(),
     };
     write(&dir, "qzsfs_body", "seed-64mib", &body.encode());

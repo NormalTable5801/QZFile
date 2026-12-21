@@ -47,8 +47,8 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(report.image_bytes, std::fs::metadata(&path).unwrap().len());
     assert_eq!(report.image_bytes, report.layout.image_bytes());
     assert_eq!(report.layout.total_blocks, 16_384);
-    assert_eq!(report.blocks_written, 281);
-    assert_eq!(report.write_ops, 8);
+    assert_eq!(report.blocks_written, 280);
+    assert_eq!(report.write_ops, 7);
 
     let sb_a = read_block(&path, report.layout.sb_a);
     let hdr = PlainHeader::parse(&sb_a).unwrap();
@@ -76,8 +76,14 @@ fn builds_64mib_and_every_field_checks_out() {
     assert_eq!(rd(128), l.total_blocks - l.data_start - 1);
     assert_eq!(rd(136), l.inode_count - 1);
     assert_eq!(rd(144), 0); // root inode
-    assert_eq!(rd(184), 8); // write_ops
+    assert_eq!(rd(184), 7); // write_ops
     assert_eq!(&body[216..216 + 16], b"qzsfs-empty-8gib");
+
+    let reserved_block = read_block(&path, report.layout.reserved_block);
+    assert!(
+        reserved_block.iter().all(|b| *b == 0),
+        "reserved block must stay a zero hole"
+    );
 
     let sb_b = read_block(&path, report.layout.sb_b);
     let hdr_b = PlainHeader::parse(&sb_b).unwrap();
@@ -243,7 +249,7 @@ fn empty_64mib_golden() {
 #[test]
 fn layout_matches_spec_table() {
     let l = Layout::from_total_blocks(2_097_152).unwrap();
-    assert_eq!((l.sb_a, l.sb_b, l.lease_block), (0, 1, 2));
+    assert_eq!((l.sb_a, l.sb_b, l.reserved_block), (0, 1, 2));
     assert_eq!((l.journal_start, l.journal_blocks), (3, 4_224));
     assert_eq!((l.inode_bitmap_start, l.inode_bitmap_blocks), (4_227, 17));
     assert_eq!((l.block_bitmap_start, l.block_bitmap_blocks), (4_244, 65));

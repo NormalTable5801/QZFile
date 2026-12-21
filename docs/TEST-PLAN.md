@@ -56,10 +56,10 @@ All four files live under `tests/data/`, and **each carries its own input parame
 | `qzsfs-format/tests/data/empty-64mib.header.hex` | Same, smallest volume | 1096 B | `300a2c8a646ca21076789a186831e740641dd86ee9533d26303a5b62bee85664` | Same |
 | `qzsbox-format/tests/data/empty-capsule.prefix.hex` | Empty capsule Header+Slot | 176 B | `3e7c720216798dfd78702b766117d948c45d58387270f98c412b63f56a586148` | Same |
 | `qzsbox-core/tests/data/empty-capsule.192.hex` | **Whole** empty capsule (including the 16 B tag) | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | Regenerate with fixed `file_key`/ephemeral/`wrap_nonce`; file unchanged |
-| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **Full 8 GiB empty image** (whole-image BLAKE3; regenerated once `mini-mkfs` supports test files, nonce-derived tags carry page numbers) | 8,809,504,768 B | BLAKE3 `00b2355ac1c22d270821f38c0ac3ae1a0b6b7542cbdf0220609b0d2c5b544e8f` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
-| `qzsfs-mkfs/tests/data/empty-64mib.blake3` | **Full 64 MiB empty image** (whole-image BLAKE3; runs on every `cargo test`) | 69,799,936 B | BLAKE3 `275b1bab0163dc840b8cf70b753e0464f92656ad2809fdd16059c565d0c0f04f` | `cargo test --release -p qzsfs-mkfs` |
+| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **Full 8 GiB empty image** (whole-image BLAKE3; regenerated once `mini-mkfs` supports test files, nonce-derived tags carry page numbers) | 8,809,504,768 B | BLAKE3 `f98ce56b1112367d12f5e7e960a1e4ce0b5e54f9576b9faef006c4976da352cb` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
+| `qzsfs-mkfs/tests/data/empty-64mib.blake3` | **Full 64 MiB empty image** (whole-image BLAKE3; runs on every `cargo test`) | 69,799,936 B | BLAKE3 `c54a8d2913a9e70bf2a4eae615f2396e77150e8c107c9913465943f11e54157b` | `cargo test --release -p qzsfs-mkfs` |
 
-**QZSFS whole-image golden**: `mini-mkfs` builds an 8 GiB sparse image with `ImageSpec::empty_8gib()` (seed = 32 × `0x5a`, passphrase `qzsfs-test`, label `qzsfs-empty-8gib`), then hashes all 8 GiB with BLAKE3. The chain writes only 8 blocks (both superblocks, the lease, one page of each bitmap, the first inode-table block, the root directory data block, the backup layout) and the rest are zero holes — so "same seed, same bytes" is rechecked in under 4 seconds instead of copying 8 GiB.
+**QZSFS whole-image golden**: `mini-mkfs` builds an 8 GiB sparse image with `ImageSpec::empty_8gib()` (seed = 32 × `0x5a`, passphrase `qzsfs-test`, label `qzsfs-empty-8gib`), then hashes all 8 GiB with BLAKE3. The chain writes only 7 blocks (both superblocks, one page of each bitmap, the first inode-table block, the root directory data block, the backup layout) and the rest are zero holes — so "same seed, same bytes" is rechecked in under 4 seconds instead of copying 8 GiB.
 
 **What it pins**: the layout arithmetic (every line of §2), the superblock AAD and the in-block dual-tag layout, the key slot's Argon2id→HKDF→AES-GCM wrapping, the root inode and the root directory's two SIV names, and the nonce/tag placement of the block-layer split region. Changing any offset or derivation string changes this 64-digit hex.
 
@@ -355,14 +355,12 @@ Both platforms run the same cases and keep a normalized output.
 | T4 Unknown version/bits | `rejects_each_kind_of_tamper` (both crates) | L1 |
 | T5 File-name leakage | `strings` scan case (§12 usability) | L2 |
 | T6 Both superblocks on one page | After power loss at least one SB is usable | L4 |
-| T7 Whole-image rollback | Mount an old image → reject (code 3) | L3 |
-| T8 Capsule flip/truncate/header swap | §6 QZSBOX tamper matrix | L1 |
-| T9 `type=2` | `rejects_signed_capsule_outright` | L1 |
-| T10 Cross-machine double write | lease heartbeat 30 s → refuse to mount | L3 |
-| T11 Passphrase residue | dump search + `zeroize` assertions | L1/L3 |
-| T12 Passphrase into GUI/IME | Process-boundary review + passphrase handle table | L3 |
-| T13 Impersonation/replacement/replay | **no technical case**; only message and fingerprint-check prompt acceptance | L2 |
-| T14 Private key theft | untestable; only acceptance that documents and messages say so | — |
-| T15 Concurrent-write divergence | M5 measurement of whether a switch exists | L3 |
+| T7 Capsule flip/truncate/header swap | §6 QZSBOX tamper matrix | L1 |
+| T8 `type=2` | `rejects_signed_capsule_outright` | L1 |
+| T9 Passphrase residue | dump search + `zeroize` assertions | L1/L3 |
+| T10 Passphrase into GUI/IME | Process-boundary review + passphrase handle table | L3 |
+| T11 Impersonation/replacement/replay | No technical test; covered by documented usage preconditions and the fingerprint-check prompt | L2 |
+| T12 Private key theft | No technical test; documented trust assumption | — |
+| T13 Concurrent-write divergence | M5 measurement of whether a switch exists | L3 |
 
 **How to read this**: its purpose is that every delivery can answer "which row did this plug".
