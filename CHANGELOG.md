@@ -16,7 +16,7 @@ on-disk format changes only with a SPEC version bump.
 ### Changed
 
 - One access session per image: a human mount and an agent session exclude each other, and a second session on the same image exits with code 7.
-- The CLI now parses arguments with `clap`; the documented `cancel`, `lease`, `rekey`, and `control` forms are accepted.
+- The CLI now parses arguments with `clap`; the documented `cancel` and `control` forms are accepted.
 - Documentation reframed around the three-state encrypted vault (locked / human mode / agent mode); QZSBOX is documented as a small companion envelope tool and `qzsfs-agent` is listed in the architecture and command surface.
 
 ### Fixed

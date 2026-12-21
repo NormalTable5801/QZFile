@@ -12,4 +12,3 @@ pub(crate) mod inspect;
 pub(crate) mod keys;
 pub(crate) mod mount;
 pub(crate) mod mutate;
-pub(crate) mod refused;

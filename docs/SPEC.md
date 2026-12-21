@@ -241,8 +241,8 @@ Blocks whose plaintext is all zero **are not written to disk**: no ciphertext, n
 The security bound of random nonces constrains the number of **encryptions**, not blocks: rewriting the same block repeatedly keeps consuming nonce budget.
 
 - `write_ops` increments by 1 per successfully encrypted block and is persisted with checkpoints
-- `≥ 2³¹` (50%): `info` and the logs emit a `rekey-soon` warning without blocking mounts
-- `≥ 2³²`: refuse writes, switch to a read-only mount and prompt `qzsfs rekey`; **never silently continue**
+- `≥ 2³¹` (50%): `info` and the logs emit a warning without blocking mounts
+- `≥ 2³²`: refuse writes and switch to a read-only mount; **never silently continue**
 
 ---
 

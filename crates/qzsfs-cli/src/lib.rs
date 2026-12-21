@@ -34,7 +34,6 @@ use commands::info;
 use commands::inspect;
 use commands::mount::{CancelArgs, MountArgs, StatusArgs, UnmountArgs};
 use commands::mutate;
-use commands::refused;
 
 /// 外部可见的退出码别名。
 pub type FinalResult<T> = Result<T, u8>;
@@ -85,10 +84,6 @@ enum Command {
     Recover(Args),
     /// Scan the volume; with -y, apply the safe repairs.
     Fsck(check::FsckArgs),
-    /// Not implemented: refused explicitly (exit 9).
-    Rekey(refused::RefusedArgs),
-    /// Not implemented: refused explicitly (exit 9).
-    Lease(refused::RefusedArgs),
     /// Show an inode's metadata and extents.
     Stat(Args),
     /// Create a directory.
@@ -113,8 +108,8 @@ enum Command {
 /// `help`（clap 自动）与 `version` 不列在这里。
 pub const SUBCOMMANDS: &[&str] = &[
     "create", "passwd", "slot-add", "destroy", "doctor", "bench", "mount", "unmount", "status",
-    "cancel", "info", "ls", "cat", "recover", "fsck", "rekey", "lease", "stat", "mkdir", "rm",
-    "unlink", "rmdir", "mv", "truncate", "put",
+    "cancel", "info", "ls", "cat", "recover", "fsck", "stat", "mkdir", "rm", "unlink", "rmdir",
+    "mv", "truncate", "put",
 ];
 
 /// 解析参数并执行命令；唯一读进程 argv 的地方在这里（经 `qz-cli-support`）。
@@ -163,8 +158,6 @@ fn dispatch(command: Command) -> FinalResult<()> {
         Command::Cat(a) => inspect::cat_cmd(a),
         Command::Recover(a) => check::recover_cmd(a),
         Command::Fsck(a) => check::fsck_cmd(a),
-        Command::Rekey(_) => refused::rekey(),
-        Command::Lease(_) => refused::lease(),
         Command::Stat(a) => inspect::stat_cmd(a),
         Command::Mkdir(a) => mutate::mkdir_cmd(a),
         Command::Rm(a) => mutate::rm_cmd(a),
@@ -239,13 +232,5 @@ mod tests {
         assert_eq!(run_from(["qzsfs", "cat"]), Err(1));
         assert_eq!(run_from(["qzsfs", "ls", "--bogus", "img"]), Err(1));
         assert_eq!(run_from(["qzsfs", "fsck", "img", "-y", "-y"]), Err(1));
-    }
-
-    #[test]
-    fn unimplemented_commands_refuse_with_exit_nine() {
-        assert_eq!(run_from(["qzsfs", "rekey"]), Err(9));
-        assert_eq!(run_from(["qzsfs", "rekey", "qzsfs.bin"]), Err(9));
-        assert_eq!(run_from(["qzsfs", "lease"]), Err(9));
-        assert_eq!(run_from(["qzsfs", "lease", "break", "qzsfs.bin"]), Err(9));
     }
 }

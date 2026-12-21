@@ -278,10 +278,13 @@ fn ops_headroom(r: &mut Report, vol: &Volume) {
     if ops >= 1u64 << 32 {
         r.bad(
             "write_ops",
-            format!("{ops} has reached the limit; rekey is required before writing"),
+            format!("{ops} has reached the limit; create a new volume and copy the data"),
         );
     } else if ops >= 1u64 << 31 {
-        r.bad("write_ops", format!("{ops} is past halfway; rekey soon"));
+        r.bad(
+            "write_ops",
+            format!("{ops} is past halfway; plan to create a new volume and copy the data"),
+        );
     } else {
         r.ok("write_ops", format!("{ops} (limit 2^32)"));
     }

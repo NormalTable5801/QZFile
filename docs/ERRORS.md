@@ -1,7 +1,7 @@
 # Family Error Code Table
 
 > One table governs three CLIs (`qzsfs` / `qzsbox` / `qzsfs-unlock`) and two mount backends. This is the conclusion of D8.
-> Codes 0–7 are shared with QZSBOX and never renumbered; QZSFS adds 8 and 9 on top. The GUI only maps `code → message` and **never defines its own code values**.
+> Codes 0–7 are shared with QZSBOX and never renumbered; QZSFS adds 9. The GUI only maps `code → message` and **never defines its own code values**.
 > Hard rule: **code values are stable, messages may change, meanings must never drift**. Changing one requires a review and a matching update to the message snapshots in §3.
 
 ---
@@ -18,8 +18,7 @@
 | 5 | Unlock failure | ✅ | ✅ | Wrong passphrase or changed Argon2 parameters: retype, do not retry forever |
 | 6 | Unsupported format | ✅ | ✅ | Unknown magic/version/algorithm bits/reserved bits; or v1 meeting `capsule_type=2` |
 | 7 | State conflict | ✅ | ✅ | Target exists, already mounted, or layout fields contradict each other |
-| 8 | Rollback rejected | ✅ | — | The image is older than this machine's record: verify the source, then use `lease break`/recovery |
-| 9 | Manual intervention required | ✅ | — | `write_ops` exhausted and `rekey` needed, self-check invariant failed, rollback record corrupted |
+| 9 | Manual intervention required | ✅ | — | `write_ops` exhausted or self-check invariant failed |
 
 **Codes 3 / 4 / 5 must stay distinct from one another, but 3 must stay uniform inside**: a wrong key and corrupted ciphertext produce the same outward message, otherwise it becomes a padding oracle. In QZSFS, a failed block tag maps to 3, failing to unwrap a key slot maps to 5, and no match among all eight slots maps to 4.
 
