@@ -134,9 +134,7 @@ impl Volume {
         let n = blocks.len() as u64;
         let need_leaf = n > 4;
         if n > 255 {
-            return Err(MountError::Format(
-                "directory exceeds 255 blocks; one extent leaf cannot hold it",
-            ));
+            return Err(MountError::Format("directory exceeds 255 blocks"));
         }
         let mut old_phys = Vec::with_capacity(old_blocks as usize);
         for logic in 0..old_blocks {

@@ -36,7 +36,7 @@ const _: () = assert!(KEY_LEN <= 255 * 32);
 
 /// 32 B 对称密钥。
 ///
-/// 故意不实现 `Copy`、不实现 `Display`：密钥要么被借用，要么被显式 `clone`，
+/// 不派生 `Copy`，也没有 `Display` 实现：密钥要么被借用，要么被显式 `clone`，
 /// 不会在表达式里被无声地复制到栈上的临时变量里。`Drop` 时整块清零。
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Key([u8; KEY_LEN]);

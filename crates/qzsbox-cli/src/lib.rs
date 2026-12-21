@@ -536,7 +536,7 @@ fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), BoxError> {
 ///
 /// 语义（`docs/QZSBOX-SPEC.md` §3）：Unix 上就是 POSIX 权限位，`open` 原样还原；
 /// Windows 没有权限位，只有只读属性：`& 0o444 == 0`（三个读位全关）映射成只读，
-/// 其余**明确忽略**，不假装做到了。
+/// 其余位忽略。
 fn apply_mode(path: &Path, mode: u16) -> Result<(), BoxError> {
     #[cfg(unix)]
     {

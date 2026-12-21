@@ -44,7 +44,7 @@ impl std::fmt::Debug for Attach {
 }
 
 impl Attach {
-    /// 连一个会话。连不上就是连不上：不重试、不假装"马上就绪"。
+    /// 连接会话；失败直接返回错误，不重试。
     pub fn connect(info: &SessionInfo) -> io::Result<Self> {
         let conn = connect(info)?;
         conn.set_read_timeout(Some(Duration::from_millis(200)))?;

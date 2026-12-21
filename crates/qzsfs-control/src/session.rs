@@ -604,7 +604,7 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-/// 这个会话的进程还活着吗？判据按平台给，不假装一边的语义在另一边成立。
+/// 判断会话进程是否存活；各平台使用各自的判定方式。
 ///
 /// - Unix：`/proc/<pid>`（`pid_alive`），Linux 上精确；
 /// - Windows：没有 `/proc`。后端启动时以 `share_mode(0)` 独占 `<id>.lock`，

@@ -470,7 +470,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn summary_is_honest_about_cancel_and_dead_peer() {
+    fn summary_reports_cancel_and_dead_peer_distinctly() {
         let cancelled = Handshake {
             cli_code: Some(2),
             cli_stdout: String::new(),

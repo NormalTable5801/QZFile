@@ -8,8 +8,7 @@
 //! 而且沙箱没有 `/dev/fuse`。这条用例只测**客户端**，协议那头的真后端由
 //! `qzsfs-control` 自己的用例和 `--control-only` 的手工联调覆盖。
 //!
-//! 整文件只在 Unix 上编译：控制通道的 `Conn` 在 Windows 侧是空结构体（G2 未做），
-//! 这条链路本身在 Windows 上尚不存在。
+//! 整文件只在 Unix 上编译：Windows 侧不运行此测试文件。
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

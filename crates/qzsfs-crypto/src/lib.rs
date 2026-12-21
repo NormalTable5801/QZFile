@@ -71,7 +71,7 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// 加密层的失败原因。**故意不细分"口令错"与"槽被改"**。
+/// 加密层的失败原因。不区分"口令错"与"槽被改"。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QsError {
     /// 解锁失败：口令错、槽被篡改、KDF 参数被改：对外一句话，码 5。

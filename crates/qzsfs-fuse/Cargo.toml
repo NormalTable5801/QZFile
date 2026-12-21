@@ -26,7 +26,7 @@ serde_json.workspace = true
 # H4：口令缓冲区用完即擦（文件 / 环境变量 / fd 帧三条来源统一）。
 zeroize.workspace = true
 
-# fuser 0.16 只在 Linux/macOS 上编（Windows 侧要接 WinFsp，尚未实现）。
+# fuser 0.16 只在 Linux/macOS 上编（Windows 侧由 qzsfs-winfsp 接入 WinFsp）。
 # 放到 target 段里，Windows 上这个 crate 就是一具空壳，workspace 才能整体编过。
 [target.'cfg(unix)'.dependencies]
 fuser = { version = "0.16.0", default-features = false, features = ["abi-7-31"] }

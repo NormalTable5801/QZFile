@@ -295,7 +295,7 @@ impl Volume {
         Inode::parse(&plain[slot * 256..slot * 256 + 256])
     }
 
-    /// 列目录。多块目录按逻辑顺序拼起来；`level != 0` 的块一律拒绝。
+    /// 列目录。多块目录按逻辑顺序拼起来；`level` 必须为 0。
     pub fn read_dir(&mut self, ino: u64) -> Result<Vec<DirEntry>, MountError> {
         let node = self.read_inode(ino)?;
         if !node.is_dir() {

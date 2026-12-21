@@ -39,9 +39,7 @@ pub(crate) fn parse_dir_block(
     expect_parent: u64,
 ) -> Result<(u32, Vec<DirEntry>), MountError> {
     if plain[0] != 0 {
-        return Err(MountError::Format(
-            "directory block level is not 0 (multi-level directory B+tree is not implemented)",
-        ));
+        return Err(MountError::Format("invalid directory block level"));
     }
     let count = u32::from_le_bytes([plain[4], plain[5], plain[6], plain[7]]);
     let used = u32::from_le_bytes([plain[8], plain[9], plain[10], plain[11]]);
