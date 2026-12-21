@@ -1,8 +1,8 @@
 # Family Error Code Table
 
-> One table governs three CLIs (`qzsfs` / `qzsbox` / `qzsfs-unlock`) and two mount backends. This is the conclusion of D8.
-> Codes 0–7 are shared with QZSBOX and never renumbered; QZSFS adds 9. The GUI only maps `code → message` and **never defines its own code values**.
-> Hard rule: **code values are stable, messages may change, meanings must never drift**. Changing one requires a review and a matching update to the message snapshots in §3.
+> One table governs three CLIs (`qzsfs` / `qzsbox` / `qzsfs-unlock`) and two mount backends.
+> Codes 0–7 are shared with QZSBOX and never renumbered; QZSFS adds 9. The GUI maps `code → message` and does not define its own code values.
+> Code values are stable, messages may change, and meanings do not drift. Changing a message requires a matching update to the message snapshots in §3.
 
 ---
 
@@ -20,15 +20,15 @@
 | 7 | State conflict | ✅ | ✅ | Target exists, already mounted, or layout fields contradict each other |
 | 9 | Manual intervention required | ✅ | — | `write_ops` exhausted or self-check invariant failed |
 
-**Codes 3 / 4 / 5 must stay distinct from one another, but 3 must stay uniform inside**: a wrong key and corrupted ciphertext produce the same outward message, otherwise it becomes a padding oracle. In QZSFS, a failed block tag maps to 3, failing to unwrap a key slot maps to 5, and no match among all eight slots maps to 4.
+Codes 3, 4 and 5 must stay distinct from one another, while 3 must stay uniform inside: a wrong key and corrupted ciphertext produce the same outward message, otherwise it becomes a padding oracle. In QZSFS, a failed block tag maps to 3, failing to unwrap a key slot maps to 5, and no match among all eight slots maps to 4.
 
-`qzsfs-agent` reuses the same family codes: 1 usage / invalid policy, 2 I/O, 3 crypto or audit failure, and 7 state conflict (image locked by another session, session already ended). Policy denials inside an MCP session are **not** process exit codes; they are tool results with `isError: true` and a `reason: message` text (see `docs/AGENT-MODE.md`).
+`qzsfs-agent` reuses the same family codes: 1 usage / invalid policy, 2 I/O, 3 crypto or audit failure, and 7 state conflict (image locked by another session, session already ended). Policy denials inside an MCP session are tool results with `isError: true` and a `reason: message` text, not process exit codes (see `docs/AGENT-MODE.md`).
 
 ---
 
 ## 2. errno mapping (used by mount backends)
 
-core produces only family error codes; the backend translates them into POSIX errno. **The same operation must yield the same errno on both ends** (Strict Profile).
+core produces only family error codes; the backend translates them into POSIX errno. The same operation yields the same errno on both ends (Strict Profile).
 
 | Scenario | errno | Source |
 |---|---|---|
@@ -53,7 +53,7 @@ Three branches that must never appear: `EBUSY` for "deleting/renaming an open fi
 > Every message below is the literal text the CLI prints. CLI text is English (see `CONTRIBUTING.md` §User-visible strings);
 > `docs/` quotes it verbatim, so a change to the wording is a change to this section.
 
-1. A successful `qzsbox open` says only "**authentication passed: content intact, untampered**" (followed by the plaintext size in parentheses), and **must not** contain "from/sender/verified identity".
+1. A successful `qzsbox open` says only "authentication passed: content intact, untampered" (followed by the plaintext size in parentheses), and does not contain "from/sender/verified identity".
 2. `qzsbox inspect` always prints "anonymous delivery: origin cannot be verified" for `type=1`.
 3. Output for 100 wrong passphrases must be word-for-word identical (exit code 5), with no "getting closer/try again".
 4. When `qzsfs info` runs without `-k`, the usage column prints "passphrase required" rather than guessing a number.

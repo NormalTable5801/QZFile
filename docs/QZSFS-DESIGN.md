@@ -1,26 +1,26 @@
 # QZSFS (QZSafeFileSystem) Design
 
-> Goal: a **three-state encrypted vault** carried in a single `.bin` image. Locked: only the image and public header exist. Human mode (this document): a standard file system read and written directly by ordinary programs on Windows (as a drive letter) and Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend). Agent mode (`qzsfs-agent`, detailed in "AGENT-MODE.md"): the key is held by the broker and only path-policy-allowed operations are exposed over MCP, with no mount. Human and agent modes are peer access states, mutually exclusive per image; switching is initiated by the owner.
+> Goal: a three-state encrypted vault carried in a single `.bin` image. Locked: only the image and public header exist. Human mode (this document): a standard file system read and written directly by ordinary programs on Windows (as a drive letter) and Linux (as a FUSE mount point; Arch is the reference platform, Ubuntu 22.04+ shares the same backend). Agent mode (`qzsfs-agent`, detailed in "AGENT-MODE.md"): the key is held by the broker and only path-policy-allowed operations are exposed over MCP, with no mount. Human and agent modes are peer access states, mutually exclusive per image; switching is initiated by the owner.
 
 ---
 
-## 1. Summary of conclusions
+## 1. Design overview
 
-| Decision | Conclusion | Rationale |
+| Decision | Choice | Rationale |
 |---|---|---|
-| Language | **Rust (one workspace, two backends)** | Parsing on-disk structures means handling large numbers of untrusted offsets/lengths, and memory safety removes a whole class of bugs; the RustCrypto ecosystem has audited AEAD/Argon2; `fuser` and `winfsp` bindings are mature; one core compiles to both platforms |
-| Image | Single `.bin` file, nominal capacity default **8 GiB** (64 MiB–16 TiB at creation, 4 KiB aligned); sparse, physical usage grows with writes, capacity ceiling fixed at creation | Easy to copy/back up/store on cloud drives; no need to occupy the disk up front; growing means creating a new image and migrating |
+| Language | Rust (one workspace, two backends) | Parsing on-disk structures means handling large numbers of untrusted offsets/lengths, and memory safety removes a whole class of bugs; the RustCrypto ecosystem has audited AEAD/Argon2; `fuser` and `winfsp` bindings are mature; one core compiles to both platforms |
+| Image | Single `.bin` file, nominal capacity default 8 GiB (64 MiB–16 TiB at creation, 4 KiB aligned); sparse, physical usage grows with writes, capacity ceiling fixed at creation | Easy to copy/back up/store on cloud drives; no need to occupy the disk up front; growing means creating a new image and migrating |
 | Blocks and layout | 4 KiB logical blocks, ext4-style superblock + bitmaps + inode table + extent tree | Structure can be checked against textbooks, yet supports large files with low fragmentation |
-| Encryption granularity | **Independent AEAD per block** (fixed AES-256-GCM), random nonce stored with the block | Enables random read/write and natural parallelism; one corrupt block does not affect others; no plaintext residue in a static image |
-| Keys | Argon2id derives KEK → wraps a random DEK; **multiple key slots** | Changing the passphrase rewrites only a slot, not the whole disk; passphrase + key file two-factor |
+| Encryption granularity | Independent AEAD per block (fixed AES-256-GCM), random nonce stored with the block | Enables random read/write and natural parallelism; one corrupt block does not affect others; no plaintext residue in a static image |
+| Keys | Argon2id derives KEK → wraps a random DEK; multiple key slots | Changing the passphrase rewrites only a slot, not the whole disk; passphrase + key file two-factor |
 | Consistency | Block-level redo journal (WAL, itself encrypted) + dual superblocks + offline fsck | Automatic recovery after power loss or a killed process; the journal leaks no plaintext |
-| Windows | **WinFsp** (user-mode file system, mounted as `Z:` or a directory) | Windows has no native FUSE; WinFsp is the de facto standard, with transparent access from Explorer and any program |
-| Linux | **FUSE3** (`fuser`), mounted at `~/qzsfs` or `/mnt/qzsfs`, usable in fstab/systemd; Arch is the reference platform, Ubuntu 22.04+ uses the same backend | Daily use without root, with semantics closest to POSIX |
-| Compatibility | **Strict Profile, single mode: zero semantic degradation, no switches** (sole exception in 7.4.4) | The feature set is the intersection of both platforms; outside it, both ends reject consistently; no "degrade if the platform cannot" branch exists in the code (7.4) |
-| Positioning | A self-built, teachable, controllable **three-state encrypted vault**: locked, human mode (mount), agent mode (MCP broker) | Format and semantics entirely our own: modifiable and auditable; the cost is owning the correctness risk |
+| Windows | WinFsp (user-mode file system, mounted as `Z:` or a directory) | Windows has no native FUSE; WinFsp is the de facto standard, with transparent access from Explorer and any program |
+| Linux | FUSE3 (`fuser`), mounted at `~/qzsfs` or `/mnt/qzsfs`, usable in fstab/systemd; Arch is the reference platform, Ubuntu 22.04+ uses the same backend | Daily use without root, with semantics closest to POSIX |
+| Compatibility | Strict Profile, single mode: zero semantic degradation, no switches (sole exception in 7.4.4) | The feature set is the intersection of both platforms; outside it, both ends reject consistently; no "degrade if the platform cannot" branch exists in the code (7.4) |
+| Positioning | A self-built, teachable, controllable three-state encrypted vault: locked, human mode (mount), agent mode (MCP broker) | Format and semantics entirely our own: modifiable and auditable; the cost is owning the correctness risk |
 | Access states | Human mode (WinFsp / FUSE3 mount) or agent mode (`qzsfs-agent` path-policy broker over MCP); one image runs at most one at a time | Human and agent modes are peers over the same `.bin`; no mount is needed for agent mode |
 
-**Architecture**: `qzsfs-core` (an OS-independent FS kernel + crypto layer) exposes POSIX semantics upward and reads/writes the `.bin` downward through a `BlockDevice` trait. Above the core sit two kinds of adapters: the thin WinFsp / FUSE3 file-system adapters for human mode, and `qzsfs-agent` for agent mode (which uses core directly, without WinFsp or FUSE). The OS adapters **only translate protocols, never fix semantics** (a direct consequence of Strict Profile).
+Architecture: `qzsfs-core` (an OS-independent FS kernel + crypto layer) exposes POSIX semantics upward and reads/writes the `.bin` downward through a `BlockDevice` trait. Above the core sit two kinds of adapters: the thin WinFsp / FUSE3 file-system adapters for human mode, and `qzsfs-agent` for agent mode (which uses core directly, without WinFsp or FUSE). The OS adapters translate protocols and leave all semantic decisions to the core (a consequence of Strict Profile).
 
 ---
 
@@ -31,7 +31,7 @@
 1. Files: create, open, read, write, append, truncate, sparse, `fallocate`, `SEEK_DATA/HOLE`, 64-bit size, `fsync`, file locks.
 2. Directories: `readdir(plus)`, atomic `rename` (including across directories), correct `.`/`..` semantics.
 3. Links: hard links (link count), symlinks (≤ 60 B inline, otherwise a data block).
-4. Metadata: `stat/statfs`, permission bits (bits preserved, execution semantics not enabled), owner (fixed for a single-user volume), **100 ns** timestamps + creation time, volume label.
+4. Metadata: `stat/statfs`, permission bits (bits preserved, execution semantics not enabled), owner (fixed for a single-user volume), 100 ns timestamps + creation time, volume label.
 5. Consistency: write-ahead journal, crash recovery, offline `fsck` (check / auto-repair), read-only mounts.
 6. Encryption: passphrase/key-file unlock, add/remove key slots, whole-volume wipe (fast key destruction).
 7. Operations and lifecycle: `create / mount / status / unmount / info / doctor / passwd / fsck / bench / recover / destroy / cancel` (authoritative command table in §10); the human and agent access states add `qzsfs mount` and `qzsfs-agent` respectively, while core operations such as create, fsck and offline reads remain shared.
@@ -39,11 +39,11 @@
 
 ### 2.2 Threat model
 
-**Protection goals**: when the image file is copied away, synced to a cloud drive, on a stolen laptop, or read offline from the disk, the attacker learns no file names, directory structure, file contents, or file sizes (approximately).
+Protection goals: when the image file is copied away, synced to a cloud drive, on a stolen laptop, or read offline from the disk, the attacker learns no file names, directory structure, file contents, or file sizes (approximately).
 
-**Not protected**: runtime attacks while mounted and unlocked (memory scraping, keyloggers, malicious processes), admin/root privileges, side channels (power, cache timing), and traffic-analysis-level inference of sizes/access patterns.
+Not protected: runtime attacks while mounted and unlocked (memory scraping, keyloggers, malicious processes), admin/root privileges, side channels (power, cache timing), and traffic-analysis-level inference of sizes/access patterns.
 
-**Key constraints**: keys exist in memory only after unlock, with `zeroize` and dumps prohibited.
+Key constraints: keys exist in memory only after unlock, with `zeroize` and dumps prohibited.
 
 ---
 
@@ -83,17 +83,17 @@ Application (Explorer / cp / vim / git …)
 ```
 
 Design principles:
-- **core knows neither Windows nor Linux**, only three traits — `BlockDevice` + `Clock` + `Rng` — so the full unit-test suite runs on an in-memory device with no real mount.
-- All on-disk structure access goes through `qzsfs-format`'s bounds-checked accessors (`read_u32_at` etc. returning `Result`); **`unsafe` pointer casts are forbidden**; the fuzz targets are exactly these accessors.
+- Core depends on neither Windows nor Linux, only on three traits (`BlockDevice`, `Clock`, `Rng`), so the full unit-test suite runs on an in-memory device with no real mount.
+- All on-disk structure access goes through `qzsfs-format`'s bounds-checked accessors (`read_u32_at` etc. returning `Result`); `unsafe` pointer casts are forbidden; the fuzz targets are exactly these accessors.
 - Encryption happens in the block layer beneath core: core sees "4 KiB plaintext block numbers" and the data is encrypted transparently on write. That puts journal, bitmaps, inode tables, and directory blocks under protection automatically, with no per-structure crypto.
-- **Both OS adapters only translate protocols, never fix semantics**. This is the structural result of Strict Profile: all semantic decisions have exactly one path, in core, and the adapters have no "probe platform capability + branch" (the sole exception is the WinFsp driver-level byte lock, see 7.4.4).
-- **Two access paths over one core.** Human mode uses the WinFsp / FUSE3 adapters; agent mode uses `qzsfs-agent` directly over `qzsfs-core` with a default-deny path policy, quotas, TTL, an audit chain, and a stdio MCP bridge. Agent mode does not require WinFsp or FUSE, and the per-image lock keeps the two modes from overlapping.
+- OS adapters translate protocols and leave all semantic decisions to core, with no platform capability probing (the sole exception is the WinFsp driver-level byte lock, see 7.4.4).
+- Two access paths share one core. Human mode uses the WinFsp / FUSE3 adapters; agent mode uses `qzsfs-agent` directly over `qzsfs-core` with a default-deny path policy, quotas, TTL, an audit chain, and a stdio MCP bridge. Agent mode does not require WinFsp or FUSE, and the per-image lock keeps the two modes from overlapping.
 
 ---
 
 ## 4. On-disk layout
 
-The byte-level layout — constants, regions, superblock, key slots, inode, directories, journal, offsets and mount order — is owned by [SPEC.md](SPEC.md). The design-level constraints are: one sparse `.bin` image per volume, fixed 4 KiB logical blocks, and capacity fixed at creation.
+Constants, regions, superblock, key slots, inode, directories, journal, offsets and mount order are specified in [SPEC.md](SPEC.md). At the design level, a volume is one sparse `.bin` image with fixed 4 KiB logical blocks and a capacity fixed at creation.
 
 ## 5. Cryptographic design (core chapter)
 
@@ -115,11 +115,11 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 ### 5.2 Block encryption
 
-- Algorithm: **fixed AES-256-GCM**, no suite selection. Without AES-NI it falls back to a software implementation: slower, but the ciphertext format and decryption results are identical — a performance difference, not a compatibility difference.
-- nonce: 12 B **random** per block, stored with the block (not derived from the block number, avoiding nonce reuse caused by block reallocation).
+- Algorithm: fixed AES-256-GCM, with no suite selection. Without AES-NI it falls back to a software implementation: slower, but the ciphertext format and decryption results are identical, a performance difference rather than a compatibility difference.
+- nonce: 12 B random per block, stored with the block (not derived from the block number, avoiding nonce reuse caused by block reallocation).
 - AAD: `physical_block_id(8) || block_class(1) || 0×7` → a block moved elsewhere or interpreted as another type fails authentication. `block_class` is a fixed enum: data / meta / journal / super.
 - At most 2³² blocks per key (16 TiB); beyond that writes are refused.
-- **Sparse inside the volume**: all-zero blocks never hit disk (sparse); reads return a zero page and skip decryption — at the cost of leaking "this region is empty", which is acceptable. This is **fixed behavior with no off switch**: adding `--no-sparse` would introduce a second on-disk mode, violating zero degradation (7.4.2).
+- Sparse inside the volume: all-zero blocks are not written to disk; reads return a zero page and skip decryption, at the cost of leaking "this region is empty", which is acceptable. Sparse is the only on-disk behavior and has no switch; a second mode would violate zero degradation (7.4.2).
 
 ### 5.3 File names and metadata
 
@@ -141,7 +141,7 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 ### 5.5 Cryptographic implementation constraints
 
-- Only audited crates: `aes-gcm`, `chacha20poly1305`, `aes-siv`, `argon2`, `hkdf`, `sha2`, `blake3`, `zeroize`, `subtle`, `rand_chacha`. **No cryptographic primitive is implemented in-house.**
+- Only audited crates: `aes-gcm`, `chacha20poly1305`, `aes-siv`, `argon2`, `hkdf`, `sha2`, `blake3`, `zeroize`, `subtle`, `rand_chacha`. No cryptographic primitive is implemented in-house.
 - Constant-time comparison uses `subtle`; passphrase comparison and KCV checks all go through it.
 - Test vectors: NIST GCM (including 96-bit IV and empty-AAD cases), RFC 5297 SIV, RFC 9106 Argon2id, all in CI.
 - Every commit runs `cargo deny` (licenses/vulnerabilities) and `cargo audit`.
@@ -150,11 +150,11 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 ## 6. Consistency and recovery
 
-1. **Write path**: core modifies a block → the new ciphertext block goes to the journal (`data`) → `commit` is written → `fdatasync` → a background checkpoint writes it back to its home location → the superblock's `journal_head` and `seq` are updated.
-2. **Sync mode is fixed at `ordered`** (metadata first, data after), with no `--sync` switch: letting users lower durability would open a bypass for "crash damage", conflicting with Strict Profile's single mode.
-3. **Recovery**: scan the journal tail before mounting and replay committed transactions; the `--recover` subcommand runs offline and prints a report.
-4. **fsck**: phase 1 verifies all magic/AEAD and both superblock copies; phase 2 walks inodes and extents to build the "should-be bitmap" and compares it with the on-disk bitmap; phase 3 verifies link counts, directory-tree reachability, and orphan inodes → moved into `lost+found`; phase 4 rewrites bitmaps and counts. `-n` checks only, `-y` repairs automatically.
-5. **Crash testing**: 200 `kill -9`s and 200 direct power cuts (`virsh destroy`) inside a QEMU VM; after every reboot `fsck` must report zero errors and sampled file hashes must match.
+1. Write path: core modifies a block → the new ciphertext block goes to the journal (`data`) → `commit` is written → `fdatasync` → a background checkpoint writes it back to its home location → the superblock's `journal_head` and `seq` are updated.
+2. Sync mode is fixed at `ordered` (metadata first, data after), with no `--sync` switch: letting users lower durability would open a bypass for "crash damage", conflicting with Strict Profile's single mode.
+3. Recovery: scan the journal tail before mounting and replay committed transactions; the `--recover` subcommand runs offline and prints a report.
+4. fsck: phase 1 verifies all magic/AEAD and both superblock copies; phase 2 walks inodes and extents to build the "should-be bitmap" and compares it with the on-disk bitmap; phase 3 verifies link counts, directory-tree reachability, and orphan inodes → moved into `lost+found`; phase 4 rewrites bitmaps and counts. `-n` checks only, `-y` repairs automatically.
+5. Crash testing: see [TEST-PLAN.md](TEST-PLAN.md) §5.1 and §8.
 
 ---
 
@@ -170,8 +170,8 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 | `O_DIRECT` | The flag is consistently ignored on both ends (no promise to bypass the cache); I/O still goes through the encryption layer |
 | File locks | core maintains a `(inode, owner, range, type)` lock table supporting POSIX advisory locks and `flock`; no mandatory locks |
 | `xattr` | Not provided; `ENOTSUP` on both ends |
-| Timestamps | **100 ns granularity** (aligned with FILETIME); `crtime` stored separately; `relatime` implemented by core, not delegated to the OS |
-| Permissions | core checks mode bits uniformly; the owner of a single-user volume is fixed; **root does not bypass** (same rule as on Windows) |
+| Timestamps | 100 ns granularity (aligned with FILETIME); `crtime` stored separately; `relatime` implemented by core, not delegated to the OS |
+| Permissions | core checks mode bits uniformly; the owner of a single-user volume is fixed; root does not bypass (same rule as on Windows) |
 
 ### 7.2 Windows adapter (WinFsp layer)
 
@@ -181,14 +181,14 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 | Case | Fixed "preserve case + ASCII-insensitive", the same rule as Linux, with no mode-mismatch branch |
 | Cache incoherence | Short `FileInfoTimeout` + `FlushAndPurgeOnCleanup`; external changes become visible after an Explorer refresh |
 | Delete semantics | No recycle bin (delete means unlink); deleting/renaming an open file is allowed (unified POSIX semantics) |
-| Share modes | **Windows share modes are ignored**; open semantics are unified as POSIX with no `EBUSY` branch |
+| Share modes | Windows share modes are ignored; open semantics are unified as POSIX with no `EBUSY` branch |
 | Name restrictions | Rejected uniformly by core (Linux rejects too); the backend does no second filtering; reserved names are rejected outright, never dodged with a suffix |
 | Locks | Driver-level byte locks (mandatory) + core's advisory lock table; this is the only irreducible non-equivalence (7.4.4) |
 | Long paths | `\\?\Z:\` supported; the path limit is uniformly 4096 bytes in core (7.4.2) |
 
 ### 7.3 Linux adapter (FUSE3 layer, Arch as reference platform)
 
-- `fuser` with multiple threads; `-o allow_other`, `auto_unmount`; **no `default_permissions`** — permission checks live in core, avoiding the kernel's root-bypass semantics and keeping parity with Windows.
+- `fuser` with multiple threads; `-o allow_other`, `auto_unmount`; `default_permissions` is not used, because permission checks live in core, which avoids the kernel's root-bypass semantics and keeps parity with Windows.
 - Mounts fixed at `nosuid,nodev`, so setuid/setgid bits are consistently ineffective on both ends.
 - One `fstab` line: `/home/u/qzsfs.bin /mnt/qzsfs fuse.qzsfs user,noauto 0 0`; a systemd user unit is provided too.
 - Packaging via `PKGBUILD`, depending on `fuse3` and `rust` (build time).
@@ -198,13 +198,13 @@ random DEK (32 B, CSPRNG) ◄─────────────────
 
 #### 7.4.1 A decidable definition of "zero degradation"
 
-> For the same `.bin`, on Windows and Linux (Arch / Ubuntu), **the set of executable operations is exactly the same, and every operation's result (return code, metadata, bytes) is exactly the same**. Any operation that "works on A but not on B" is degradation and must not exist. The only exception is the mandatory nature of WinFsp's driver-level byte locks (7.4.4): it changes neither format nor data nor return codes, and only affects whether "undisciplined concurrent writes" are stopped by the kernel.
+> For the same `.bin`, on Windows and Linux (Arch / Ubuntu), the set of executable operations is exactly the same, and every operation's result (return code, metadata, bytes) is exactly the same. Any operation that "works on A but not on B" is degradation and must not exist. The only exception is the mandatory nature of WinFsp's driver-level byte locks (7.4.4): it changes neither format nor data nor return codes, and only affects whether "undisciplined concurrent writes" are stopped by the kernel.
 
-Corollary: divergences are not resolved by runtime negotiation but by **intersecting capabilities**. Inside the intersection both ends implement fully; outside it, **both ends consistently do not provide**. Hence no "platform does not support → degrade" branch exists in the code.
+Corollary: divergences are resolved by intersecting capabilities. Inside the intersection both ends implement fully; outside it both ends refuse. Hence the code has no "platform does not support → degrade" branch.
 
 #### 7.4.2 The only way to create a volume (no tunable parameters)
 
-The creation command is only `qzsfs create <file> --size <n>`; there is **no** `--portable`, `--case-sensitive`, or `--cipher` switch.
+The creation command is `qzsfs create <file> --size <n>`, with no `--portable`, `--case-sensitive` or `--cipher` switch.
 
 | Rule | Fixed value | How both ends stay identical |
 |---|---|---|
@@ -212,16 +212,16 @@ The creation command is only `qzsfs create <file> --size <n>`; there is **no** `
 | Case | preserve case + ASCII-insensitive (`A`≡`a`), non-ASCII exact match | The only rule accepted by both Explorer and Linux tools; the fold table covers A–Z only |
 | Name length | ≤ 255 UTF-16 code units | Counted in UTF-16, avoiding two different metrics |
 | Path length | ≤ 4096 bytes, component ≤ 255 | The intersection of Linux `PATH_MAX` and WinFsp long paths |
-| Timestamps | **100 ns granularity** | Aligned with FILETIME; Linux stores and reads at 100 ns too |
+| Timestamps | 100 ns granularity | Aligned with FILETIME; Linux stores and reads at 100 ns too |
 | Permissions | single-user volume: owner fixed to the creator; `chmod` mode judged uniformly by core | Decision logic only in core; hosts only display |
 | Open semantics | pure POSIX: ignore Windows share modes; deleting/renaming an open file allowed | No `EBUSY` branch in the backend |
 | Locks | advisory, single lock table in core | See 7.4.4 |
 | Symlinks | enabled; Windows requires Developer Mode | A mount prerequisite; mount is refused when unmet |
-| Extended attributes | **not provided**, `ENOTSUP` on both ends | Consistent rejection |
-| immutable / append-only | **not provided**, `ENOTSUP` on both ends | Windows cannot express them |
+| Extended attributes | not provided, `ENOTSUP` on both ends | Consistent rejection |
+| immutable / append-only | not provided, `ENOTSUP` on both ends | Windows cannot express them |
 | setuid / setgid / sticky | bits preserved, execution semantics ineffective on both ends (Linux mounts `nosuid,nodev`) | Consistently ineffective rather than effective on one side |
 | Encryption | fixed AES-256-GCM, no selectable suite | Software fallback without hardware acceleration; only a speed difference |
-| Sparse files | supported, identical on both ends; **no off switch** (sparse is the only on-disk behavior) | |
+| Sparse files | supported, identical on both ends; no switch (sparse is the only on-disk behavior) | |
 | `O_DIRECT` | consistently ignored on both ends | No promise to bypass the cache |
 | `mmap` | supported; `truncate` while mapped returns `EBUSY` on both ends | |
 
@@ -237,12 +237,12 @@ The creation command is only `qzsfs create <file> --size <n>`; there is **no** `
 
 #### 7.4.4 The one residual: mandatory locks
 
-WinFsp's byte-range locks are enforced **in the driver** and cannot be turned off from the file system side; Linux FUSE can only offer advisory locks. So concurrent I/O that violates a lock is rejected by the kernel on Windows and allowed on Linux.
+WinFsp's byte-range locks are enforced in the driver and cannot be turned off from the file system side; Linux FUSE can only offer advisory locks. So concurrent I/O that violates a lock is rejected by the kernel on Windows and allowed on Linux.
 
 - Impact: it changes neither the on-disk format nor the data, only whether "undisciplined concurrent writes" are stopped.
 - There is also a purely presentational difference: Explorer does not show uid/gid/mode or the hard-link count. That affects only visual inspection, not any API behavior, and does not count as degradation.
 - Handling: no adapter code (it cannot be adapted); document it in the docs and in `info` as the known sole non-equivalence.
-- M5 verification: confirm whether WinFsp offers a parameter that fully disables byte locks. If it does, this item disappears too and the residual goes to zero.
+- Unverified: whether WinFsp offers a parameter that fully disables byte locks. If it does, this residual disappears as well.
 
 #### 7.4.5 Per-image concurrency lock
 
@@ -267,17 +267,17 @@ WinFsp's byte-range locks are enforced **in the driver** and cannot be turned of
 
 ### 8.2 Means
 
-1. **Block cache**: LRU, default 256 MiB (configurable), caching plaintext blocks; dirty blocks coalesce into contiguous writes.
-2. **Read-ahead**: sequential detection per file, starting at 128 KiB, doubling to 4 MiB on hits; falls back in random mode.
-3. **Parallel encryption**: large I/O is split by block across a `rayon` thread pool, with a 1 MiB per-request cap (FUSE max 128 KiB/request; WinFsp can be larger).
-4. **Write coalescing**: merge small writes from the same transaction into sequential journal writes, reducing `fsync` count.
-5. **Allocator**: locality-based allocation in "block groups" (similar to ext4 flex_bg) to reduce fragmentation; sequential writes prefer appending to the tail of the previous extent.
-6. **Zero copy**: `BlockDevice` does `pread/pwrite` directly against `Vec<u8>` buffers, avoiding repeated copies; Windows uses overlapped `ReadFile` I/O.
-7. **Benchmarks**: `fio` (Linux), `diskspd` (Windows), and the built-in `qzsfs bench` (identical methodology across platforms).
+1. Block cache: LRU, default 256 MiB (configurable), caching plaintext blocks; dirty blocks coalesce into contiguous writes.
+2. Read-ahead: sequential detection per file, starting at 128 KiB, doubling to 4 MiB on hits; falls back in random mode.
+3. Parallel encryption: large I/O is split by block across a `rayon` thread pool, with a 1 MiB per-request cap (FUSE max 128 KiB/request; WinFsp can be larger).
+4. Write coalescing: merge small writes from the same transaction into sequential journal writes, reducing `fsync` count.
+5. Allocator: locality-based allocation in "block groups" (similar to ext4 flex_bg) to reduce fragmentation; sequential writes prefer appending to the tail of the previous extent.
+6. Zero copy: `BlockDevice` does `pread/pwrite` directly against `Vec<u8>` buffers, avoiding repeated copies; Windows uses overlapped `ReadFile` I/O.
+7. Benchmarks: `fio` (Linux), `diskspd` (Windows), and the built-in `qzsfs bench` (identical methodology across platforms).
 
 ### 8.3 Known performance costs
 
-- A user-mode FS has 1–2 context switches per I/O, so small 4K random I/O loses 20–40% versus native NTFS/ext4 — an inherent WinFsp/FUSE cost, not an implementation problem.
+- A user-mode FS has 1–2 context switches per I/O, so small 4K random I/O loses 20–40% versus native NTFS/ext4; this is an inherent WinFsp/FUSE cost, not an implementation problem.
 - Encryption raises CPU usage; on low-power machines sequential throughput hits the CPU limit before the disk limit.
 - Directory `readdir` is in ciphertext order, so some name-sorting tools will see "disorder".
 
@@ -301,17 +301,16 @@ qzsfs/
 │  ├─ qzsfs-agent/              # agent-mode broker: path policy, quotas, TTL, HMAC audit chain, IPC, MCP bridge
 │  ├─ qzsfs-cli/                # qzsfs executable: create/mount/status/unmount/info/doctor/passwd/fsck/bench/recover/destroy
 │  └─ qzsfs-gui/ · qzsfs-unlock/  # eframe frontend + separate passphrase process (windows built only with `--features gui`)
-│                                # integration/property/fuzz/crash-injection cases live under each crate's tests/
-│                                # property tests, tamper matrix, golden vectors live under each crate's tests/
+│                                # integration, property, fuzz and crash-injection cases live under each crate's tests/
 ├─ docs/
-│  └─ SPEC.md                 # byte-level format specification (§4 of this document expanded into a formal spec)
+│  └─ SPEC.md                 # byte-level format specification
 └─ packaging/
    ├─ windows/                # WinFsp prerequisite check + zip/MSI
    ├─ arch/PKGBUILD
    └─ deb/                    # Ubuntu 22.04 baseline
 ```
 
-Feature flags: `--features fuse` / `winfsp`; by default only core + CLI are built (CI runs the full test suite on Linux, and the Windows runner builds core + winfsp and runs smoke tests).
+Feature flags: `--features fuse` / `winfsp`; by default only core + CLI are built (CI runs the full test suite on Linux, and the Windows runner builds core + winfsp and runs smoke tests). Toolchain, system dependencies and the crate allowlist are listed in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ---
 
@@ -359,56 +358,30 @@ qzsfs-agent audit verify qzsfs.bin
 
 ---
 
-## 11. Milestones (assume one person, 4–6 hours a day — estimates, not commitments)
-
-| Phase | Scope | Deliverable | Acceptance | Duration |
-|---|---|---|---|---|
-| **M0 spec freeze** | Freeze Strict Profile, byte-level SPEC, capacity and sparse creation rules, threat model, error code table, test plan | A reviewable `docs/SPEC.md` | Struct size/offset self-checks pass; every rule in 7.4 has a corresponding test case; no compatibility switch exists in the CLI (`--control` / `--events` and similar control-plane parameters change neither format nor semantics) | 3 days |
-| **M1 crypto layer** | Argon2id, AEAD, SIV, key slots, zeroize | `qzsfs-crypto` + test vectors | All RFC/NIST vectors pass; changing the passphrase invalidates the old one; flipping any byte always fails | 4 days |
-| **M2 read-only FS** | Format parsing, inode, directories, extents, block cache, FUSE read-only mount | A read-only volume that can `ls/cat` | Can read a 100k-file volume generated by `mkfs`; `fsck -n` zero errors | 8 days |
-| **M3 full write path** | Create/write/truncate/rename/link/permissions/locks/statfs | Read-write FUSE backend | POSIX test set (`pjdfstest` subset + 120 in-house cases) all green; an 8 GiB image's physical usage is far below nominal capacity after creation and grows by block after writing 1 GiB | 10 days |
-| **M4 consistency** | journal, checkpoints, crash recovery, fsck repair | `qzsfs-journal` + `fsck` | 200 power cuts with zero data loss; `fsck` recovers from injected corruption | 6 days |
-| **M5 Windows mount** | WinFsp backend, drive letters, POSIX open semantics, prerequisite checks, cache flush | A usable `Z:` drive | Explorer copies 1 GiB without hanging; VS Code / git work; mount is refused with guidance when Developer Mode is missing; both ends byte-identical | 8 days |
-| **M6 performance** | Read-ahead, write coalescing, parallel encryption, allocator tuning, benchmarks | Performance report | Reaches ≥ 80% of the §8.1 table | 6 days |
-| **M7 polish and delivery** | Packaging, docs, examples, cross-platform interoperability verification | zip/PKGBUILD/deb + user manual | The same `.bin` written on Windows and read on Arch/Ubuntu matches byte for byte in content and metadata | 5 days |
-
-Total ≈ 50 working days (about 10 weeks). **A demoable read-only mount exists at the end of M2 (about week 3)**, and a full read-write volume at the end of M3, ready for early acceptance.
-
----
-
-## 12. Test and acceptance checklist
-
-Acceptance criteria, test layers and matrices are owned by [TEST-PLAN.md](TEST-PLAN.md).
-
-## 13. Risk register
+## 11. Risks and mitigations
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| WinFsp install needs admin (current session is non-admin) | Blocks M5 | One UAC prompt at install; on failure, temporarily use a directory mount or the CLI; the first four phases are not blocked |
+| WinFsp install needs admin (current session is non-admin) | Blocks the Windows mount | One UAC prompt at install; without it, the CLI and the Linux FUSE mount remain usable |
 | Encryption plus journal explodes complexity | High | The journal stores only "already-encrypted final blocks", so recovery is fully decoupled from encryption (replay just writes blocks, never touching plaintext) |
-| Strict Profile cuts xattr/ADS/immutable/setuid/mandatory locks, breaking some tools | Medium-high | The feature set is the intersection of both platforms and cannot satisfy both; the docs list affected software, and a compatibility survey with your actual toolchain runs before M0 |
+| Strict Profile cuts xattr/ADS/immutable/setuid/mandatory locks, breaking some tools | Medium-high | The feature set is the intersection of both platforms and cannot satisfy both; the docs list affected software, and the toolchain actually in use should be surveyed before adopting the profile |
 | Unified limits change Linux habits (`:` unusable, 100 ns precision, 4096-byte paths) | Medium | That is the price of zero difference, identical on both ends; `create` prints a profile summary when done |
-| Two ends / multiple machines writing the same image concurrently cause corruption | **Extremely high** | Per-image exclusive lock (§7.4.5) |
+| Two ends / multiple machines writing the same image concurrently cause corruption | Extremely high | Per-image exclusive lock (§7.4.5) |
 | Misuse of the ASCII case-fold boundary (non-ASCII exact match) | Low | Fold A–Z only; `info` always shows `casefold=ascii`; the docs give examples |
-| Lock enforcement is stronger than Linux (WinFsp driver layer) | Medium | The only irreducible item; log it and mark it in the docs; M5 verifies whether it can be disabled |
+| Lock enforcement is stronger than Linux (WinFsp driver layer) | Medium | The only irreducible item; documented in the docs and in `info` as the known sole non-equivalence (see §7.4.4) |
 | Argon2 unlock fails on low-memory machines | Medium | Default slots do not lower parameters; use a key-file slot; a low-spec slot must be created explicitly and is marked `weak-slot` by `info` (not a default path) |
 | User-mode FS small-I/O performance shortfall | Medium | Large-request coalescing, block cache, read-ahead; state the expected gap versus a native FS clearly |
 | Keys reach the page file / core dump | High | `zeroize`, dumps disabled at startup; documented |
 | GCM random nonce risk beyond 16 TiB | Low | Hard limit + block-count check at mount; writes refused at the limit |
-| Data loss in a self-built FS | High | ordered sync by default, dual superblocks, fsck, and crash testing moved to M4 rather than the end |
-| Effort estimates are optimistic | Medium | M2/M3 are hard gates, so ship a demoable version first; features already out of profile (xattr/ADS/immutable/setuid) are not built and cost no schedule |
+| Data loss in a self-built FS | High | ordered sync by default, dual superblocks, fsck, and dedicated crash testing (TEST-PLAN §8) |
 
 ---
 
-## 14. Dependencies and environment
-
-Toolchain, system dependencies, crate allowlist and platform setup are owned by [DEPENDENCIES.md](DEPENDENCIES.md).
-
 ## Appendix: references
 
-- RFC 9106 — Argon2 (Argon2id parameters and security guidance)
-- RFC 5297 — AES-SIV (deterministic authenticated encryption, used for file names)
-- NIST SP 800-38D — GCM specification and IV uniqueness requirements
+- RFC 9106: Argon2 (Argon2id parameters and security guidance)
+- RFC 5297: AES-SIV (deterministic authenticated encryption, used for file names)
+- NIST SP 800-38D: GCM specification and IV uniqueness requirements
 - WinFsp documentation (`winfsp.dev`): FSP callback semantics, caching, and `FileInfoTimeout`
 - libfuse 3 documentation: `fuse_operations` semantics, `default_permissions`
 - ext4 on-disk layout (kernel docs): engineering trade-offs of superblock/bitmap/inode/extent

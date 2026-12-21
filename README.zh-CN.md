@@ -78,7 +78,7 @@ Windows 需要 WinFsp 2.x，Linux 人态挂载需要 FUSE3。
 **防护**：内容机密性 + 完整性。三种状态共用同一卷格式与密码学；两种访问态的区别在于密钥由谁持有、能触达什么。
 
 - 数据：AES-256-GCM 块层；文件名用 AES-256-SIV 确定性加密，查找键先做 ASCII 折叠再加密（大小写不敏感落在这里）
-- 位置绑定：块 AAD = `block_id ‖ class`，目录项额外绑 `parent_inode ‖ dir_generation`——换块号、换类别、把条目搬到别的目录都解不开
+- 位置绑定：块 AAD = `block_id ‖ class`，目录项额外绑 `parent_inode ‖ dir_generation`；换块号、换类别、把条目搬到别的目录都解不开
 - 拒绝口径：未知版本、未定义 feature 位、非零保留位、`capsule_type=2`，一律拒绝，没有"宽容读"分支
 - 口令：不写成命令行参数（会进 `ps` 与 shell 历史），只走 `--passphrase-fd` / `--passphrase-file` / 环境变量；GUI 里没有口令输入框，一律 spawn 独立 `qzsfs-unlock`，两个子进程之间只连一根管道
 - Agent 访问：默认拒绝；按路径配置 `read`（list/stat/read）、`write_only`（仅目录本身 stat 与写入，覆盖需 `allow_overwrite`）或 `rw`（list/stat/read/write），从最近祖先继承。每个镜像同时只允许一个会话；读取单次上限 256 KiB、会话累计 8 MiB，写入单次上限 16 MiB，会话 TTL 为 15/30/60 分钟。每次允许或拒绝的工具调用进入 HMAC-SHA256 审计链，尾部有封存的 anchor（`qzsfs-agent audit verify`）
@@ -125,7 +125,7 @@ cargo build --release -p qzsfs-gui --features gui    # GUI 必须带 feature
 
 | 文件 | 内容 |
 |---|---|
-| [QZSFS 方案设计](docs/QZSFS-DESIGN.md) | 目标、架构、密钥层级、Strict Profile、里程碑与设计取舍 |
+| [QZSFS 方案设计](docs/QZSFS-DESIGN.md) | 目标、架构、密钥层级、Strict Profile、性能目标、风险与设计取舍 |
 | [QZSBOX 方案设计](docs/QZSBOX-DESIGN.md) | 目标、架构、设计取舍、v1 不做签名的能力边界 |
 | [QZSFS 字节级 SPEC](docs/SPEC.md) | 常量、布局、超级块、密钥槽、块层、inode、journal、挂载顺序 |
 | [QZSBOX 字节级 SPEC](docs/QZSBOX-SPEC.md) | 胶囊布局、头与槽、Meta/Body、密钥派生、解析顺序 |
@@ -170,7 +170,7 @@ src/               README 插图（块级结构，中英各一份）
 
 仓库在 [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile)。欢迎 issue 与 PR，也欢迎只来挑设计的错。开工前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：
 
-安全问题：**不要**开公开 issue，**按 [SECURITY.md](SECURITY.md) 走私密渠道**。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+安全问题：不要开公开 issue，按 [SECURITY.md](SECURITY.md) 走私密渠道。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可
 

@@ -1,15 +1,15 @@
 # QZFile Test Plan
 
-> Scope: the single acceptance plan for QZFile — test layers, criteria, matrices and coverage.
+> Scope: the single acceptance plan for QZFile: test layers, criteria, matrices and coverage.
 > Threat coverage is in §12; message baselines are ERRORS §3.
 
 ---
 
-## 1. Three judging principles
+## 1. Conventions
 
-1. **A case that cannot fail does not exist**. Every negative case must state "when it fails, which code and which message"; anything that says only "should reject" is treated as absent in review.
-2. **Exit codes and messages are authoritative**, not "looks right". Exit codes exist in exactly one table, ERRORS §1, and any new code must change that table first.
-3. **A cross-platform conclusion can only come from each side's own artifacts**. Running one side and copying the result to the other is not a comparison, it is a retelling.
+1. Every negative case names the exit code and message it expects. A case that says only "should reject" does not count, and ERRORS §1 is the only exit-code table: a new code updates it first.
+2. Exit codes and messages are the observable contract; whether output "looks right" is not a criterion.
+3. A cross-platform result requires artifacts produced on each platform. Running one side and copying its output to the other proves nothing about the other side.
 
 ---
 
@@ -17,15 +17,15 @@
 
 | Layer | Content | Where | Trigger |
 |---|---|---|---|
-| **L0** | Compile-time offset/size self-checks (`const assert`) | Both ends | `cargo build` |
-| **L1** | Unit tests (accessors, rejection paths, length arithmetic, cryptography) | Both ends + CI | `cargo test` |
-| **L2** | golden vectors (byte for byte) | Both ends + CI | `cargo test` |
-| **L3** | Mount semantics (FUSE / WinFsp, POSIX, 100k files) | Real Linux primary / real Windows | manual scripts |
-| **L4** | Crash and fault injection (`kill -9`, power loss) | Linux primary / Windows in-process only | manual (`kill -9` tier automated; power-loss tier see §5.1) |
-| **L5** | Performance benchmarks (fio / in-house) | Linux NVMe | manual |
-| **L6** | Two-end comparison (hashes, `info --json`, `fsck -n`) | Both ends | manual |
+| L0 | Compile-time offset/size self-checks (`const assert`) | Both ends | `cargo build` |
+| L1 | Unit tests (accessors, rejection paths, length arithmetic, cryptography) | Both ends + CI | `cargo test` |
+| L2 | golden vectors (byte for byte) | Both ends + CI | `cargo test` |
+| L3 | Mount semantics (FUSE / WinFsp, POSIX, 100k files) | Real Linux primary / real Windows | manual scripts |
+| L4 | Crash and fault injection (`kill -9`, power loss) | Linux primary / Windows in-process only | manual (`kill -9` tier automated; power-loss tier see §5.1) |
+| L5 | Performance benchmarks (fio / in-house) | Linux NVMe | manual |
+| L6 | Two-end comparison (hashes, `info --json`, `fsck -n`) | Both ends | manual |
 
-**Order matters**: L0/L1 are the cheapest and L5 the most expensive; each phase starts by making L0/L1 red once, then moves up.
+Order: L0/L1 are the cheapest and L5 the most expensive; tests start at L0/L1 and move up.
 
 ---
 
@@ -42,83 +42,82 @@
 | AES-256-SIV | RFC 5297 Appendix A | dual SIV for file names |
 | BLAKE3 | official test vectors | digest, AAD prefix |
 
-**Rule**: vectors are exercised through each crate's own `tests/` (`qzsbox-core/tests/vectors.rs`, `qzsfs-crypto/tests/vectors.rs`); **constants are never copied into the implementation**; any vector change must answer "which version of the specification it came from".
+Vectors are exercised through each crate's own `tests/` (`qzsbox-core/tests/vectors.rs`, `qzsfs-crypto/tests/vectors.rs`); constants stay in the tests, and a vector change records which specification version it came from.
 
 ---
 
 ## 4. golden registry (L2)
 
-All four files live under `tests/data/`, and **each carries its own input parameters**; regenerating means comparing.
+All files below live under `tests/data/`, and each carries its own input parameters; regenerating means comparing.
 
 | File | Content | Length | SHA-256 | Criterion |
 |---|---|---|---|---|
 | `qzsfs-format/tests/data/empty-8gib.header.hex` | Empty-volume plaintext header | 1096 B | `571a4364b5f369fac8d54098b36e5bc16f9eebdd43092d09c0d15181705724b3` | Regenerate on both ends; file unchanged |
 | `qzsfs-format/tests/data/empty-64mib.header.hex` | Same, smallest volume | 1096 B | `300a2c8a646ca21076789a186831e740641dd86ee9533d26303a5b62bee85664` | Same |
 | `qzsbox-format/tests/data/empty-capsule.prefix.hex` | Empty capsule Header+Slot | 176 B | `3e7c720216798dfd78702b766117d948c45d58387270f98c412b63f56a586148` | Same |
-| `qzsbox-core/tests/data/empty-capsule.192.hex` | **Whole** empty capsule (including the 16 B tag) | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | Regenerate with fixed `file_key`/ephemeral/`wrap_nonce`; file unchanged |
-| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | **Full 8 GiB empty image** (whole-image BLAKE3; regenerated once `mini-mkfs` supports test files, nonce-derived tags carry page numbers) | 8,809,504,768 B | BLAKE3 `f98ce56b1112367d12f5e7e960a1e4ce0b5e54f9576b9faef006c4976da352cb` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
-| `qzsfs-mkfs/tests/data/empty-64mib.blake3` | **Full 64 MiB empty image** (whole-image BLAKE3; runs on every `cargo test`) | 69,799,936 B | BLAKE3 `c54a8d2913a9e70bf2a4eae615f2396e77150e8c107c9913465943f11e54157b` | `cargo test --release -p qzsfs-mkfs` |
+| `qzsbox-core/tests/data/empty-capsule.192.hex` | Whole empty capsule (including the 16 B tag) | 192 B | `066a0276c358edc760f8f485e49cf7198dfe818179bddb09a28f921a1d40d1c0` | Regenerate with fixed `file_key`/ephemeral/`wrap_nonce`; file unchanged |
+| `qzsfs-mkfs/tests/data/empty-8gib.blake3` | Full 8 GiB empty image (whole-image BLAKE3; regenerated once `mini-mkfs` supports test files, nonce-derived tags carry page numbers) | 8,809,504,768 B | BLAKE3 `f98ce56b1112367d12f5e7e960a1e4ce0b5e54f9576b9faef006c4976da352cb` | `QZ_GOLDEN_8GIB=1 cargo test --release -p qzsfs-mkfs` |
+| `qzsfs-mkfs/tests/data/empty-64mib.blake3` | Full 64 MiB empty image (whole-image BLAKE3; runs on every `cargo test`) | 69,799,936 B | BLAKE3 `c54a8d2913a9e70bf2a4eae615f2396e77150e8c107c9913465943f11e54157b` | `cargo test --release -p qzsfs-mkfs` |
 
-**QZSFS whole-image golden**: `mini-mkfs` builds an 8 GiB sparse image with `ImageSpec::empty_8gib()` (seed = 32 × `0x5a`, passphrase `qzsfs-test`, label `qzsfs-empty-8gib`), then hashes all 8 GiB with BLAKE3. The chain writes only 7 blocks (both superblocks, one page of each bitmap, the first inode-table block, the root directory data block, the backup layout) and the rest are zero holes — so "same seed, same bytes" is rechecked in under 4 seconds instead of copying 8 GiB.
+QZSFS whole-image golden: `mini-mkfs` builds an 8 GiB sparse image with `ImageSpec::empty_8gib()` (seed = 32 × `0x5a`, passphrase `qzsfs-test`, label `qzsfs-empty-8gib`), then hashes all 8 GiB with BLAKE3. The chain writes only 7 blocks (both superblocks, one page of each bitmap, the first inode-table block, the root directory data block, the backup layout) and the rest are zero holes, so "same seed, same bytes" is rechecked in under 4 seconds instead of copying 8 GiB.
 
-**What it pins**: the layout arithmetic (every line of §2), the superblock AAD and the in-block dual-tag layout, the key slot's Argon2id→HKDF→AES-GCM wrapping, the root inode and the root directory's two SIV names, and the nonce/tag placement of the block-layer split region. Changing any offset or derivation string changes this 64-digit hex.
+The hash covers the layout arithmetic (every line of §2), the superblock AAD and the in-block dual-tag layout, the key slot's Argon2id→HKDF→AES-GCM wrapping, the root inode and the root directory's two SIV names, and the nonce/tag placement of the block-layer split region. Changing any offset or derivation string changes this 64-digit hex.
 
 The 64 MiB image is the same chain with `total_blocks = 16_384`: single-page bitmaps and a 256-frame journal. It runs unconditionally, so a cross-platform byte comparison costs 0.7 s; the 8 GiB image keeps the multi-page bitmap (65 + 17 pages), the 4224-block journal and the 34,953-block inode table.
 
-**When it must be rerun**: whenever a change touches what the hash covers — offsets or constants in `qzsfs-format`, the derivation strings or Argon2id parameters in `qzsfs-crypto`, the image writer in `qzsfs-mkfs`, the superblock serialization, or the nonce/tag placement. Text, GUI and test-harness changes do not. A run costs about 4 s and ~137 MiB of disk, so it fits before every release; it stays out of CI because it guards the format, not each commit.
+Rerun when a change touches what the hash covers: offsets or constants in `qzsfs-format`, the derivation strings or Argon2id parameters in `qzsfs-crypto`, the image writer in `qzsfs-mkfs`, the superblock serialization, or the nonce/tag placement. Text, GUI and test-harness changes do not. A run costs about 4 s and ~137 MiB of disk, so it fits before every release; it stays out of CI because it guards the format, not each commit.
 
-**QZSBOX 192 B whole segment**: the three inputs (`file_key`, ephemeral private key, `wrap_nonce`) are in the golden file's parameter lines, and regenerating means comparing; it simultaneously pins the `k_wrap` salt construction and "empty file = one zero-length record", two things documents alone cannot settle.
+QZSBOX 192 B whole segment: the three inputs (`file_key`, ephemeral private key, `wrap_nonce`) are in the golden file's parameter lines, and regenerating means comparing; it simultaneously pins the `k_wrap` salt construction and "empty file = one zero-length record", two things documents alone cannot settle.
 
 ---
 
-## 5. Negative matrix (by phase)
+## 5. Negative matrix
 
-| Phase | Case that must fail first | Criterion |
+| Area | Case that must fail first | Criterion |
 |---|---|---|
-| 3 QZSBOX | `capsule_type=2` | code 6, **must not decrypt and ignore** |
-| 3 | Change to type=2 without a trailer | Rejected, not "treated as type=1" |
-| 3 | Reuse of the same `file_key` | Assertion fires (deliberate reuse in the test) |
-| 3 | `open` success message | Contains no "from / sender" |
-| 4 QZSFS M1 | Flip any single byte | Authentication failure (code 3 / `EIO`) |
-| 4 | 100 wrong passphrases | Message and code identical every time |
-| 4 | Old passphrase after a change | Must fail |
-| 5 M2 | Unknown `format_ver` / undefined feature bits / non-zero `reserved` | Uniformly rejected |
-| 5 | `qzsbox inspect` on something sniffing `QZSFSBIN` | A hint, not a parse attempt |
-| 6 M3 | `xattr` / ADS / immutable | `ENOTSUP` |
-| 6 | `a:b`, `CON`, `name.`, trailing space | `EPERM` (both ends) |
-| 6 | `A` vs `a` | `EEXIST` |
-| 6 | 4097 B path | `ENAMETOOLONG` |
-| 6 | Deleting an open file | Succeeds, no `EBUSY` |
-| 7 M5 | Developer mode off + symlink inside the volume | Succeeds (D9 removed that precondition) |
-| 7 | Launching the GUI elevated | Refuse to mount |
-| 8 M4 | `fsck` after 200 power cuts | Zero errors |
-| 8 | Windows power-cut smoke (`scripts/crash-smoke.ps1`) | After a forced kill: recover, clean fsck, read back a legal length, all zeros |
-| 8 | Write-back cache: four adjacent small writes | Only one flush to disk; the new length is visible via `attr` before the flush |
-| 8 | Write-back cache: distant seek writes | Split automatically; journal does not overflow |
-| 8 | Allocator contiguity / hole reuse | Extents of one file contiguous; freed space filled first |
-| 8 | Segmented reads + read-ahead window | Byte-identical to a whole-file read; holes read as zero |
-| 8 | fsck: `..` pointing at the wrong parent / directory with two parents / duplicate entries / orphan directories | Each reports one item; a normal volume reports zero |
-| 8 | `ENOSPC` | No "half-written visible file" |
-| 8 | Crash between commit and home | `open_rw` replays automatically, content intact, `fsck` clean |
-| 9 M7 | Full-text comparison of `--help` | No compatibility/downgrade/skip-verification switches |
+| QZSBOX capsule | `capsule_type=2` | code 6; the body is not decrypted |
+| | Change to type=2 without a trailer | Rejected with code 6, not treated as type=1 |
+| | Reuse of the same `file_key` | Assertion fires (deliberate reuse in the test) |
+| | `open` success message | Contains no "from / sender" |
+| QZSFS crypto | Flip any single byte | Authentication failure (code 3 / `EIO`) |
+| | 100 wrong passphrases | Message and code identical every time |
+| | Old passphrase after a change | Must fail |
+| QZSFS format | Unknown `format_ver` / undefined feature bits / non-zero `reserved` | Uniformly rejected |
+| | `qzsbox inspect` on something sniffing `QZSFSBIN` | A hint, not a parse attempt |
+| Strict Profile semantics | `xattr` / ADS / immutable | `ENOTSUP` |
+| | `a:b`, `CON`, `name.`, trailing space | `EPERM` (both ends) |
+| | `A` vs `a` | `EEXIST` |
+| | 4097 B path | `ENAMETOOLONG` |
+| | Deleting an open file | Succeeds, no `EBUSY` |
+| Windows mount | Developer mode off + symlink inside the volume | Succeeds |
+| | Launching the GUI elevated | Refuse to mount |
+| Consistency and crash | `fsck` after 200 power cuts | Zero errors |
+| | Windows power-cut smoke (`scripts/crash-smoke.ps1`) | After a forced kill: recover, clean fsck, read back a legal length, all zeros |
+| | Write-back cache: four adjacent small writes | Only one flush to disk; the new length is visible via `attr` before the flush |
+| | Write-back cache: distant seek writes | Split automatically; journal does not overflow |
+| | Allocator contiguity / hole reuse | Extents of one file contiguous; freed space filled first |
+| | Segmented reads + read-ahead window | Byte-identical to a whole-file read; holes read as zero |
+| | fsck: `..` pointing at the wrong parent / directory with two parents / duplicate entries / orphan directories | Each reports one item; a normal volume reports zero |
+| | `ENOSPC` | No "half-written visible file" |
+| | Crash between commit and home | `open_rw` replays automatically, content intact, `fsck` clean |
+| CLI surface | Full-text comparison of `--help` | No compatibility/downgrade/skip-verification switches |
 
 ---
 
-**Mount smoke (L3, requires real Linux + `/dev/fuse`)**: `scripts/mount-readonly-smoke.sh` (mount, list, read, unmount, `fsck`) and `scripts/mount-rw-smoke.sh` (`mkdir` / redirected write / `mv` / `rm` / `rmdir`, then `fsck`). In the sandbox both skip voluntarily and exit 0; **a skip is not a pass**.
+Mount smoke (L3, requires real Linux + `/dev/fuse`): `scripts/mount-readonly-smoke.sh` (mount, list, read, unmount, `fsck`) and `scripts/mount-rw-smoke.sh` (`mkdir` / redirected write / `mv` / `rm` / `rmdir`, then `fsck`). In the sandbox both skip voluntarily and exit 0; a skip does not count as a pass.
 
-**Consistency scan criterion (L2)**: `fsck -n` checks **coverage continuity** of extent tables — gaps, overlaps, going past EOF, insufficient coverage, zero length, and an empty file carrying an extent are `extent-coverage`; a mismatch between file `size` and block count is `size-blocks-mismatch`. Short inlined symlinks occupy no blocks and count as 0 blocks.
+Consistency scan criterion (L2): `fsck -n` checks coverage continuity of extent tables: gaps, overlaps, going past EOF, insufficient coverage, zero length, and an empty file carrying an extent are `extent-coverage`; a mismatch between file `size` and block count is `size-blocks-mismatch`. Short inlined symlinks occupy no blocks and count as 0 blocks.
 
-Crash recovery (L3): `scripts/crash-recovery-smoke.sh` (CLI only, no `/dev/fuse` needed). After the writer is `kill -9`ed: `fsck` must be clean, `open_rw` must still be clean after journal replay, the target file's length must be an integer multiple of the transaction block count, and the content all zeros. Transaction size is computed at runtime from journal capacity (`core::write::txn_blocks`: `journal_frames − 16`, clamped to 1…384 blocks), not a fixed 128 blocks — 240 blocks (960 KiB) on a 64 MiB volume, 384 blocks (1.5 MiB) on 256 MiB and above. So "crash in the middle" shows up as "the last several whole transactions did not reach the disk"; a half block, a half transaction, or an out-of-range tail is not allowed. The script takes this number from `journal_frames=` in `qzsfs info --porcelain` rather than hardcoding a constant.
+Crash recovery (L3): `scripts/crash-recovery-smoke.sh` (CLI only, no `/dev/fuse` needed). After the writer is `kill -9`ed: `fsck` must be clean, `open_rw` must still be clean after journal replay, the target file's length must be an integer multiple of the transaction block count, and the content all zeros. Transaction size is computed at runtime from journal capacity (`core::write::txn_blocks`: `journal_frames − 16`, clamped to 1…384 blocks), not a fixed 128 blocks: 240 blocks (960 KiB) on a 64 MiB volume, 384 blocks (1.5 MiB) on 256 MiB and above. So "crash in the middle" shows up as "the last several whole transactions did not reach the disk"; a half block, a half transaction, or an out-of-range tail is not allowed. The script takes this number from `journal_frames=` in `qzsfs info --porcelain` rather than hardcoding a constant.
 
 ### 5.1 Power-loss tier (the second tier of L4)
 
-`kill -9` proves only the **process killed** tier: the kernel is still there, the page cache is still there, and `fsync` semantics are intact.
-It cannot prove "power loss" — **the only path that turns "rollback" into "corruption" is the layer below failing to honor `fsync`**
-(network disks, some FUSE setups, SSDs without power-loss protection). This tier must make the whole machine vanish in a window where "a block is being written".
+`kill -9` covers only the process-killed case: the kernel and page cache remain, and `fsync` semantics hold.
+Power loss is the case where the layer below fails to honor `fsync` (network disks, some FUSE setups, SSDs without power-loss protection); it requires the whole machine to vanish while a block is being written.
 
-**Approach (QEMU + host `kill -9`, no libvirt dependency)**
+Approach (QEMU + host `kill -9`, no libvirt dependency)
 
-`virsh destroy` needs libvirt, which not every host has; the equivalent is `kill -9` on the QEMU process from the host — the guest's page cache and QEMU's write queue vanish together, and only writes already handed to the block device remain on disk. The shape is not pure memory:
+`virsh destroy` needs libvirt, which not every host has; the equivalent is `kill -9` on the QEMU process from the host: the guest's page cache and QEMU's write queue vanish together, and only writes already handed to the block device remain on disk. The setup:
 
 - Data disk: a 320 MiB raw disk (`if=ide`, `cache=none`, `file.locking=off`) with ext4 on top (built into the kernel, no modules needed);
 - Volume: an ordinary file `/work/vault.qzs` (64 MiB) inside that ext4, matching a real deployment where the volume lives on a file system;
@@ -140,25 +139,25 @@ Criteria:
 | 3 | `/vault.bin` length is 4 KiB aligned and never exceeds the source; content = pattern prefix + trailing zero hole, with the hole starting on a block boundary and no non-zero bytes after it ("decrypts but content is wrong" also counts as red) |
 | 4 | Torn sector (a half-written 4 KiB): not covered by the scripts yet |
 
-**Why criterion 3 allows a trailing zero hole**: when the crash happens mid-write, the file length runs ahead of the data —
+Why criterion 3 allows a trailing zero hole: when the crash happens mid-write, the file length runs ahead of the data:
 `write_file_at` first `truncate`s the length to the end of this call, then writes data by transaction;
 crashing between the two yields "length reached, data not yet" zero holes on read-back. So the criterion is "pattern prefix + trailing zero hole",
-not "the whole file is the pattern". A zero hole is allocation semantics, not corruption, but it does mean **length cannot be used as evidence that data is on disk** —
-anyone using this volume for backup/sync must rely on a successful `fsync` receipt, not the size `stat` reports.
+not "the whole file is the pattern". A zero hole is allocation semantics, not corruption, but it does mean the length cannot be used as evidence that data is on disk;
+anyone using this volume for backup or sync has to rely on a successful `fsync` receipt, not the size `stat` reports.
 
-**What this tier proves and does not**: `cache=none` makes QEMU bypass the host page cache straight to the block device,
-so what `kill -9` takes away is "writes not yet handed to the device"; but the host storage's own cache is out of control —
-whether the device truly persisted after `fsync` returned cannot be measured here. To create a "half-written sector" one would need
+What this tier proves and does not: `cache=none` makes QEMU bypass the host page cache straight to the block device,
+so what `kill -9` takes away is "writes not yet handed to the device"; the host storage's own cache is out of control,
+and whether the device truly persisted after `fsync` returned cannot be measured here. To create a "half-written sector" one would need
 a device-side tear (§8.1) or `dm-flakey` failing one write; neither is covered by §5.1. This tier's conclusion boundary is "the guest + block-device stack is not corrupted when interrupted at any moment",
 not "`fsync` semantics still hold when hardware lies".
 
-**`scripts/crash-200.sh`** (process `kill -9`) takes the transaction size from `journal_frames − 16` at runtime (240 blocks = 960 KiB on a 64 MiB volume).
+`scripts/crash-200.sh` (process `kill -9`) takes the transaction size from `journal_frames − 16` at runtime (240 blocks = 960 KiB on a 64 MiB volume).
 
 ## 6. Tamper matrix
 
-**QZSFS** (phase 4): field-by-field flips on an empty 8 GiB volume — superblock plaintext header, key slots, Meta, each Body block, bitmaps, inode table, directory blocks, journal frames. One bit each, expecting "authentication failure"; not a single "looks successful" is allowed.
+QZSFS: field-by-field flips on an empty 8 GiB volume: superblock plaintext header, key slots, Meta, each Body block, bitmaps, inode table, directory blocks, journal frames. One bit each, expecting "authentication failure"; a "looks successful" result fails the test.
 
-**The fixed table's eight rows** (`crates/qzsfs-core/tests/tamper.rs`, L1, runs on every `cargo test`):
+The fixed table's eight rows (`crates/qzsfs-core/tests/tamper.rs`, L1, runs on every `cargo test`):
 
 | Tamper location | Expected | Notes |
 |---|---|---|
@@ -171,7 +170,7 @@ not "`fsync` semantics still hold when hardware lies".
 | Each of the two plaintext header magics, 1 B | `Format` (6) | Rejected before any cryptography |
 | Image truncated to 1 MiB | `Format` (6) | Rejected once at open |
 
-**QZSBOX** (phase 3):
+QZSBOX:
 
 | Tamper | Expected |
 |---|---|
@@ -186,7 +185,7 @@ All length checks live in one place, `CapsuleLayout::check_actual_len`.
 
 ---
 
-## 7. Fuzzing (from phase 3, does not block M0)
+## 7. Fuzzing
 
 The fuzz targets live in a separate `fuzz/` workspace: `cargo-fuzz` needs nightly and a sanitizer, the product
 builds on stable, so the two never share a manifest. Not part of `cargo test`; run it by hand or in a
@@ -197,31 +196,30 @@ nightly job (`scripts/fuzz.sh [seconds per target]`).
 | `qzsfs_header` | any bytes → `PlainHeader::parse`, every accessor, then `validate()` | no panic, no out-of-bounds; anything `validate()` accepts must also yield a `Layout` |
 | `qzsfs_body` | 2984 B → `SuperblockBody::parse` | no panic; parse and `encode` are inverses |
 | `qzsfs_inode` | 256 B → `Inode::parse`, then the extent arithmetic | no panic; `logic + len` and `phys + len` never wrap |
-| `qzsfs_frame` | 4224 B with a **fixed** MAC key | no panic; decode and `encode` are inverses |
+| `qzsfs_frame` | 4224 B with a fixed MAC key | no panic; decode and `encode` are inverses |
 | `qzsbox_header` | any bytes → `Header::parse`, every accessor | no panic, no out-of-bounds |
 
 Seeds matter more than runtime: with an empty corpus the fuzzer never reaches the 8-byte magic and can look
 busy while testing nothing. `fuzz/src/seeds.rs` generates one valid sample per format before every run.
 
-**Invariant enforced:** `Inode::parse` rejects any extent whose `logic + len` (or `phys + len`) wraps `u32`;
+Invariant: `Inode::parse` rejects any extent whose `logic + len` (or `phys + len`) wraps `u32`;
 regression in `crates/qzsfs-core/tests/inode_bounds.rs`, and the fuzz target keeps the assertion. Failing samples stay
-in `fuzz/artifacts/<target>/` and the assertion that found them stays in the target — a crash is never
-"fixed by deleting the assert".
+in `fuzz/artifacts/<target>/` and the assertion that found them stays in the target; a crash is not closed by deleting the assert.
 
 ---
 
-## 8. Crash and fault injection (phase 8, four levels)
+## 8. Crash and fault injection (four levels)
 
-| Level | Means | Coverage | When |
-|---|---|---|---|
-| 1 | In-process injection (`qzsfs-device` wrapper: return `EIO` or drop on the Nth write / `fsync`) | Largest surface, reproducible, in CI | From phase 4 |
-| 2 | `dm-flakey` (drop write windows in the Linux block layer) | Real page cache and write-back ordering | Phase 8 |
-| 3 | QEMU + host `kill -9` | Real power loss, half-written sectors | Phase 8 |
-| 4 | A device that lies: NBD server in front of the image, fault chosen by sector / journal frame | Sector-level tears, dropped writes, reordered frames | Phase 8, after 1–3 |
+| Level | Means | Coverage |
+|---|---|---|
+| 1 | In-process injection (`qzsfs-device` wrapper: return `EIO` or drop on the Nth write / `fsync`) | Largest surface, reproducible, in CI |
+| 2 | `dm-flakey` (drop write windows in the Linux block layer) | Real page cache and write-back ordering |
+| 3 | QEMU + host `kill -9` | Real power loss, half-written sectors |
+| 4 | A device that lies: NBD server in front of the image, fault chosen by sector / journal frame | Sector-level tears, dropped writes, reordered frames |
 
-Uniform criterion for levels 1–3, which hit an unknown byte at an unknown moment: **after 200 interruptions `fsck` has zero errors, and no "half-written visible file" appears**. If none of the three levels can be run, the criterion is not lowered.
+Uniform criterion for levels 1–3, which hit an unknown byte at an unknown moment: after 200 interruptions `fsck` has zero errors, and no "half-written visible file" appears. If none of the three levels can be run, the criterion is not lowered.
 
-Level 4 is not stochastic: the write and the failure are both chosen, so repetition adds almost nothing. Its coverage is a matrix, not a sample — position × failure mode:
+Level 4 is not stochastic: the write and the failure are both chosen, so repetition adds almost nothing. Its coverage is a matrix, not a sample: position × failure mode:
 
 | Position | Failure modes | What must hold |
 |---|---|---|
@@ -236,11 +234,11 @@ Sixteen to eighteen cells, each run once, three assertions per cell: `fsck` clea
 
 ### 8.1 Level 4 harness
 
-**`blkdebug` is not usable on the QEMU 6.2 that Ubuntu 22.04 ships**: its `[inject-error]` rule never fires,
+`blkdebug` is not usable on the QEMU 6.2 that Ubuntu 22.04 ships: its `[inject-error]` rule never fires,
 with `write_aio`, with or without `sector`/`once`, on both `qemu-io` and `qemu-system-x86_64`. A harness built on it
 would silently inject nothing, so level 4 uses a device whose every request is visible.
 
-**`scripts/tear-nbd.py`** is a small NBD server that owns the image file and sits behind the guest's virtio disk.
+`scripts/tear-nbd.py` is a small NBD server that owns the image file and sits behind the guest's virtio disk.
 Each 4 KiB write passes through it, so the fault is chosen by byte offset (or by journal frame type, scanning every
 4224 B of a request, because qzsfs coalesces 100+ KiB of frames into one pwrite). Three failure shapes plus EIO, all
 on 512 B boundaries:
@@ -248,30 +246,30 @@ on 512 B boundaries:
 | Mode | What the device does | What the guest sees |
 |---|---|---|
 | `drop` | does not persist the target region | write succeeded |
-| `tear` | persists the whole request, then restores the **old** bytes over the first half of the target | write succeeded |
+| `tear` | persists the whole request, then restores the old bytes over the first half of the target | write succeeded |
 | `reorder` | persists the target early, puts the old bytes back, lands the new frame after the next write | write succeeded |
 | `eio` | refuses the write | I/O error (control group) |
 
 `--fail-after-hit` makes every later write and flush return `EIO`: the disk is "unplugged" right after the lie, so the
-transaction dies mid-flight and `recover` meets a **dirty** volume instead of a cleanly finished one.
+transaction dies mid-flight and `recover` meets a dirty volume instead of a cleanly finished one.
 
 `scripts/tear-matrix.sh` builds a guest initramfs (busybox + `qzsfs` + `virtio_blk.ko`), takes the structure offsets
 from `qzsfs info --porcelain` (`journal_start`, `inode_bitmap_start`, `block_bitmap_start`, `inode_table_start`,
 `data_start`), and runs the 18 cells. The workload inside the guest is `rm /big.bin` followed by `put /big2.bin`:
-creating a file writes blocks directly and **never touches the journal** (nothing to roll back), so the journal cells
+creating a file writes blocks directly and does not touch the journal (nothing to roll back), so the journal cells
 need a deletion to have something to journal.
 
 Per cell, the host asserts: `recover` exits 0; a second `recover` leaves the image byte-identical; `fsck` reports what
 it reports; and the two files are each in one of their two legal states (`/big.bin` old or gone, `/big2.bin` absent or
-new). Anything else — a half file, a length that is not the written one — fails the cell.
+new). Anything else (a half file, a length that is not the written one) fails the cell.
 
-Scope limit: this is a device lying to a **running** machine, not a machine losing power (level 3); and the tear is
+Scope limit: this is a device lying to a running machine, not a machine losing power (level 3); and the tear is
 composed by the server, so it tests what the reader does with a half-old half-new sector, not what a specific SSD
 controller does when its capacitor runs out.
 
 ---
 
-## 9. Semantic consistency (phases 6–7)
+## 9. Semantic consistency
 
 | Item | Criterion | Where |
 |---|---|---|
@@ -281,9 +279,9 @@ controller does when its capacitor runs out.
 | Explorer copying 1 GiB | no hang, no leftovers | Windows |
 | Two-end result comparison | normalized `diff` is empty | both ends |
 
-`EBUSY`, case sensitivity, and timestamps are the three differences most likely to make "one end passes, the other fails"; the criteria must live in the cases, not in someone's memory.
+`EBUSY`, case sensitivity, and timestamps are the three differences most likely to make "one end passes, the other fails"; the criteria live in the cases.
 
-**Non-UTF-8 names: known inapplicable, do not count them in the denominator.** The name domain is UTF-8 on both ends (registered in [QZSFS-DESIGN.md](QZSFS-DESIGN.md) §5.3). On Linux, `qzsfs-fuse` guards non-UTF-8 names with `OsStr::to_str()` at eight sites — `lookup`, `create`, `mkdir`, `unlink`, `rmdir`, `rename`, `link`, `symlink` — returning `EINVAL` (`crates/qzsfs-fuse/src/lib.rs`, the first being `reply.error(libc::EINVAL)` in `lookup`); on Windows names come from UTF-16 and are legal by construction. So `pjdfstest` cases that create non-UTF-8 names should be recorded as "not applicable" and removed from the 90% denominator, **with a note of which cases were removed**. Never widen the name domain to make the score look good — that would make the same image yield different name sets on the two systems.
+Non-UTF-8 names are known inapplicable and do not count in the denominator. The name domain is UTF-8 on both ends (registered in [QZSFS-DESIGN.md](QZSFS-DESIGN.md) §5.3). On Linux, `qzsfs-fuse` guards non-UTF-8 names with `OsStr::to_str()` at eight sites (`lookup`, `create`, `mkdir`, `unlink`, `rmdir`, `rename`, `link`, `symlink`), returning `EINVAL` (`crates/qzsfs-fuse/src/lib.rs`, the first being `reply.error(libc::EINVAL)` in `lookup`); on Windows names come from UTF-16 and are legal by construction. `pjdfstest` cases that create non-UTF-8 names are recorded as "not applicable" and removed from the 90% denominator, with a note of which cases were removed. Widening the name domain to raise the score would make the same image yield different name sets on the two systems.
 
 ### 9.1 `pjdfstest` in a QEMU guest
 
@@ -316,18 +314,18 @@ silently dropped: non-UTF-8 name cases (see above), and cases that need a facili
 | Cross-platform | Same image written on Windows reads on Linux with identical content, mode bits and 100 ns timestamps; 100 ns timestamps round-trip; 4097-byte path and 256-UTF-16-unit name give `ENAMETOOLONG` on both ends; `xattr`/ADS/immutable give `ENOTSUP`; setuid bits are ineffective on both ends; the same capsule seals on one platform and opens on the other; the same vectors produce byte-identical capsules; binary I/O performs no newline conversion |
 | User-visible output | Keyless `qzsbox inspect` reveals only type, fingerprint and lengths; `--help` has no compatibility or skip-verification switch; `qzsbox keygen` prints the §7.8 message from `QZSBOX-DESIGN.md` |
 
-## 10. Performance (phase 8)
+## 10. Performance
 
 The performance targets in QZSFS-DESIGN.md §8.1 assume NVMe, one thread, 4 KiB blocks. A run on a 2 vCPU container graded against them measures the machine, not the code, so they stay as the direction of travel and are not the acceptance.
 
 Two criteria, both decidable on one machine:
 
-| # | Criterion | How it is measured |
-|---|---|---|
-| P1 | The baseline is rerunnable | `scripts/bench.sh` with fixed parameters, median of three; `scripts/bench.sh` records machine, kernel, image parameters |
-| P2 | Countable, independent of time | `fsync`s per N logical writes (write coalescing); on Windows, whether one `FlushFileBuffers` per transaction is gone |
+| Criterion | How it is measured |
+|---|---|
+| Baseline is rerunnable | `scripts/bench.sh` with fixed parameters, median of three; `scripts/bench.sh` records machine, kernel, image parameters |
+| Countable, independent of time | `fsync`s per N logical writes (write coalescing); on Windows, whether one `FlushFileBuffers` per transaction is gone |
 
-An operation that misses by orders of magnitude is still a failure of P2 rather than a hardware difference:
+An operation that misses by orders of magnitude is still a failure of the second criterion rather than a hardware difference:
 `create`+`stat` at tens of ops/s means one transaction per file, and the `fsync` count shows it.
 
 Both platforms run the same cases and keep a normalized output.
@@ -361,6 +359,6 @@ Both platforms run the same cases and keep a normalized output.
 | T10 Passphrase into GUI/IME | Process-boundary review + passphrase handle table | L3 |
 | T11 Impersonation/replacement/replay | No technical test; covered by documented usage preconditions and the fingerprint-check prompt | L2 |
 | T12 Private key theft | No technical test; documented trust assumption | — |
-| T13 Concurrent-write divergence | M5 measurement of whether a switch exists | L3 |
+| T13 Concurrent-write divergence | Unverified: whether WinFsp can disable driver-level byte locks (QZSFS-DESIGN §7.4.4) | L3 |
 
-**How to read this**: its purpose is that every delivery can answer "which row did this plug".
+The Cases and Layer columns name the tests that cover each threat.

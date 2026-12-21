@@ -1,43 +1,43 @@
 # QZSBOX Design
 
-> Positioning: the sibling project of QZSFS — a **public-key envelope**. Generate a key pair locally and hand out the public key; the other side uses a small tool to seal any file into a single `.bin` that **only your local private key can open**. The sender needs no keys, no network, and no prior negotiation.
+> Positioning: the sibling project of QZSFS, a public-key envelope. Generate a key pair locally and hand out the public key; the other side uses a small tool to seal any file into a single `.bin` that only your local private key can open. The sender needs no keys, no network, and no prior negotiation.
 > v1 provides confidentiality between acquaintances on a trusted channel. It does not authenticate the sender; §7 describes the consequences and mitigations.
 > It shares QZSFS's cryptographic choices, single-profile rules, and CLI conventions; it has a separate on-disk format (QZSFS is a mountable encrypted volume; QZSBOX is a single-file envelope).
 
 ---
 
-## 0. Four core points
+## 0. Key facts
 
-1. **A public key cannot encrypt a file directly.** RSA-4096 encrypts only about 190 bytes at a time; X25519 is key agreement, not an encryption function at all. So **hybrid encryption** is inevitable: the public key protects only a random 32 B file key, and the file itself is streamed through a symmetric AEAD in chunks. age, GPG, and libsodium's sealed box are all this structure. If you expect "feed the public key straight into the `.bin`", you will find it mathematically impossible.
+1. A public key cannot encrypt a file directly. RSA-4096 encrypts only about 190 bytes at a time; X25519 is key agreement, not an encryption function at all. So hybrid encryption is necessary: the public key protects only a random 32 B file key, and the file itself is streamed through a symmetric AEAD in chunks. age, GPG, and libsodium's sealed box are all this structure.
 
 2. A public key does not establish the sender's identity. Anyone holding your public key can send you a `.bin`. Opening a type=1 capsule verifies integrity, not origin; §7 lists the consequences and the two manual mitigations: verify out of band and use trusted channels.
 
-3. **After sending, the sender cannot open it either.** The file key exists only inside the capsule and is unwrapped by the recipient's private key; the sender keeps no copy and derives none. That is the correct envelope semantics, but it surprises first-time users ("I can't even open the file I sent myself?"). If you truly need a copy, keep the original; v1 is fixed to a single recipient and has no "also seal to myself" slot.
+3. After sending, the sender cannot open it either. The file key exists only inside the capsule and is unwrapped by the recipient's private key; the sender keeps no copy and derives none. That is the correct envelope semantics, but it surprises first-time users ("I can't even open the file I sent myself?"). If you truly need a copy, keep the original; v1 is fixed to a single recipient and has no "also seal to myself" slot.
 
-4. **"Acquaintances sharing files" has three preconditions:** ① the other side's fingerprint has been verified in person or by phone (a chat contact is not an acquaintance; accounts can be stolen); ② the channel is controlled (not a public group or forwarding chain); ③ the content can be resent if lost and has no monetary or legal effect. If any condition does not hold, use hand delivery or wait for v2 signing (see §7.5).
+4. "Acquaintances sharing files" has three preconditions: ① the other side's fingerprint has been verified in person or by phone (a chat contact is not an acquaintance; accounts can be stolen); ② the channel is controlled (not a public group or forwarding chain); ③ the content can be resent if lost and has no monetary or legal effect. If any condition does not hold, use hand delivery or wait for v2 signing (see §7.5).
 
 ---
 
-## 1. Summary of conclusions
+## 1. Design overview
 
-| Decision | Conclusion | Rationale |
+| Decision | Choice | Rationale |
 |---|---|---|
-| Positioning | **v1 = confidential transfer between acquaintances; no origin authentication** | The need is "only I can open it", not "prove who sent it"; signing is scheduled for v2, but the format bits are reserved now |
+| Positioning | v1 = confidential transfer between acquaintances; no origin authentication | The need is "only I can open it", not "prove who sent it"; v2 adds signing, and the format bits are reserved now |
 | Form | A single `.bin` capsule file + a standalone `qzsbox` CLI | Same rules as QZSFS: one file, copyable, usable over any channel (IM/mail/USB/cloud) |
-| Key algorithm | **X25519** (32 B public key) for encryption | Keys can be copied by hand or read aloud; RustCrypto has an audited implementation |
-| Encryption | **Hybrid**: X25519-ECDH → HKDF-SHA256 → **XChaCha20-Poly1305** chunked streaming | The public key can protect only a 32 B file key; streaming means a 100 GB file still needs 64 KiB of memory |
-| Chunking | 64 KiB per chunk, 16 B tag each, **0.0244%** overhead | Any size can stream, can fail early, memory is O(1) |
-| Sender identity | **v1: no authentication (anonymous delivery)**. `capsule_type=2` is reserved, and the v1 reader rejects it outright | See §7; "ignore the signature and decrypt anyway" is never allowed |
-| Identity model | One identity = **X25519 (receive) + Ed25519 (sign)**, two independent keys, **generated as a pair in v1** | Reusing a key across curves is taboo; more importantly, `identity_tag` binds both keys, so if v1 generated only one, adding signing in v2 would change every fingerprint and every acquaintance would have to re-verify |
+| Key algorithm | X25519 (32 B public key) for encryption | Keys can be copied by hand or read aloud; RustCrypto has an audited implementation |
+| Encryption | Hybrid: X25519-ECDH → HKDF-SHA256 → XChaCha20-Poly1305 chunked streaming | The public key can protect only a 32 B file key; streaming means a 100 GB file still needs 64 KiB of memory |
+| Chunking | 64 KiB per chunk, 16 B tag each, 0.0244% overhead | Any size can stream, can fail early, memory is O(1) |
+| Sender identity | v1: no authentication (anonymous delivery). `capsule_type=2` is reserved, and the v1 reader rejects it outright | See §7; ignoring the signature and decrypting anyway is not allowed |
+| Identity model | One identity = X25519 (receive) + Ed25519 (sign), two independent keys, generated as a pair in v1 | Reusing a key across curves is taboo; more importantly, `identity_tag` binds both keys, so if v1 generated only one, adding signing in v2 would change every fingerprint and every acquaintance would have to re-verify |
 | Signing algorithm (v2) | Pure Ed25519 over a 32 B BLAKE3 digest | Ed25519 + BLAKE3 in any language can verify it; deterministic signing needs no RNG |
-| Recipient | **v1 fixed to a single recipient**: `slot_count` must be 1, anything else rejected (code 6) | No multi-recipient support; it is out of v1 scope, with no CLI or format semantics reserved |
-| Private key storage | Passphrase + a key file encrypted with **Argon2id(256 MiB, t=3, p=4)** | The only root of trust must be encrypted at rest; parameters aligned with QZSFS, one place to change |
+| Recipient | v1 fixed to a single recipient: `slot_count` must be 1, anything else rejected (code 6) | No multi-recipient support; it is out of v1 scope, with no CLI or format semantics reserved |
+| Private key storage | Passphrase + a key file encrypted with Argon2id(256 MiB, t=3, p=4) | The only root of trust must be encrypted at rest; parameters aligned with QZSFS, one place to change |
 | Public key distribution | A bech32 text string (`qzsbox1…` / `qzsboxsign1…`, with checksum) + a 16-hex-digit fingerprint | Can be sent over WeChat, read aloud, and checksums catch typos |
-| Profile | **Single mode**: unknown versions/algorithm bits are always rejected; no degradation, no guessing | Same spirit as QZSFS 7.4; "lenient reading" of an encrypted format is a vulnerability |
-| Interop | No interop with age/GPG, but **public SPEC + test vectors** | The value of self-built is control, reuse, and teaching; if it does not interop, it must be locked down tight, proven internally consistent by vectors |
+| Profile | Single mode: unknown versions/algorithm bits are always rejected; no degradation, no guessing | Same spirit as QZSFS 7.4; "lenient reading" of an encrypted format is a vulnerability |
+| Interop | No interop with age/GPG, but public SPEC + test vectors | The value of self-built is control, reuse, and teaching; without interop, the format is locked down and proven internally consistent by vectors |
 | Relation to QZSFS | A separate crate sharing `qzsfs-crypto`'s dependencies and rules; usable later as a transport wrapper for QZSFS images | Sending an image to one person = QZSFS already encrypted + an outer layer open only to him |
 
-**Architecture**: `qzsbox-core` turns "read a file, write a capsule" into a one-way streaming state machine that knows only `Read/Write` and `Rng`; `qzsbox-core::crypto` is a thin wrapper over X25519/HKDF/AEAD/Argon2/Ed25519; `qzsbox-cli` only parses arguments. No backend, no mounting, no resident process — that is why it can run within a day.
+Architecture: `qzsbox-core` turns "read a file, write a capsule" into a one-way streaming state machine that knows only `Read/Write` and `Rng`; `qzsbox-core::crypto` is a thin wrapper over X25519/HKDF/AEAD/Argon2/Ed25519; `qzsbox-cli` only parses arguments. No backend, no mounting, no resident process.
 
 ---
 
@@ -52,7 +52,7 @@
 | F3 | Verify the public key fingerprint | ✅ | `pub inspect <pub>` prints the 16-digit fingerprint for phone/in-person comparison |
 | F4 | Seal with a public key | ✅ | `seal -r <pub> -i <file> -o <file>.bin`; the sender needs no keys at all |
 | F5 | Open with a private key | ✅ | `open -k <name> -i <x>.bin -o <file>`; failure leaves no partial output |
-| F6 | Inspect without keys | ✅ | `inspect` shows version, recipient fingerprint, ciphertext length — **no private key needed** |
+| F6 | Inspect without keys | ✅ | `inspect` shows version, recipient fingerprint, ciphertext length; no private key needed |
 | F7 | Auto-select a slot on a multi-key machine | ✅ | With several private keys locally, it picks the right one by fingerprint instead of making the user remember |
 | F8 | Back up / migrate private keys | ✅ | `export-key` emits ASCII armor (still passphrase-encrypted) for offline storage |
 | F9 | Cross-platform consistency | ✅ | Same binary semantics on Windows and Linux (Arch / Ubuntu), capsules open on either end, byte-identical |
@@ -60,25 +60,25 @@
 
 ### 2.2 Threat model
 
-**Protection goals** (once the capsule leaves your machine):
+Protection goals (once the capsule leaves your machine):
 
 1. Reading the capsule on IM / mail / cloud / USB / someone else's computer → no plaintext obtained.
 2. No original file name, directory structure, creation time, or original size (approximately).
-3. Flipping any single bit → opening fails with "authentication failed", **never emitting partial or garbage output**.
+3. Flipping any single bit → opening fails with "authentication failed", without emitting partial or garbage output.
 4. A truncated, spliced, header-swapped, or cross-capsule-harvested capsule → fails.
 5. The sender needs no long-term key and no shared secret with you (no N² key-management problem).
 
-**Not protected:**
+Not protected:
 
-1. The recipient's private key stolen, coerced, or copied → everything is lost. **There is no second path.**
+1. The recipient's private key stolen, coerced, or copied → everything is lost. There is no second path.
 2. The recipient's machine already compromised (keylogging, memory scraping, reading the output file after opening).
-3. **Who sent it, whether it was really them, whether it is the latest version** — v1 does not provide origin authentication; see §7.
+3. Who sent it, whether it was really them, whether it is the latest version: v1 does not provide origin authentication; see §7.
 4. Metadata: capsule size, chunk count, file system mtime, delivery time, channel traces; the plaintext recipient fingerprint reveals "who it is for".
 5. Traffic analysis, side channels (power, cache timing), implementation-level vulnerabilities.
 6. Rollback/replacement: an attacker cannot read plaintext but can seal a fake with your public key; v1 cannot detect this (see §7.3).
 7. Everything temporal: when it was signed, when it was delivered, whether a key leak can be retroactively revoked.
 
-**Key constraints**: after decryption, the private key exists only in memory until opening finishes, then `zeroize`; core dumps are prohibited; the source file is never modified; output goes through a temporary file + atomic rename, deleted on failure.
+Key constraints: after decryption, the private key exists only in memory until opening finishes, then `zeroize`; core dumps are prohibited; the source file is never modified; output goes through a temporary file + atomic rename, deleted on failure.
 
 ---
 
@@ -86,21 +86,21 @@
 
 | Purpose | Algorithm | Parameters and basis |
 |---|---|---|
-| Public-key encryption | **X25519 + HKDF-SHA256 + AEAD** (hybrid) | RFC 7748; 32 B public key (65 characters as a bech32 string), copyable, no parameters to misconfigure |
-| Symmetric encryption | **XChaCha20-Poly1305** | RFC 8439 + 24 B nonce extension; 1–2 GB/s per core in software, no AES-NI dependence |
+| Public-key encryption | X25519 + HKDF-SHA256 + AEAD (hybrid) | RFC 7748; 32 B public key (65 characters as a bech32 string), copyable, no parameters to misconfigure |
+| Symmetric encryption | XChaCha20-Poly1305 | RFC 8439 + 24 B nonce extension; 1–2 GB/s per core in software, no AES-NI dependence |
 | Signing (v2) | Ed25519 | RFC 8032; deterministic, no RNG dependence |
 | Digest | BLAKE3 | signature digest, AAD |
 | Passphrase KDF | Argon2id(256 MiB, t=3, p=4) | RFC 9106; the same parameter set as QZSFS |
 
 QZSFS uses AES-256-GCM for block I/O, a different domain from this sibling; each is fixed and offers no suite selection.
 
-**Conclusion**: a random 32 B file key → `HKDF-SHA256` derives `k_chunk` / `k_meta`; `k_chunk` drives 64 KiB chunked AEAD with nonce = `0^16 ‖ BE64(index)`. Because **every capsule's file_key is a fresh random value**, an index-derived nonce carries no reuse risk — a hard constraint, with an assertion in the implementation and a dedicated test.
+A random 32 B file key is derived with `HKDF-SHA256` into `k_chunk` / `k_meta`; `k_chunk` drives 64 KiB chunked AEAD with nonce = `0^16 ‖ BE64(index)`. Because every capsule's file_key is a fresh random value, an index-derived nonce carries no reuse risk; this is a hard constraint, checked by an assertion in the implementation and a dedicated test.
 
 ---
 
 ## 4. Capsule format
 
-The byte layout — header, slot, meta, body, trailer, offsets, lengths and field rules — is owned by [QZSBOX-SPEC.md](QZSBOX-SPEC.md). Design constraints: one recipient per capsule in v1; v1 writes no trailer and rejects `capsule_type=2`; lengths are computed from the declared values, never discovered by scanning.
+The byte layout (header, slot, meta, body, trailer, offsets, lengths and field rules) is specified in [QZSBOX-SPEC.md](QZSBOX-SPEC.md). Design constraints: one recipient per capsule in v1; v1 writes no trailer and rejects `capsule_type=2`; lengths are computed from the declared values rather than discovered by scanning.
 
 ## 5. Encryption flow
 
@@ -118,7 +118,7 @@ Linux:   ~/.qzsbox/ (same on Arch / Ubuntu)
 ├─ keys/<name>.key        0600, passphrase-encrypted private key (both enc and sign keys)
 └─ keys/<name>.key.bak    armor backup produced by export-key, optionally stored elsewhere
 
-(v2 adds: pub/ registry zone, trusted/ verified zone — v1 does not create these two directories)
+(v2 adds: pub/ registry zone, trusted/ verified zone; v1 does not create these two directories)
 ```
 
 ### 6.2 Private key file
@@ -133,7 +133,7 @@ The public-key encodings, `identity_tag` derivation and fingerprint display are 
 
 > v1 does not authenticate origin. This section lists concrete scenarios, consequences, countermeasures, and hard limits.
 >
-> **v1 protects content confidentiality and integrity, not sender identity.**
+> v1 protects content confidentiality and integrity, not sender identity.
 
 ### 7.1 v1 security boundary
 
@@ -151,24 +151,24 @@ For QZSFS users: the confidentiality model is similar to a password-protected ar
 
 | # | Attack | How it happens | Consequence | Detectable by v1 | v1 mitigation |
 |---|---|---|---|---|---|
-| 1 | **Impersonated delivery** | Your public key is public. An attacker seals "contract.pdf" with it and sends it to you (WeChat, mail, a group — any way) | You open the attacker's content thinking it came from him; if it is an .exe or a macro document, you are compromised immediately | **No** | Accept only from verified channels; ask out of band "what did you send, how big" |
+| 1 | Impersonated delivery | Your public key is public. An attacker seals "contract.pdf" with it and sends it to you (WeChat, mail, a group, any way) | You open the attacker's content thinking it came from him; if it is an .exe or a macro document, you are compromised immediately | No | Accept only from verified channels; ask out of band "what did you send, how big" |
 | 2 | Man-in-the-middle substitution | Intercept the original capsule and replace it with one sealed under your public key (he does not need to decrypt, only to encrypt) | Content and file name both replaced, completely undetectable | No | Verify the `.bin`'s size or SHA-256 out of band (this needs no signature) |
-| 3 | **Old-file replay** | Resend a three-month-old capsule as new (he has a copy) | Decisions made on stale data: old contract, old quote, old config | **No** | Put version numbers and dates in the file name/content; confirm out of band |
-| 4 | Public key swapped (distribution) | While you send your public key, a man in the middle replaces it with his own | "Only I can open it" fails outright — the other side encrypts to his key and he can read it | No | Verify the 16-digit fingerprint out of band. The only solution, even in v1 |
-| 5 | **Recipient correlation** | The plaintext `recipient_tag` reveals "this one is for whom" | The social graph leaks: who is sending what to whom | **No (design trade-off)** | Use a separate identity for highly sensitive cases; do not receive sensitive items under the same tag long-term |
-| 6 | **Retroactive denial** | The other side says "I never sent this" | Cannot be proven | **No** | Unsolvable. Only process evidence (mail body, chat logs, out-of-band confirmation) |
+| 3 | Old-file replay | Resend a three-month-old capsule as new (he has a copy) | Decisions made on stale data: old contract, old quote, old config | No | Put version numbers and dates in the file name/content; confirm out of band |
+| 4 | Public key swapped (distribution) | While you send your public key, a man in the middle replaces it with his own | "Only I can open it" fails outright: the other side encrypts to his key and he can read it | No | Verify the 16-digit fingerprint out of band. The only solution, even in v1 |
+| 5 | Recipient correlation | The plaintext `recipient_tag` reveals "this one is for whom" | The social graph leaks: who is sending what to whom | No (design trade-off) | Use a separate identity for highly sensitive cases; do not receive sensitive items under the same tag long-term |
+| 6 | Retroactive denial | The other side says "I never sent this" | Cannot be proven | No | Unsolvable. Only process evidence (mail body, chat logs, out-of-band confirmation) |
 
 Scenario 1 is mitigated by channel checks and out-of-band confirmation; scenario 2 by out-of-band hash verification. Both mitigations require an out-of-band step.
 
 ### 7.3 v1 implementation rules
 
-1. **v1 rejects `capsule_type=2` with code 6.** It does not parse the trailer or decrypt the body; decrypting without verifying the signature would accept forged type=2 capsules before v2 support exists.
-2. **`open` reports integrity, not origin.** The CLI outputs only "authentication passed: content complete, not tampered with".
-3. **Fingerprint verification is required for identity.** A chat contact does not establish identity; accounts can be stolen and devices lost. Treat an acquaintance as fingerprint verified + channel controlled + resendable; missing any one fails the condition.
+1. v1 rejects `capsule_type=2` with code 6. It does not parse the trailer or decrypt the body; decrypting without verifying the signature would accept forged type=2 capsules before v2 support exists.
+2. `open` reports integrity, not origin. The CLI outputs only "authentication passed: content complete, not tampered with".
+3. Fingerprint verification is required for identity. A chat contact does not establish identity; accounts can be stolen and devices lost. Treat an acquaintance as fingerprint verified + channel controlled + resendable; missing any one fails the condition.
 
 ### 7.4 Fingerprint verification (v1's only security action)
 
-- **Signing governs the sending direction** (did he sign this?); **the fingerprint governs the receiving direction** (is this string really his public key?). v1 has only the latter.
+- Signing governs the sending direction (did he sign this?); the fingerprint governs the receiving direction (is this string really his public key?). v1 has only the latter.
 - If the public key is swapped during distribution (scenario 4), the sender encrypts to the attacker's key and the attacker can read the file. `pub inspect` plus comparing the 16 digits by phone is v1's only defense against this substitution.
 
 The concrete procedure (30 seconds):
@@ -194,29 +194,29 @@ v1 is intended for: transferring files between your own machines; non-sensitive 
 
 ### 7.6 The v2 signing system
 
-The layout is specified here so v2 can use the reserved fields and reviewers can assess the extension path. v1 rejects `type=2` capsules.
+The layout is specified here so v2 can use the reserved fields. v1 rejects `type=2` capsules.
 
-**Summary**: one identity, two keys; sign outside the ciphertext, carrying only an 8 B `signer_tag`; pure Ed25519 over a BLAKE3 digest; all n signatures must be valid.
+Summary: one identity, two keys; sign outside the ciphertext, carrying only an 8 B `signer_tag`; pure Ed25519 over a BLAKE3 digest; all n signatures must be valid.
 
 | Item | Decision | Rationale |
 |---|---|---|
 | Separate keys | `enc`(X25519) + `sign`(Ed25519), two independent keys | Montgomery and Edwards are isomorphic and convertible, but conversion bias lets "a flaw on the signing side contaminate the decryption side", extremely hard to spot in tests |
-| Signing position | **encrypt-then-sign**, signing the outer ciphertext | Sign-then-encrypt makes the recipient learn "the origin is untrustworthy" only after decrypting — wasteful and impossible for whitelist pre-checks |
-| Trailer content | Only `signer_tag`(8 B), **no `signer_pub`** | Putting the public key in announces "Zhang sent this to Li" to anyone, leaking the social graph; the public key comes only from the keyring |
-| Signing algorithm | Pure Ed25519 over a 32 B BLAKE3 digest, **not Ed25519ph** | Libraries handle ph's `dom2`/context differently and JS reimplementations get stuck; signing a digest lets Ed25519 + BLAKE3 in any language verify it |
+| Signing position | encrypt-then-sign, signing the outer ciphertext | Sign-then-encrypt makes the recipient learn "the origin is untrustworthy" only after decrypting, which is wasteful and impossible for whitelist pre-checks |
+| Trailer content | Only `signer_tag`(8 B), no `signer_pub` | Putting the public key in announces "Zhang sent this to Li" to anyone, leaking the social graph; the public key comes only from the keyring |
+| Signing algorithm | Pure Ed25519 over a 32 B BLAKE3 digest, not Ed25519ph | Libraries handle ph's `dom2`/context differently and JS reimplementations get stuck; signing a digest lets Ed25519 + BLAKE3 in any language verify it |
 | Coverage | `BLAKE3("qzsbox-sig-v1" ‖ header ‖ slots ‖ meta_ct ‖ body ‖ sig_set)` | All header fields included, so "change type=1 to skip verification" is physically blocked |
 | `sig_set` in the digest | `sig_set = count ‖ sort(signer_tag…)` | Removing a signer or inserting a fake one invalidates all signatures at once; without this, multisig means "delete the strictest one" |
-| Multisig semantics | All n must be valid; **no M-of-N** | Threshold signatures have three pitfalls ("can partial signatures be published", "aggregation order", "is an incomplete set complete"), and an error means "we thought 2 signed, actually 1" |
+| Multisig semantics | All n must be valid; no M-of-N | Threshold signatures have three pitfalls ("can partial signatures be published", "aggregation order", "is an incomplete set complete"), and an error means "we thought 2 signed, actually 1" |
 | Trust anchors | `pub/` (registry) and `trusted/` (verified) zones | `pub verify` requires typing the 16 digits by hand; the program never decides for the human |
 | Revocation | Local `pub revoke`, meaning only "refuse from now on" | With no trusted time source, "valid until instant X" cannot be expressed; already-received items cannot be retroactively handled |
 
 `identity_tag = BLAKE3("qzsbox-id-v1" ‖ enc_pub ‖ sign_pub)[0..8]`; both the slot's `recipient_tag` and the trailer's `signer_tag` are this value (one identity, one fingerprint).
 
-**v1 rejects type=2 outright** (7.3 item 1).
+v1 rejects type=2 outright (7.3 item 1).
 
 ### 7.7 Why v1 generates both keys
 
-`identity_tag`'s definition binds both `enc_pub` **and** `sign_pub`. If v1 generated only `enc`, adding signing in v2 would change the tag definition — every verified fingerprint would be void and every acquaintance would have to re-verify, and fingerprint verification depends most on "that one human conversation".
+`identity_tag`'s definition binds both `enc_pub` and `sign_pub`. If v1 generated only `enc`, adding signing in v2 would change the tag definition; every verified fingerprint would be void and every acquaintance would have to re-verify, and fingerprint verification depends most on "that one human conversation".
 
 - Cost: one extra 69-character line of text, 64 extra bytes in the private key file.
 - The second line is "generated, not enabled" in v1, and `key list` labels it as `sign: unused (v1)`.
@@ -224,13 +224,13 @@ The layout is specified here so v2 can use the reserved fields and reviewers can
 ### 7.8 A paragraph for acquaintances (copy-paste ready)
 
 > I encrypted this `.bin` with the public key matching my private key; nobody in transit or on a cloud drive can open it, only I can.
-> But it **only proves the content was not damaged, not that I sent it** — anyone holding my public key can send you something that looks the same.
-> So: for anything involving money, contracts, or programs that will be run, do not just look at the file — call me first and compare the file size or SHA-256.
+> This proves the content was not damaged; it does not prove that I sent it. Anyone holding my public key can send you something that looks the same.
+> So for anything involving money, contracts, or programs that will be run, call me first and compare the file size or SHA-256.
 > If you want to send me something, use the `alice.pub` I gave you (both lines), and verify the fingerprint `19A4 32B0 40EB 3324` with me on the phone.
 
 ---
 
-## 8. Command line shape and the five-minute experiment
+## 8. Command line and a five-minute trial
 
 ```bash
 # ── identity (local, one-time) ────────────────────
@@ -253,20 +253,20 @@ qzsbox inspect --json x.bin              # machine-readable, for scripts
 
 *(`seal --sign`, `pub import/verify/revoke` appear only in v2.)*
 
-**Acceptance experiment (user's view, 5 minutes, across two machines)**
+Trial run (two machines, about five minutes)
 
 | Step | Where | Action | Expected |
 |---|---|---|---|
 | 1 | Machine A | `keygen alice` → get `alice.key` + two public key lines + fingerprint | Private key file 0600, fingerprint 16 digits |
-| 2 | A→B | Send `alice.pub` over; **verify the `pub inspect` fingerprint by phone** | The 16 digits read out match on both sides |
+| 2 | A→B | Send `alice.pub` over; verify the `pub inspect` fingerprint by phone | The 16 digits read out match on both sides |
 | 3 | Machine B | `seal -r alice.pub -i anyfile -o result.bin` | One `.bin`, size ≈ original + 0.0244% (about 0.02%) |
 | 4 | B→A | Send the `.bin` back (IM/cloud/mail all fine) | — |
 | 5 | Machine A | `inspect` shows "recipient = alice"; `open -k alice` restores the file | Hash matches the original |
 | 6 | Machine A | Try `open` on a machine without `alice.key` | Exit code 4, "not for you" |
 | 7 | Machine A | Flip one byte in the middle of the `.bin`, then `open` | Exit code 3, authentication failed, no output residue |
 | 8 | Any | `strings result.bin \| grep <original file name>` | Nothing found |
-| 9 | Machine A | Manually change header byte 9 from 1 to 2, then `open` | **Exit code 6, "this version does not support signed envelopes", never decrypts** |
-| 10 | Any | `qzsbox seal --help` | **No `--sign` parameter exists** |
+| 9 | Machine A | Manually change header byte 9 from 1 to 2, then `open` | Exit code 6, "this version does not support signed envelopes"; the body is not decrypted |
+| 10 | Any | `qzsbox seal --help` | No `--sign` parameter exists |
 
 Steps 9 and 10 verify that v1 rejects signed capsules without decrypting them and exposes no signing flag.
 
@@ -284,13 +284,11 @@ qzsbox/
 │  ├─ qzsbox-core/      # seal / open / inspect streaming state machine, keyring, bech32
 │  ├─ qzsbox-cli/       # the qzsbox executable (opens no network connection, no background, single file)
 │  │                    # property tests, tamper matrix, fuzz seeds, golden capsules live under each crate's tests/
-│  │                    # property tests, tamper matrix, fuzz seeds, golden capsules live under each crate's tests/
 └─ docs/
-   ├─ SPEC.md           # §4/§5 expanded into a formal byte-level spec (§7.6 becomes its own SIGN-V2.md)
-   └─ VECTORS.md        # deterministic vectors with fixed keys + fixed nonces
+   └─ QZSBOX-SPEC.md    # byte-level capsule format: layout, derivations, parse order
 ```
 
-Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkdf`, `sha2`, `blake3`, `zeroize`, `subtle`, `rand_chacha`) is inherited as is, plus `x25519-dalek` and `bech32` (v2 adds `ed25519-dalek`). **No cryptographic primitive is implemented in-house** — the same hard limit as QZSFS 5.5.
+Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkdf`, `sha2`, `blake3`, `zeroize`, `subtle`, `rand_chacha`) is inherited as is, plus `x25519-dalek` and `bech32` (v2 adds `ed25519-dalek`). No cryptographic primitive is implemented in-house, the same rule as QZSFS 5.5. Toolchain and system dependencies are listed in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ---
 
@@ -306,38 +304,19 @@ Reuse: `qzsfs-crypto`'s dependency whitelist (`chacha20poly1305`, `argon2`, `hkd
 
 ---
 
-## 11. Milestones (assume one person, 4–6 hours a day — estimates, not commitments)
-
-| Phase | Scope | Deliverable | Acceptance | Duration |
-|---|---|---|---|---|
-| **M0 spec freeze** | §4/§5 expanded into SPEC, threat model (QZSBOX §7 owns origin authentication), vector definitions, error code table | `docs/SPEC.md` | Struct size/offset self-checks pass; every format rule has a test; no "unknown means lenient" branch; the type=2 rejection path has a dedicated case | 1 day |
-| **M1 crypto layer** | X25519, HKDF, XChaCha20, Argon2id, zeroize | `qzsbox-core::crypto` | RFC 7748 / 8439 / 9106 vectors all pass | 2 days |
-| **M2 seal and open** | Format read/write, streaming state machine, CLI `seal/open/inspect` | A runnable CLI | 1 GiB round trip hash-identical; 1000 tampering sites 100% detected; empty and 1-byte files work | 3 days |
-| **M3 identity and keys** | `keygen` (both keys), `export-pub`, `pub inspect`, `export-key`, multi-key slot selection | Complete CLI | 5 keys locally, the right one picked automatically; fingerprints identical on both ends; type=2 always code 6 | 2 days |
-| **M4 robustness** | fuzz, truncation/append/header swap/cross-capsule splicing/Ctrl-C/ENOSPC/read-only source | Negative test set | No half-product left on any path; stable error codes; resumable after a crash | 2 days |
-| **v2 (separately scheduled)** | Signing: `seal --sign`, two-zone keyring, `pub verify/revoke`, multisig | — | See 7.6 | +3 days |
-
-Total ≈ 10 days to a complete v1. **Steps 1–8 of the §8 experiment can be completed at the end of M2 (about day 6)**, and steps 9–10's negative acceptance after M3. You can accept in stages.
-
----
-
-## 12. Test and acceptance checklist
-
-Acceptance criteria and test status are owned by [TEST-PLAN.md](TEST-PLAN.md).
-
-## 13. Risk register
+## 11. Risks and mitigations
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **No origin authentication in v1; impersonated delivery, man-in-the-middle substitution, and old-file replay are not detectable** | **Extremely high** | §7.2/7.3/7.5 list the scenarios and usage limits; `keygen` prints the §7.8 notice; `open` reports integrity only |
-| Users treat "it opens" as "he really sent it" | **Extremely high** | CLI message snapshot tests (§12); `inspect` always prints "anonymous delivery: origin unverifiable" for type=1; §0 item 2 up front |
-| The public key is swapped during distribution → "only I can open it" fails | **Extremely high** | `pub inspect` + phone fingerprint check is v1's only solution; `keygen`/`export-pub` output both carry fingerprint guidance; §7.4 stands alone |
+| No origin authentication in v1; impersonated delivery, man-in-the-middle substitution, and old-file replay are not detectable | Extremely high | §7.2/7.3/7.5 list the scenarios and usage limits; `keygen` prints the §7.8 notice; `open` reports integrity only |
+| Users treat "it opens" as "he really sent it" | Extremely high | CLI message snapshot tests (TEST-PLAN §11); `inspect` always prints "anonymous delivery: origin unverifiable" for type=1; §0 item 2 up front |
+| The public key is swapped during distribution → "only I can open it" fails | Extremely high | `pub inspect` + phone fingerprint check is v1's only solution; `keygen`/`export-pub` output both carry fingerprint guidance; §7.4 stands alone |
 | "Acquaintance" gets relaxed to "WeChat contact" | High | §0 item 4 and 7.3 item 3 state the three preconditions; no "skip verification" convenience switch is provided |
-| Private key lost → historical capsules permanently unopenable | **Extremely high** | `keygen` forces a backup reminder at the end; `export-key` produces armor; the docs recommend two offsite copies; **no recovery path is offered** (a feature, not a defect) |
-| Private key leaked → all history openable (no forward secrecy) | High | The threat model says so; v2 could add "one-time/short-lived public keys" or a two-level hierarchy, but that significantly complicates things and is out of phase one |
+| Private key lost → historical capsules permanently unopenable | Extremely high | `keygen` forces a backup reminder at the end; `export-key` produces armor; the docs recommend two offsite copies; no recovery path is offered |
+| Private key leaked → all history openable (no forward secrecy) | High | The threat model says so; v2 could add "one-time/short-lived public keys" or a two-level hierarchy, but that significantly complicates things and is out of scope for v1 |
 | Users upgrade to v2 early and try to open new capsules with the old version | Medium | v1 hard-rejects type=2 (code 6) with clear "please upgrade to v2" guidance, no silent compatibility |
 | Fingerprint verification is skipped, so every later judgment rests on a wrong public key | High | See the row above; also `export-pub` always ends with "please verify the fingerprint by phone", which cannot be turned off |
-| Chunk nonce reuse (the same file_key used twice) | **Extremely high (once it happens, all plaintext is exposed)** | file_key is randomly generated per capsule + debug assertions + a dedicated test; file_key is forbidden from appearing in any reusable structure |
+| Chunk nonce reuse (the same file_key used twice) | Extremely high (all plaintext is exposed) | file_key is randomly generated per capsule + debug assertions + a dedicated test; file_key is forbidden from appearing in any reusable structure |
 | A streaming state machine bug causes silent truncation/lost chunks | High | plaintext_len and n_chunks are cross-checked both ways; tamper matrix tests; fuzz |
 | Senders do not want to install a tool | Medium | Provide a single-file static binary (no runtime dependencies) |
 | Windows binary pipes broken by newline/encoding | Medium | Force `-o` to write files; no `-o -` stdout mode; the docs explain why |
@@ -348,7 +327,7 @@ Acceptance criteria and test status are owned by [TEST-PLAN.md](TEST-PLAN.md).
 
 ---
 
-## 14. Relationship to QZSFS
+## 12. Relationship to QZSFS
 
 | | QZSFS | QZSBOX |
 |---|---|---|
@@ -356,7 +335,7 @@ Acceptance criteria and test status are owned by [TEST-PLAN.md](TEST-PLAN.md).
 | Container | A `.bin` image, mounted as Z: or /mnt | A `.bin` capsule, used once and discarded |
 | Keys | Passphrase-derived KEK wrapping a DEK, multiple key slots | One identity with two long-term keys (enc + sign), public key handed out |
 | Across people | Not involved (single-user volume) | The core scenario |
-| Origin authentication | Not needed (you talk to yourself) | **Not in v1, added in v2** |
+| Origin authentication | Not needed (you talk to yourself) | Not in v1, added in v2 |
 | Shared | RustCrypto dependency whitelist, single-profile rule, CLI taste, `zeroize` constraints | Same |
 
-**Combined use**: a QZSFS image is already encrypted; wrapping it in a QZSBOX capsule limits transport access to the recipient's public key, and the recipient still needs the passphrase to mount it. The two layers are independent. QZSBOX does not authenticate the sender; substitution attacks remain (§7.2 scenario 2), but the attacker receives an image it cannot open.
+Combined use: a QZSFS image is already encrypted; wrapping it in a QZSBOX capsule limits transport access to the recipient's public key, and the recipient still needs the passphrase to mount it. The two layers are independent. QZSBOX does not authenticate the sender; substitution attacks remain (§7.2 scenario 2), but the attacker receives an image it cannot open.

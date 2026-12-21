@@ -1,9 +1,9 @@
 # QZSFS Byte-Level Specification
 
-> Scope: expand §4 / §5 / §6 of the QZSFS Design into implementable byte-level definitions.
-> Where this document conflicts with the design document, **this document wins**; every number here is pinned by tests in `crates/qzsfs-format`, and changing a number requires changing the test or CI fails.
-> All integers are **little-endian**; all offsets are in **bytes** counted from 0, and anything marked "block" is 4096 bytes.
-> Undefined versions, algorithm bits, reserved bits: **always rejected** — no guessing, no lenient reading (Strict Profile).
+> Scope: the byte-level definitions behind §4 / §5 / §6 of the QZSFS Design.
+> Where this document conflicts with the design document, this document wins; every number here is pinned by tests in `crates/qzsfs-format`, and changing a number requires changing the test or CI fails.
+> All integers are little-endian; offsets are in bytes counted from 0, and anything marked "block" is 4096 bytes.
+> Undefined versions, algorithm bits and reserved bits are rejected (Strict Profile).
 
 ---
 
@@ -31,7 +31,7 @@ The 4096 block size and `SB_HEADER_LEN + TAG_LEN + SB_BODY_LEN = 4096` are enfor
 
 ## 2. Global layout
 
-**Conclusion of D1**: the data region uses strict 4096-byte steps, and nonces and tags form their own separate regions ("split regions"). The reason is to make **one block write = one page write**: a block owns a page, torn writes degrade to "is this block new or old", and the two superblocks each own a page as well.
+The data region uses strict 4096-byte steps, and nonces and tags form their own separate regions ("split regions"). This makes one block write equal one page write: a block owns a page, torn writes degrade to "is this block new or old", and the two superblocks each own a page as well.
 
 | Block | Region | Size | Encryption |
 |---|---|---|---|
@@ -42,9 +42,9 @@ The 4096 block size and `SB_HEADER_LEN + TAG_LEN + SB_BODY_LEN = 4096` are enfor
 | … | Inode bitmap | `inode_bitmap_blocks` | In-block envelope, plaintext 4068 |
 | … | Block bitmap | `block_bitmap_blocks` | Same |
 | … | Inode table | `inode_table_blocks` | Same, 15 inodes per block |
-| … | Nonce area | `nonce_area_blocks` | **Not encrypted**: it is the index of ciphertexts |
+| … | Nonce area | `nonce_area_blocks` | Not encrypted: it is the index of ciphertexts |
 | … | Tag area | `tag_area_blocks` | Same |
-| … | Data | `total_blocks` | **Split region**: 4096-byte ciphertext owns one block |
+| … | Data | `total_blocks` | Split region: 4096-byte ciphertext owns one block |
 | Last block | Backup layout | 1 block | In-block envelope |
 
 Region sizes (`crates/qzsfs-format/src/layout.rs` is the only implementation):
@@ -60,7 +60,7 @@ nonce_area_blocks    = ceil(total_blocks / 341)
 tag_area_blocks      = ceil(total_blocks / 256)
 ```
 
-**8 GiB example (default, pinned by tests)**:
+8 GiB example (default, pinned by tests):
 
 | Region | Start block | Blocks |
 |---|---|---|
@@ -74,11 +74,11 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | Tag area | 45,413 | 8,192 |
 | Data | 53,605 | 2,097,152 |
 | Backup layout | 2,150,757 | 1 |
-| **Image total** | — | **2,150,758 blocks** |
+| Image total | — | 2,150,758 blocks |
 
-- Nominal capacity = 2,097,152 × 4096 = **8,589,934,592 B (8 GiB)**
-- Image logical length = 2,150,758 × 4096 = **8,809,504,768 B (8.20 GiB)**
-- Fixed overhead = **219,570,176 B (209.4 MiB, 2.56%)**, dominated by the 136.5 MiB inode table
+- Nominal capacity = 2,097,152 × 4096 = 8,589,934,592 B (8 GiB)
+- Image logical length = 2,150,758 × 4096 = 8,809,504,768 B (8.20 GiB)
+- Fixed overhead = 219,570,176 B (209.4 MiB, 2.56%), dominated by the 136.5 MiB inode table
 
 64 MiB lower bound: `total_blocks = 16,384`, journal 256 frames = 264 blocks, image 17,041 blocks = 69,799,936 B (4.0% overhead). Journal frames scale with `total_blocks/64` precisely so small volumes do not carry a fixed 16.5 MiB burden.
 
@@ -94,8 +94,8 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | 8 | 4 | `format_ver` | = 1 |
 | 12 | 4 | `block_size` | = 4096 |
 | 16 | 16 | `image_uuid` | Random at creation; used as HKDF salt |
-| 32 | 8 | `feature_flags` | bit0 `casefold=ascii` **must be 1**; bits outside the set are rejected |
-| 40 | 8 | `total_blocks` | **D3**: capacity is in the plaintext so `info` can report it without a passphrase |
+| 32 | 8 | `feature_flags` | bit0 `casefold=ascii` must be 1; bits outside the set are rejected |
+| 40 | 8 | `total_blocks` | Capacity is in the plaintext so `info` can report it without a passphrase |
 | 48 | 2 | `header_len` | = 1096 |
 | 50 | 2 | `reserved` | = 0 |
 | 52 | 8 | `sb_seq` | Basis for choosing A/B; incremented on every checkpoint |
@@ -104,7 +104,7 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | 1096 | 16 | `sb_tag` | GCM tag of the encrypted body |
 | 1112 | 2984 | `body` | 2968 bytes of ciphertext + 16-byte trailing tag |
 
-`header_len` is always 1096 and describes the **AAD length** (everything before the tag). Binding `total_blocks`, `image_uuid`, `sb_seq`, and `sb_nonce` into the AAD makes "quietly shrinking the capacity" cryptographically impossible.
+`header_len` is always 1096 and describes the AAD length (everything before the tag). Binding `total_blocks`, `image_uuid`, `sb_seq`, and `sb_nonce` into the AAD makes "quietly shrinking the capacity" cryptographically impossible.
 
 ### 3.2 Encrypted body fields (offsets relative to body, plaintext 2968 B)
 
@@ -134,16 +134,16 @@ tag_area_blocks      = ceil(total_blocks / 256)
 | 160 | 8 | `journal_head` (frame number) |
 | 168 | 8 | `journal_tail` |
 | 176 | 8 | `last_seq` |
-| 184 | 8 | `write_ops`, **D2**: cumulative encryption count, not block count |
+| 184 | 8 | `write_ops`: cumulative encryption count, not block count |
 | 192 | 8 | `created_at` (100 ns since 1601) |
 | 200 | 8 | `reserved`, all zero |
 | 208 | 8 | `reserved`, all zero |
 | 216 | 64 | `volume_label`, UTF-8, zero-padded |
 | 280 | 2688 | `reserved`, all zero |
 
-### 3.3 Order of choosing the copy (D4)
+### 3.3 Order of choosing the copy
 
-`sb_seq` lives inside the encrypted body, so **unlocking must come first** before comparing. Fixed order:
+`sb_seq` lives inside the encrypted body, so unlocking must come first before comparing. Fixed order:
 
 1. Read block 0 and block 1 and run each through `PlainHeader::validate()` (no cryptography)
 2. Unlock to obtain the DEK (§4) and derive `k_meta`
@@ -151,7 +151,7 @@ tag_area_blocks      = ceil(total_blocks / 256)
 4. Among candidates take the largest `sb_seq`; a single candidate is used as-is; zero candidates → refuse to mount, exit code 3
 5. Compare the winner's `body` layout against the arithmetic (§10 step 6)
 
-A and B sit in block 0 and block 1, i.e. different 4 KiB pages — the direct benefit of choosing D1 option b: one power loss cannot destroy both.
+A and B sit in block 0 and block 1, i.e. different 4 KiB pages; the direct benefit of split regions is that one power loss cannot destroy both.
 
 ---
 
@@ -171,7 +171,7 @@ A and B sit in block 0 and block 1, i.e. different 4 KiB pages — the direct be
 | 104 | 16 | `slot_hmac` | HMAC-SHA256(k_slot_mac, slot[0..104])[0..16] |
 | 120 | 8 | `reserved2` | 0 |
 
-### 4.1 Derivation strings (all fixed, no room for interpretation)
+### 4.1 Derivation strings (all fixed)
 
 ```
 KEK        = Argon2id(passphrase, salt, m_cost, t_cost, p_cost) → 32 B
@@ -192,9 +192,9 @@ Using `image_uuid` as HKDF salt: the same passphrase derives different keys on t
 
 Key-file slot (`type=1`): `ikm = BLAKE3(all file bytes)`, everything else identical, with `info` replaced by `"qzsfs:v1:keyfile"`.
 
-### 4.2 Two failures must produce the same message
+### 4.2 Uniform unlock failure
 
-A wrong passphrase and a tampered slot both manifest cryptographically as a `slot_hmac` mismatch or a GCM failure. **Outwardly we only report "unlock failed" (exit code 5)**, without distinguishing, or it becomes an oracle. `kcv` is used only for a post-unlock self-check and does not participate in the decision order.
+A wrong passphrase and a tampered slot both manifest cryptographically as a `slot_hmac` mismatch or a GCM failure. Outwardly, both report "unlock failed" (exit code 5), without distinguishing, or it becomes an oracle. `kcv` is used only for a post-unlock self-check and does not participate in the decision order.
 
 ---
 
@@ -210,15 +210,15 @@ nonce      : block (nonce_area_start + i / 341), page offset (i % 341) × 12, le
 tag        : block (tag_area_start  + i / 256), page offset (i % 256) × 16, length 16
 ```
 
-- The algorithm is fixed to **AES-256-GCM** with key `k_data`; no suite is selectable.
-- The nonce is randomly regenerated on every write and written back to the nonce area; **never reused, never derived from the block number**.
+- The algorithm is fixed to AES-256-GCM with key `k_data`; no suite is selectable.
+- The nonce is randomly regenerated on every write and written back to the nonce area; it is never reused and is not derived from the block number.
 - AAD is fixed at 16 B:
 
 ```
 block_id u64 LE ‖ block_class u8 ‖ 0u8 × 7
 ```
 
-`block_id` uses the **data-region index i** (not the absolute image block number), so layout changes do not invalidate the whole disk; `block_class`: 1 = data, 2 = metadata, 3 = journal payload, 4 = reserved, 5 = superblock body.
+`block_id` uses the data-region index i (not the absolute image block number), so layout changes do not invalidate the whole disk; `block_class`: 1 = data, 2 = metadata, 3 = journal payload, 4 = reserved, 5 = superblock body.
 
 ### 5.2 Metadata blocks (in-block envelope)
 
@@ -228,19 +228,19 @@ Bitmaps, the inode table, and backup layout all use:
 nonce12 ‖ ciphertext(4068) ‖ tag16 = 4096
 ```
 
-The reason is that they are read and written whole and are naturally one page each; split regions only pay off for "random writes of a single 4096-byte block". These are **two fixed layouts for two object types**, not a mode switch at runtime.
+The reason is that they are read and written whole and are naturally one page each; split regions only pay off for "random writes of a single 4096-byte block". These are two fixed layouts for two object types; there is no runtime mode switch.
 
 ### 5.3 Zero blocks and sparseness
 
-Blocks whose plaintext is all zero **are not written to disk**: no ciphertext, no nonce, no tag, and `write_ops` is not incremented. On read a zero page is returned and decryption is skipped. The cost is leaking "this region is empty"; this is the fixed behavior declared in §5.2, with no switch.
+Blocks whose plaintext is all zero are not written to disk: no ciphertext, no nonce, no tag, and `write_ops` is not incremented. On read a zero page is returned and decryption is skipped. The cost is leaking "this region is empty"; this is the fixed behavior declared in §5.2, with no switch.
 
-### 5.4 Cumulative encryption count (the D2 correction)
+### 5.4 Cumulative encryption count
 
-The security bound of random nonces constrains the number of **encryptions**, not blocks: rewriting the same block repeatedly keeps consuming nonce budget.
+The security bound of random nonces constrains the number of encryptions rather than blocks: rewriting the same block repeatedly keeps consuming nonce budget.
 
 - `write_ops` increments by 1 per successfully encrypted block and is persisted with checkpoints
 - `≥ 2³¹` (50%): `info` and the logs emit a warning without blocking mounts
-- `≥ 2³²`: refuse writes and switch to a read-only mount; **never silently continue**
+- `≥ 2³²`: writes are refused and the mount becomes read-only
 
 ---
 
@@ -297,8 +297,8 @@ Entries start at 24, sorted by `key` ascending, and are binary-searched:
 | 16·⌈(name_len+16)/16⌉ | `name_ct = SIV(name)`; SIV outputs n+16, then zero-padded to a multiple of 16 |
 
 - `fold` folds only A–Z, so `A` and `a` hit the same entry → case-insensitivity lives here; conflicts return `EEXIST`.
-- `name_ct` stores the **original name** with its case preserved, for display.
-- AAD is uniformly `parent_inode u64 ‖ dir_generation u32`; **the folded SIV is used only to compute the key and never written to disk**.
+- `name_ct` stores the original name with its case preserved, for display.
+- AAD is uniformly `parent_inode u64 ‖ dir_generation u32`; the folded SIV is used only to compute the key and is not written to disk.
 - `readdir` returns ciphertext order (i.e. `key` order), identical on both ends; this is the inherent cost of an encrypted FS.
 
 ### 7.2 Extent nodes
@@ -334,14 +334,14 @@ Entries start at 24, sorted by `key` ascending, and are binary-searched:
 | 4164 | 16 | `hmac` | HMAC-SHA256(k_mac, frame[0..4164])[0..16] |
 | 4180 | 44 | `pad` | 0 |
 
-- The payload holds the **already-encrypted final block**, so replay writes it straight back to its home location and the recovery path never touches plaintext.
+- The payload holds the already-encrypted final block, so replay writes it straight back to its home location and the recovery path never touches plaintext.
 - A transaction = `desc (list of involved blocks) → one data frame per block → commit`; only transactions with a commit and contiguous `seq` are replayed, and a truncated tail is discarded.
 - High-water mark: a checkpoint triggers at ≥ 75% used frames; `journal_head == journal_tail` means clean.
 - 4096 frames × 4224 B = 4224 blocks = 16.5 MiB; a 64 MiB volume scales down to 256 frames via `total_blocks/64`.
 
 ---
 
-## 9. Capacity, sparseness, and `info` (D2 / D3)
+## 9. Capacity, sparseness, and `info`
 
 | Concept | Definition | When `info` shows it |
 |---|---|---|
@@ -349,13 +349,13 @@ Entries start at 24, sorted by `key` ascending, and are binary-searched:
 | Image logical length | `image_blocks × 4096` | Always |
 | Fixed overhead | The difference between the two | Always |
 | Host physical usage | `du` / `GetCompressedFileSize` | Always (no passphrase needed) |
-| Used space / used inodes | `free_blocks` / `free_inodes` | **Requires `-k`** |
-| Volume label, `write_ops` | Inside the encrypted body | **Requires `-k`** |
+| Used space / used inodes | `free_blocks` / `free_inodes` | Requires `-k` |
+| Volume label, `write_ops` | Inside the encrypted body | Requires `-k` |
 
-Two statements are fixed to avoid future arguments:
+Two definitions are fixed:
 
-1. `--size 8G` means **how much data fits**, not the file size. The `.bin` of an 8 GiB volume is 8.20 GiB.
-2. 16 TiB = 2³² blocks = the cumulative per-key encryption ceiling, **creation is allowed**; once the limit is reached, writes are refused.
+1. `--size 8G` means how much data fits, not the file size. The `.bin` of an 8 GiB volume is 8.20 GiB.
+2. 16 TiB = 2³² blocks = the cumulative per-key encryption ceiling; creation is allowed, and once the limit is reached writes are refused.
 
 ---
 
@@ -369,10 +369,10 @@ Two statements are fixed to avoid future arguments:
 6. Compare the body's layout fields field by field against `Layout::from_total_blocks(total_blocks)`; any mismatch → exit code 7 (prevents "changing the layout to fool fsck")
 7. If `state.dirty` or `journal_head != journal_tail` → run offline `recover` first, then continue (this is recovery, not downgrade)
 
-**Rejection list** (any hit refuses; there is no "ignore and continue" switch): bad magic, unknown version, block size not 4096, `header_len` not 1096, non-zero reserved bits, out-of-range feature bits, neither A nor B decrypts, layout fields inconsistent with the arithmetic.
+Rejection list (any hit refuses; there is no "ignore and continue" switch): bad magic, unknown version, block size not 4096, `header_len` not 1096, non-zero reserved bits, out-of-range feature bits, neither A nor B decrypts, layout fields inconsistent with the arithmetic.
 
 ---
 
 ## 11. Relationship to other documents
 
-This document is the sole authority for byte-level layout, constants, offsets, field formats and parse order. `QZSFS-DESIGN.md` owns goals, architecture and design rationale; `ERRORS.md` owns error codes and messages; `TEST-PLAN.md` owns acceptance and test status.
+This document is the authority for byte-level layout, constants, offsets, field formats and parse order. Goals, architecture and design rationale are in `QZSFS-DESIGN.md`; error codes and messages are in `ERRORS.md`; acceptance and test status are in `TEST-PLAN.md`.

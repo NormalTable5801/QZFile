@@ -1,15 +1,14 @@
 # Control Channel v1
 
-> One goal only: let **another process** ask "how is this mount session doing" and ask it
-> to stop itself — instead of relying on `kill`, guessing from `/proc`, or gambling with `fusermount3 -u`.
+> Protocol for another process to query a mount session's status and request its shutdown.
 >
-> This document is the **implementation contract**: field names,
+> This document is the implementation contract: field names,
 > rejection conditions, and the failure matrix follow this text; where code disagrees, the code
 > is wrong.
 
 ## 0. Boundary
 
-The control channel **carries status and commands only, never keys**. It is a local AF_UNIX
+The control channel carries status and commands, not key material. It is a local AF_UNIX
 byte stream that any process of the same user can connect to, so the protocol has no fields
 such as "passphrase", "key", or "handle". `--control` is mutually exclusive with
 `--passphrase-stdin`; supplying both exits 1.
@@ -25,20 +24,13 @@ such as "passphrase", "key", or "handle". `--control` is mutually exclusive with
 | Session id | Given explicitly via `--session-id=` (the GUI uses `gui-<pid>-<unix seconds>`), otherwise the backend generates `<pid>-<unix seconds>` |
 | Encoding | One JSON object per line (terminated by `\n`), UTF-8, snake_case field names |
 
-> **Two platforms, one protocol, two transports**: AF_UNIX sockets on Linux, named pipes on Windows .
-> **stdio was cut** from the early design — the GUI's "attach to an external session / cross-process `status`" requires
-> an address, and stdio only covers parent and child; its permission model would also need a separate review (today
-> `security-check.sh` verifies the socket's "directory 0700 + file 0600", while fd inheritance in stdio has no notion
-> of "who may connect"). A named pipe is **not a third transport** but the same protocol implemented on Windows: the
-> protocol layer is unaware of the transport, and the contract test pins JSONL semantics, not sockets.
-
 Session files are written as "write `*.json.tmp` first, then `rename`" to avoid reading half a file.
 `list_sessions()` also prunes: if `/proc/<pid>` is gone, both the `.json` and the `.sock` are
-deleted (leftovers from `kill -9` do not linger in `status` forever).
+deleted, so leftovers from `kill -9` do not linger in `status`.
 
-`Listener::bind` **probes** an existing socket with the same name first: if it accepts a
+`Listener::bind` probes an existing socket with the same name first: if it accepts a
 connection, report `AddrInUse` (never delete someone else's); only a failed probe permits
-deletion — the only safe behavior when two backends race for the same session id.
+deletion; this is the only safe behavior when two backends race for the same session id.
 
 ## 2. Frames: Command and Event
 
@@ -82,12 +74,12 @@ Field table (`Stat`):
 | `session` | Session id | Same origin as the file name and socket name |
 | `image` / `mountpoint` | Image and mount point | Raw strings, not normalized |
 | `rw` | Whether mounted read-write | Matches `mount --rw` |
-| `pid` | Backend process id | The client **does not** signal it, only displays it |
+| `pid` | Backend process id | The client displays it and does not signal it |
 | `uptime_secs` | Seconds the session has lived | Counted from socket creation |
-| `mounted` | Whether the kernel really has it mounted | **`/proc/self/mountinfo` is authoritative**, reconciled every 100 ms (`mount2` returns only on unmount, so it cannot be the criterion); always false under `--control-only` |
+| `mounted` | Whether the kernel really has it mounted | `/proc/self/mountinfo` is authoritative, reconciled every 100 ms (`mount2` returns only on unmount, so it cannot be the criterion); always false under `--control-only` |
 | `cancel_requested` | Cancellation accepted, exit not finished | Gives the user "clicked, waiting for it to stop" feedback |
 
-`progress` is **reserved for percentage progress**: v1 emits it only for the `open` phase
+`progress` is reserved for percentage progress: v1 emits it only for the `open` phase
 (KDF → verify → mount), and `done/total` counts steps, not bytes. v1 does not emit
 byte-level progress because the Argon2id phase is a single opaque step.
 
@@ -101,17 +93,16 @@ byte-level progress because the Argon2id phase is a single opaque step.
                                  [ended bye≠0]          [ended bye=0]            [ended bye=0]
 ```
 
-- The socket is bound **before opening** and `ready` is sent first: so "KDF is running" is
-  visible to the client, instead of waiting on a path that cannot be connected.
+- The socket is bound before opening and `ready` is sent first, so "KDF is running" is
+  visible to the client instead of waiting on a path that cannot be connected.
 - `ready.backend` names the mount backend (`"fuse"` or `"winfsp"`).
-- `bye` means "I no longer occupy this mount point": the server **waits for the kernel to
-  detach** (at most 2 s); if it cannot, it replies `error{code:9}` and stays alive (it can try
-  again, or the future can read logs), and never reports success early. The client also
-  **does not treat `bye` as the only criterion**: `qzsfs unmount` takes `/proc/self/mountinfo`
-  as authoritative (5 s window).
-- After `bye` the backend deletes the session file and socket (done in `Session::drop`;
-  **never** rely on the accept thread exiting to clean up — while it blocks in `accept`, the
-  `Listener` is never dropped).
+- `bye` means "I no longer occupy this mount point": the server waits for the kernel to
+  detach (at most 2 s); if it cannot, it replies `error{code:9}` and stays alive, rather
+  than reporting success early. The client does not treat `bye` as the only criterion:
+  `qzsfs unmount` takes `/proc/self/mountinfo` as authoritative (5 s window).
+- After `bye` the backend deletes the session file and socket in `Session::drop`. The
+  accept thread cannot handle this, because the `Listener` is not dropped while it blocks
+  in `accept`.
 
 ## 4. Failure matrix
 
@@ -130,13 +121,13 @@ byte-level progress because the Argon2id phase is a single opaque step.
 CLI exit codes follow the global table: `0` success / `1` usage / `2` I/O or runtime failure /
 `3` authentication / `4` key mismatch / `5` unlock / `6` format / `7` state conflict.
 
-> **Windows named pipes**. `qzsfs-control` hosts both transports: AF_UNIX on
-> Unix (directory 0700 / socket 0600, pinned by `security-check`), named pipes on Windows
-> (`interprocess`, name `\\.\pipe\qzsfs-<session>`). The session logic above (`Shared`/`Session`/`serve`)
+> **Windows named pipes.** `qzsfs-control` hosts both transports: AF_UNIX on
+> Unix (directory 0700, socket 0600, checked by `security-check`), named pipes on Windows
+> (`interprocess`, name `\\.\pipe\qzsfs-<session>`). The session logic (`Shared`/`Session`/`serve`)
 > exists once, in `qzsfs_control::session`, shared by both backends (`qzsfs-fuse` / `qzsfs-winfsp`).
 > On Windows, `qzsfs status` / `cancel` / `unmount` and the GUI's "mount session" all work, and the
 > `unmount` fallback switches from `fusermount -u` to `net use X: /delete`.
-> **Known simplifications**: named pipes use the `interprocess` default security descriptor (current
+> Known simplifications: named pipes use the `interprocess` default security descriptor (current
 > user + SYSTEM + Administrators) without tightening the ACL as on Unix; `pid_alive()` is always true
 > on Windows, so `prune_stale` does not clear dead sessions (they disappear when the session file is
 > dropped as the process exits).

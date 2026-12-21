@@ -78,14 +78,14 @@ Principles: a single profile (no compatibility switches), zero semantic downgrad
 **Protection**: content confidentiality plus integrity. The same volume format and cryptography apply in all three states; the two access states differ in who holds the key and what they can reach.
 
 - Data: AES-256-GCM at the block layer; file names encrypted deterministically with AES-256-SIV, with the lookup key ASCII-folded before encryption (case-insensitivity lives here)
-- Position binding: block AAD = `block_id ‖ class`; directory entries additionally bind `parent_inode ‖ dir_generation` — swapping a block number, changing a class, or moving an entry into another directory all fail to decrypt
-- Rejection policy: unknown version, undefined feature bits, non-zero reserved bits, `capsule_type=2` — all rejected, with no "lenient read" branch
+- Position binding: block AAD = `block_id ‖ class`; directory entries additionally bind `parent_inode ‖ dir_generation`, so swapping a block number, changing a class, or moving an entry into another directory all fail to decrypt
+- Rejection policy: unknown version, undefined feature bits, non-zero reserved bits, and `capsule_type=2` are all rejected, with no "lenient read" branch
 - Passphrase: never a command-line argument (it would land in `ps` and the shell history); only `--passphrase-fd` / `--passphrase-file` / environment variables. The GUI has no passphrase field: it always spawns a separate `qzsfs-unlock`, connected to the child by a single pipe
 - Agent access: default deny; per-path rules are `read` (list/stat/read), `write_only` (directory stat and write only; overwriting requires `allow_overwrite`), or `rw` (list/stat/read/write), inherited from the nearest ancestor. One session per image; reads are capped at 256 KiB per call and 8 MiB per session, writes at 16 MiB per call, and sessions expire after 15/30/60 minutes. Each allowed or denied tool call enters an HMAC-SHA256 chain with a sealed tail anchor (`qzsfs-agent audit verify`)
 
 **Limitations**:
 
-- **Origin authentication.** QZSBOX v1 provides confidentiality only and **does not sign**: a successful open proves the content is intact and untampered, not who sent it. Against impersonation or a swapped public key there is no technical countermeasure — verify fingerprints out of band
+- **Origin authentication.** QZSBOX v1 provides confidentiality only and **does not sign**: a successful open proves the content is intact and untampered, not who sent it. Against impersonation or a swapped public key there is no technical countermeasure; verify fingerprints out of band
 - **Ransomware / deletion resistance.** There is no second copy; `destroy` wipes the key slots and the data is unrecoverable
 - **Platform equivalence.** Screenshot protection exists on Windows only and covers the passphrase window only; dump suppression is `Applied` on Linux but only `Mitigated` on Windows
 - **Agent data flow.** The broker controls which vault paths are open, not what an MCP client or model provider does with content it has read; allowed content can leave the machine. MCP tools do not delete, rename or move files, and writes do not create parent directories
@@ -124,7 +124,7 @@ cargo build --release -p qzsfs-gui --features gui    # the GUI requires the feat
 
 | File | Content |
 |---|---|
-| [QZSFS design](docs/QZSFS-DESIGN.md) | Goals, architecture, key hierarchy, Strict Profile, milestones and design rationale |
+| [QZSFS design](docs/QZSFS-DESIGN.md) | Goals, architecture, key hierarchy, Strict Profile, performance targets, risks and design rationale |
 | [QZSBOX design](docs/QZSBOX-DESIGN.md) | Goals, architecture, design rationale, capability boundary of v1 without signatures |
 | [QZSFS byte-level SPEC](docs/SPEC.md) | Constants, layout, superblock, key slots, block layer, inode, journal, mount order |
 | [QZSBOX byte-level SPEC](docs/QZSBOX-SPEC.md) | Capsule layout, header and slots, Meta/Body, key derivation, parse order |
@@ -166,7 +166,7 @@ src/               README figures (block-level layout, EN and CN)
 
 The repository is [NormalTable5801/QZFile](https://github.com/NormalTable5801/QZFile). Issues and pull requests are welcome, including ones that only poke holes in the design. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-Security: **do not** open a public issue — **use the private channel in [SECURITY.md](SECURITY.md)**. Release history is in [CHANGELOG.md](CHANGELOG.md).
+Security: do not open a public issue; use the private channel in [SECURITY.md](SECURITY.md). Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Licensing
 
@@ -175,7 +175,7 @@ Security: **do not** open a public issue — **use the private channel in [SECUR
 **A Windows build is, as a whole, GPL-3.0 (v3)**. The reason is that the `winfsp` / `winfsp-sys` Rust bindings are GPL-3.0 themselves and are statically linked into the exe. So handing a Windows build to someone else means shipping the source archive of the same commit alongside. Linux and Arch builds contain neither crate and are plain or-later.
 
 - Third-party inventory, where each GPL obligation applies, and why a Windows build is v3: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
-- License texts for the embedded fonts (Hack / Noto Emoji / Ubuntu Light / emoji-icon-font): [LICENSES/](LICENSES/) — keep them with any binary you redistribute
+- License texts for the embedded fonts (Hack / Noto Emoji / Ubuntu Light / emoji-icon-font): [LICENSES/](LICENSES/); keep them with any binary you redistribute
 - Security policy and disclosure channel: [SECURITY.md](SECURITY.md)
 
 **There is no guarantee for the project's security, and it has not undergone a third-party security audit!**
